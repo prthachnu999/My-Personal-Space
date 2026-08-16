@@ -6,6 +6,10 @@
     <title>KIRITO - Ultimate System Master V9.0 [Kirito's Awakening]</title>
     <meta name="theme-color" content="#000000">
     <meta name="referrer" content="no-referrer">
+    <link rel="icon" type="image/jpeg" href="คิรโตะธีมดำ.jpg">
+    <link rel="shortcut icon" type="image/jpeg" href="คิรโตะธีมดำ.jpg">
+    <link rel="apple-touch-icon" href="คิรโตะธีมดำ.jpg">
+    <link rel="manifest" href="manifest.json">
 
     <!-- Preconnect & Fonts -->
     <link rel="preconnect" href="https://cdn.tailwindcss.com">
@@ -166,7 +170,11 @@
                 </h1>
             </div>
         </div>
-        <div class="flex items-center gap-6">
+        <div class="flex items-center gap-4">
+            <!-- Sound Toggle Button -->
+            <button id="sound-toggle-btn" class="w-8 h-8 rounded border border-gray-700 bg-black/60 flex items-center justify-center hover:border-cyan-400 transition" onclick="SFX.toggle()" title="เปิด/ปิดเสียง (Sound FX)">
+                <i class="fas fa-volume-mute text-gray-500"></i>
+            </button>
             <div class="hidden sm:block text-right">
                 <div class="text-[9px] text-cyan-600 font-tech mb-1 uppercase tracking-widest flex items-center justify-end gap-1">
                     <span id="hub-network-status" class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> <span id="hub-network-text">ONLINE</span>
@@ -184,26 +192,29 @@
         <!-- Sidebar Navigation -->
         <nav class="sidebar" id="sidebar">
             <div class="p-4 border-b border-gray-800 flex items-center gap-3 mt-2">
-                <img src="คิรโตะธีมดำ.jpg" alt="Kirito" class="w-10 h-10 rounded-full border border-cyan-500 object-cover shadow-[0_0_10px_rgba(0,242,255,0.3)]" onerror="this.src='https://via.placeholder.com/40'">
+                <img src="คิรโตะธีมดำ.jpg" alt="Kirito" class="w-10 h-10 rounded-full border border-cyan-500 object-cover shadow-[0_0_10px_rgba(0,242,255,0.3)]" onerror="this.src='คิริโตะ.jpg'">
                 <div>
                     <div class="text-xs font-tech text-white">MASTER_CONTROL</div>
                     <div class="text-[9px] text-purple-400 font-tech">V9.0 AWAKENING</div>
                 </div>
             </div>
             <div class="flex-grow py-2">
-                <div class="nav-item active sound-hover" onclick="SFX.play('click'); switchView('hub')" data-target="hub">
+                <div class="nav-item active" onclick="SFX.play('click'); switchView('hub')" data-target="hub">
                     <i class="fas fa-home w-5 text-center"></i> <span>SYSTEM HUB</span>
                 </div>
-                <div class="nav-item sound-hover" onclick="SFX.play('click'); switchView('dr')" data-target="dr" style="--neon-blue: #00f2ff;">
+                <div class="nav-item" onclick="SFX.play('click'); switchView('dr')" data-target="dr" style="--neon-blue: #00f2ff;">
                     <i class="fas fa-bolt w-5 text-center"></i> <span>DARK REPULSER</span>
                 </div>
-                <div class="nav-item sound-hover" onclick="SFX.play('click'); switchView('wm')" data-target="wm" style="--neon-blue: #f97316;">
+                <div class="nav-item" onclick="SFX.play('click'); switchView('wm')" data-target="wm" style="--neon-blue: #f97316;">
                     <i class="fas fa-copyright w-5 text-center"></i> <span>WATERMARK AI</span>
                 </div>
-                <div class="nav-item sound-hover" onclick="SFX.play('click'); switchView('elu')" data-target="elu" style="--neon-blue: #a855f7;">
+                <div class="nav-item" onclick="SFX.play('click'); switchView('elu')" data-target="elu" style="--neon-blue: #a855f7;">
                     <i class="fas fa-images w-5 text-center"></i> <span>ELUCIDATOR</span>
                 </div>
-                <div class="nav-item sound-hover" onclick="SFX.play('click'); switchView('dl')" data-target="dl" style="--neon-blue: #ef4444;">
+                <div class="nav-item" onclick="SFX.play('click'); switchView('cmp')" data-target="cmp" style="--neon-blue: #06b6d4;">
+                    <i class="fas fa-compress-arrows-alt w-5 text-center"></i> <span>COMPRESSOR</span>
+                </div>
+                <div class="nav-item" onclick="SFX.play('click'); switchView('dl')" data-target="dl" style="--neon-blue: #ef4444;">
                     <i class="fas fa-cloud-download-alt w-5 text-center"></i> <span>DOWNLOADER</span>
                 </div>
             </div>
@@ -220,7 +231,7 @@
             <section id="view-hub" class="view-section active">
                 <div class="max-w-4xl mx-auto w-full pt-6 text-center">
                     <div class="inline-block relative mb-6">
-                        <img src="คิรโตะธีมดำ.jpg" class="w-28 h-28 rounded-full border-2 border-cyan-500 shadow-[0_0_30px_rgba(0,242,255,0.5)] object-cover" onerror="this.src='https://via.placeholder.com/128'">
+                        <img src="คิรโตะธีมดำ.jpg" class="w-28 h-28 rounded-full border-2 border-cyan-500 shadow-[0_0_30px_rgba(0,242,255,0.5)] object-cover" onerror="this.src='คิริโตะ.jpg'">
                         <div class="absolute bottom-1 right-1 w-5 h-5 bg-green-500 rounded-full border-2 border-black animate-pulse"></div>
                     </div>
                     <h2 class="font-tech text-4xl font-bold text-white mb-1 uppercase drop-shadow-[0_0_10px_rgba(0,242,255,0.5)]">SYSTEM <span class="text-cyan-400">HUB</span></h2>
@@ -692,6 +703,150 @@
                 </div>
             </section>
 
+            <!-- 6. COMPRESSOR MASTER -->
+            <section id="view-cmp" class="view-section">
+                <div class="flex justify-between items-center mb-4">
+                    <h2 class="font-tech text-xl font-bold text-cyan-400 tracking-widest drop-shadow-[0_0_5px_cyan]"><i class="fas fa-compress-arrows-alt"></i> COMPRESSOR MASTER <span class="text-xs text-gray-500">UNIVERSAL V1.0</span></h2>
+                </div>
+                
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+                    <!-- Settings & Upload Column -->
+                    <div class="lg:col-span-4 sao-panel p-4 flex flex-col gap-4 lg:sticky lg:top-4 z-10">
+                        <div id="cmp-drop-zone" class="drop-zone p-5 text-center cursor-pointer bg-black/40" onclick="document.getElementById('cmp-file').click()">
+                            <input type="file" id="cmp-file" multiple accept="*/*" class="hidden" onchange="CMP.handleFiles(this.files)">
+                            <i class="fas fa-file-archive text-3xl text-cyan-500 mb-2 group-hover:text-cyan-300 transition"></i>
+                            <p class="text-xs font-bold text-cyan-300 font-thai">ลากไฟล์ลงที่นี่ หรือ คลิกเพื่อเลือกไฟล์</p>
+                            <p class="text-[8px] text-gray-400 font-tech mt-1">IMAGES (JPG/PNG/WEBP), VIDEO (MP4/WEBM), PDF, DOCS, ANY FILE</p>
+                        </div>
+                        
+                        <!-- Compression Presets -->
+                        <div>
+                            <label class="text-[10px] font-bold text-cyan-400 uppercase mb-1.5 block">เลือกระดับการบีบอัด (Presets)</label>
+                            <div class="grid grid-cols-2 gap-2">
+                                <button type="button" class="cmp-preset-btn p-2 rounded border border-gray-700 bg-black/50 text-left hover:border-cyan-400 transition" onclick="CMP.setPreset('max')" id="cmp-preset-max">
+                                    <div class="text-[11px] font-bold text-cyan-300">🗜️ บีบอัดสูงสุด</div>
+                                    <div class="text-[8px] text-gray-400">ลดขนาดมากสุด (ประหยัด 70-95%)</div>
+                                </button>
+                                <button type="button" class="cmp-preset-btn active p-2 rounded border border-cyan-500 bg-cyan-950/40 text-left hover:border-cyan-400 transition shadow-[0_0_10px_rgba(6,182,212,0.2)]" onclick="CMP.setPreset('balanced')" id="cmp-preset-balanced">
+                                    <div class="text-[11px] font-bold text-green-400">⚖️ สมดุล (แนะนำ)</div>
+                                    <div class="text-[8px] text-gray-400">ภาพ/วิดีโอชัด ไฟล์เล็กลง 50-80%</div>
+                                </button>
+                                <button type="button" class="cmp-preset-btn p-2 rounded border border-gray-700 bg-black/50 text-left hover:border-cyan-400 transition" onclick="CMP.setPreset('high')" id="cmp-preset-high">
+                                    <div class="text-[11px] font-bold text-purple-400">💎 เน้นคุณภาพ</div>
+                                    <div class="text-[8px] text-gray-400">รักษาความคมชัดสูง ลด 30-50%</div>
+                                </button>
+                                <button type="button" class="cmp-preset-btn p-2 rounded border border-gray-700 bg-black/50 text-left hover:border-cyan-400 transition" onclick="CMP.setPreset('custom')" id="cmp-preset-custom">
+                                    <div class="text-[11px] font-bold text-orange-400">⚙️ กำหนดเอง</div>
+                                    <div class="text-[8px] text-gray-400">ปรับ Slider คุณภาพละเอียด</div>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Granular Settings (Custom/Fine-tune) -->
+                        <div id="cmp-custom-options" class="space-y-3 font-thai border-t border-gray-800 pt-3">
+                            <!-- Image settings -->
+                            <div class="bg-black/40 p-2.5 border border-gray-800 rounded">
+                                <label class="text-[10px] font-bold text-cyan-400 uppercase flex items-center justify-between mb-1">
+                                    <span><i class="fas fa-image text-cyan-400 mr-1"></i> คุณภาพรูปภาพ (Quality)</span>
+                                    <span id="cmp-img-quality-val" class="font-tech text-cyan-300">75%</span>
+                                </label>
+                                <input type="range" id="cmp-img-quality" min="10" max="100" value="75" oninput="CMP.syncImgQuality(this.value)">
+                                
+                                <div class="grid grid-cols-2 gap-2 mt-2">
+                                    <div>
+                                        <label class="text-[9px] text-gray-400 uppercase">ย่อขนาดรูป (Resize)</label>
+                                        <select id="cmp-img-resize" class="input-sao text-xs" onchange="Prefs.save('cmp-img-resize')">
+                                            <option value="1">ขนาดเดิม (100%)</option>
+                                            <option value="0.75">ย่อเหลือ 75%</option>
+                                            <option value="0.5">ย่อเหลือ 50%</option>
+                                            <option value="fhd">Full HD (1080p)</option>
+                                            <option value="hd">HD (720p)</option>
+                                            <option value="web">Web (800px)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="text-[9px] text-gray-400 uppercase">สกุลไฟล์รูปเป้าหมาย</label>
+                                        <select id="cmp-img-format" class="input-sao text-xs" onchange="Prefs.save('cmp-img-format')">
+                                            <option value="auto">Auto (WebP แนะนำ)</option>
+                                            <option value="image/webp">WEBP (ไฟล์เล็กสุด)</option>
+                                            <option value="image/jpeg">JPEG / JPG</option>
+                                            <option value="original">คงสกุลเดิม</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Video settings -->
+                            <div class="bg-black/40 p-2.5 border border-gray-800 rounded">
+                                <label class="text-[10px] font-bold text-red-400 uppercase flex items-center justify-between mb-1">
+                                    <span><i class="fas fa-video text-red-400 mr-1"></i> บีบอัดวิดีโอ (Video Mode)</span>
+                                </label>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label class="text-[9px] text-gray-400 uppercase">ความละเอียดวิดีโอ</label>
+                                        <select id="cmp-vid-res" class="input-sao text-xs" onchange="Prefs.save('cmp-vid-res')">
+                                            <option value="original">ขนาดเดิม</option>
+                                            <option value="1080">1080p Full HD</option>
+                                            <option value="720" selected>720p HD (แนะนำ)</option>
+                                            <option value="480">480p SD</option>
+                                            <option value="360">360p Low</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="text-[9px] text-gray-400 uppercase">บิตเรต / ความเร็ว</label>
+                                        <select id="cmp-vid-bitrate" class="input-sao text-xs" onchange="Prefs.save('cmp-vid-bitrate')">
+                                            <option value="600000">🗜️ เล็กสุด (600 Kbps)</option>
+                                            <option value="1200000" selected>⚖️ สมดุล (1.2 Mbps)</option>
+                                            <option value="2500000">💎 ชัดสูง (2.5 Mbps)</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Zip / Doc settings -->
+                            <div class="bg-black/40 p-2.5 border border-gray-800 rounded">
+                                <label class="text-[10px] font-bold text-purple-400 uppercase flex items-center justify-between mb-1">
+                                    <span><i class="fas fa-file-pdf text-purple-400 mr-1"></i> เอกสาร & ไฟล์ทั่วไป (Docs/Zip)</span>
+                                </label>
+                                <div class="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label class="text-[9px] text-gray-400 uppercase">ระดับ DEFLATE</label>
+                                        <select id="cmp-zip-level" class="input-sao text-xs" onchange="Prefs.save('cmp-zip-level')">
+                                            <option value="9" selected>Level 9 (บีบอัดสูงสุด)</option>
+                                            <option value="6">Level 6 (มาตรฐาน)</option>
+                                            <option value="1">Level 1 (เร็วสุด)</option>
+                                        </select>
+                                    </div>
+                                    <div>
+                                        <label class="text-[9px] text-gray-400 uppercase">คำนำหน้าชื่อใหม่</label>
+                                        <input type="text" id="cmp-prefix" placeholder="min_ (เว้นว่างได้)" class="input-sao text-xs" onchange="Prefs.save('cmp-prefix')">
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <button onclick="CMP.processAll()" id="cmp-btn-process" class="btn-sao w-full py-3 mt-1 text-xs border-cyan-500 text-cyan-300" style="--neon-blue: #06b6d4;"><i class="fas fa-bolt"></i> เริ่มบีบอัดทั้งหมด (COMPRESS ALL)</button>
+                        <button onclick="CMP.downloadAllZip()" id="cmp-btn-dl" class="btn-sao w-full py-2.5 text-xs border-green-500 text-green-400 hidden" style="--neon-blue: #22c55e;"><i class="fas fa-file-archive"></i> ดาวน์โหลดทั้งหมด (ZIP Package)</button>
+                    </div>
+
+                    <!-- Queue and Results Column -->
+                    <div class="lg:col-span-8 sao-panel p-4 flex flex-col bg-black/80 min-h-[420px]">
+                        <div class="flex flex-wrap justify-between items-center mb-4 pb-2 border-b border-gray-800 sticky top-0 bg-black/90 z-10 backdrop-blur-sm -mx-4 px-4 gap-2">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="text-[10px] font-tech text-gray-400" id="cmp-count">0 FILES</span>
+                                <span id="cmp-stats-badge" class="bg-cyan-950/40 text-cyan-400 border border-cyan-500/40 px-2 py-0.5 rounded text-[9px] font-tech hidden"></span>
+                            </div>
+                            <div class="flex gap-2">
+                                <button onclick="CMP.clear()" class="text-red-500 text-[10px] hover:text-white transition bg-gray-900/50 px-2 py-1 rounded"><i class="fas fa-trash"></i> CLEAR</button>
+                            </div>
+                        </div>
+                        <div id="cmp-list" class="space-y-2 pb-10">
+                            <div class="opacity-30 flex flex-col items-center justify-center h-full min-h-[300px]"><i class="fas fa-compress-arrows-alt text-4xl mb-2"></i> WAITING FOR FILES</div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
         </main>
     </div>
 
@@ -775,31 +930,46 @@
 
         const SFX = {
             ctx: null,
+            enabled: localStorage.getItem('kirito_sound_enabled') === 'true',
+            toggle: () => {
+                SFX.enabled = !SFX.enabled;
+                localStorage.setItem('kirito_sound_enabled', SFX.enabled);
+                SFX.updateUI();
+                if (SFX.enabled) {
+                    SFX.play('click');
+                    Toast.show("เปิดระบบเสียงแล้ว (Sound Enabled)", "info");
+                } else {
+                    Toast.show("ปิดระบบเสียงแล้ว (Sound Muted)", "info");
+                }
+            },
+            updateUI: () => {
+                const btn = document.getElementById('sound-toggle-btn');
+                if (btn) {
+                    btn.innerHTML = SFX.enabled ? '<i class="fas fa-volume-up text-cyan-400"></i>' : '<i class="fas fa-volume-mute text-gray-500"></i>';
+                    btn.title = SFX.enabled ? 'ปิดเสียง (Mute)' : 'เปิดเสียง (Unmute)';
+                }
+            },
             init: () => { if(!SFX.ctx) SFX.ctx = new (window.AudioContext || window.webkitAudioContext)(); },
             play: (type) => {
+                if(!SFX.enabled) return;
+                if(type === 'hover') return; // Silent hover
                 if(!SFX.ctx) SFX.init();
                 if(SFX.ctx.state === 'suspended') SFX.ctx.resume();
                 try {
                     const osc = SFX.ctx.createOscillator(); const gain = SFX.ctx.createGain();
                     osc.connect(gain); gain.connect(SFX.ctx.destination);
                     const now = SFX.ctx.currentTime;
-                    if(type === 'hover') { 
-                        osc.type = 'sine'; osc.frequency.setValueAtTime(800, now); osc.frequency.exponentialRampToValueAtTime(1200, now+0.03);
-                        gain.gain.setValueAtTime(0.015, now); osc.start(now); osc.stop(now + 0.03); 
-                    }
                     if(type === 'click') { 
-                        osc.type = 'square'; osc.frequency.setValueAtTime(1200, now); osc.frequency.exponentialRampToValueAtTime(400, now + 0.08); 
-                        gain.gain.setValueAtTime(0.05, now); gain.gain.exponentialRampToValueAtTime(0.01, now+0.08); osc.start(now); osc.stop(now + 0.08); 
+                        osc.type = 'sine'; osc.frequency.setValueAtTime(800, now); osc.frequency.exponentialRampToValueAtTime(400, now + 0.05); 
+                        gain.gain.setValueAtTime(0.03, now); gain.gain.exponentialRampToValueAtTime(0.001, now+0.05); osc.start(now); osc.stop(now + 0.05); 
                     }
                     if(type === 'error') { 
-                        osc.type = 'sawtooth'; osc.frequency.setValueAtTime(300, now); osc.frequency.exponentialRampToValueAtTime(100, now + 0.2); 
-                        gain.gain.setValueAtTime(0.05, now); osc.start(now); osc.stop(now + 0.2); 
+                        osc.type = 'sawtooth'; osc.frequency.setValueAtTime(300, now); osc.frequency.exponentialRampToValueAtTime(100, now + 0.15); 
+                        gain.gain.setValueAtTime(0.04, now); osc.start(now); osc.stop(now + 0.15); 
                     }
                 } catch(e) {}
             }
         };
-
-        document.addEventListener('mouseover', (e) => { if(e.target.closest('.sound-hover')) SFX.play('hover'); });
 
         const initBackground = () => {
             const canvas = document.getElementById('bg-canvas'); const ctx = canvas.getContext('2d');
@@ -836,14 +1006,14 @@
             globalOverlay.classList.remove('active');
             
             if(e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                SFX.play('hover');
                 if(currentActiveView === 'dr') DR.handleFiles(e.dataTransfer.files);
                 else if(currentActiveView === 'wm') WM.handleFiles(e.dataTransfer.files);
                 else if(currentActiveView === 'elu') ELU.handleFiles(e.dataTransfer.files);
+                else if(currentActiveView === 'cmp') CMP.handleFiles(e.dataTransfer.files);
                 else {
                     const file = e.dataTransfer.files[0];
                     if(file.type.startsWith('image/')) { switchView('wm'); WM.handleFiles(e.dataTransfer.files); }
-                    else { switchView('elu'); ELU.handleFiles(e.dataTransfer.files); }
+                    else { switchView('cmp'); CMP.handleFiles(e.dataTransfer.files); }
                 }
             }
         });
@@ -876,13 +1046,16 @@
             load: (id, def) => { const v = localStorage.getItem('kirito_pref_'+id); if(v !== null && document.getElementById(id)) document.getElementById(id).value = v; else if(def && document.getElementById(id)) document.getElementById(id).value = def; },
             loadCheck: (id) => { const v = localStorage.getItem('kirito_pref_'+id); if(v !== null && document.getElementById(id)) document.getElementById(id).checked = (v === 'true'); },
             initAll: () => {
-                const textInputs = ['wm-text', 'wm-pos', 'wm-font', 'wm-color', 'wm-gap-slide', 'wm-gap-num', 'elu-prefix', 'elu-format', 'elu-quality', 'elu-resize', 'elu-filter', 'elu-wm-text', 'elu-wm-pos', 'elu-bg-color', 'elu-batch-size', 'elu-batch-mode', 'dl-url', 'dl-manual-url', 'dr-newname', 'dr-find', 'dr-replace', 'dr-prefix', 'dr-suffix', 'dr-case', 'dr-ext-mode', 'dr-ext-new', 'dr-num-start', 'dr-num-digits', 'dr-num-pos'];
+                SFX.updateUI();
+                const textInputs = ['wm-text', 'wm-pos', 'wm-font', 'wm-color', 'wm-gap-slide', 'wm-gap-num', 'elu-prefix', 'elu-format', 'elu-quality', 'elu-resize', 'elu-filter', 'elu-wm-text', 'elu-wm-pos', 'elu-bg-color', 'elu-batch-size', 'elu-batch-mode', 'dl-url', 'dl-manual-url', 'dr-newname', 'dr-find', 'dr-replace', 'dr-prefix', 'dr-suffix', 'dr-case', 'dr-ext-mode', 'dr-ext-new', 'dr-num-start', 'dr-num-digits', 'dr-num-pos', 'cmp-img-quality', 'cmp-img-resize', 'cmp-img-format', 'cmp-vid-res', 'cmp-vid-bitrate', 'cmp-zip-level', 'cmp-prefix'];
                 textInputs.forEach(id => Prefs.load(id));
                 const checkInputs = ['wm-stroke', 'elu-pdf-one', 'dr-regex', 'dr-num-enable'];
                 checkInputs.forEach(id => Prefs.loadCheck(id));
                 
                 if(document.getElementById('elu-format')) ELU.updateUI();
                 if(document.getElementById('dr-newname')) DR.preview();
+                const cmpQ = document.getElementById('cmp-img-quality');
+                if(cmpQ) CMP.syncImgQuality(cmpQ.value);
             }
         };
 
@@ -1516,7 +1689,485 @@
         };
 
         // ==========================================
-        // 5. DOWNLOADER (Full Restoration & Multi-Proxy)
+        // 5. COMPRESSOR MASTER (Universal & Video Compressor)
+        // ==========================================
+        const CMP = {
+            files: [],
+            currentPreset: 'balanced',
+            
+            setPreset: (preset) => {
+                CMP.currentPreset = preset;
+                document.querySelectorAll('.cmp-preset-btn').forEach(b => {
+                    b.classList.remove('active', 'border-cyan-500', 'bg-cyan-950/40', 'shadow-[0_0_10px_rgba(6,182,212,0.2)]');
+                    b.classList.add('border-gray-700', 'bg-black/50');
+                });
+                const activeBtn = document.getElementById(`cmp-preset-${preset}`);
+                if(activeBtn) {
+                    activeBtn.classList.add('active', 'border-cyan-500', 'bg-cyan-950/40', 'shadow-[0_0_10px_rgba(6,182,212,0.2)]');
+                    activeBtn.classList.remove('border-gray-700', 'bg-black/50');
+                }
+
+                const qSlider = document.getElementById('cmp-img-quality');
+                const qVal = document.getElementById('cmp-img-quality-val');
+                const rzSelect = document.getElementById('cmp-img-resize');
+                const fmtSelect = document.getElementById('cmp-img-format');
+                const vidRes = document.getElementById('cmp-vid-res');
+                const vidBit = document.getElementById('cmp-vid-bitrate');
+                const zipLvl = document.getElementById('cmp-zip-level');
+
+                if(preset === 'max') {
+                    if(qSlider) qSlider.value = 45;
+                    if(qVal) qVal.innerText = '45%';
+                    if(rzSelect) rzSelect.value = '0.75';
+                    if(fmtSelect) fmtSelect.value = 'image/webp';
+                    if(vidRes) vidRes.value = '480';
+                    if(vidBit) vidBit.value = '600000';
+                    if(zipLvl) zipLvl.value = '9';
+                } else if(preset === 'balanced') {
+                    if(qSlider) qSlider.value = 75;
+                    if(qVal) qVal.innerText = '75%';
+                    if(rzSelect) rzSelect.value = '1';
+                    if(fmtSelect) fmtSelect.value = 'auto';
+                    if(vidRes) vidRes.value = '720';
+                    if(vidBit) vidBit.value = '1200000';
+                    if(zipLvl) zipLvl.value = '9';
+                } else if(preset === 'high') {
+                    if(qSlider) qSlider.value = 90;
+                    if(qVal) qVal.innerText = '90%';
+                    if(rzSelect) rzSelect.value = '1';
+                    if(fmtSelect) fmtSelect.value = 'original';
+                    if(vidRes) vidRes.value = '1080';
+                    if(vidBit) vidBit.value = '2500000';
+                    if(zipLvl) zipLvl.value = '6';
+                }
+            },
+
+            syncImgQuality: (val) => {
+                const lbl = document.getElementById('cmp-img-quality-val');
+                if(lbl) lbl.innerText = `${val}%`;
+            },
+
+            handleFiles: async (fileList) => {
+                let added = 0;
+                for(let f of Array.from(fileList)) {
+                    if(!CMP.files.some(existing => existing.name === f.name && existing.size === f.size)) {
+                        let type = 'other';
+                        const lower = f.name.toLowerCase();
+                        if(f.type.startsWith('image/') || /\.(jpg|jpeg|png|webp|gif|bmp|svg|heic)$/i.test(lower)) type = 'image';
+                        else if(f.type.startsWith('video/') || /\.(mp4|webm|mov|mkv|avi|m4v)$/i.test(lower)) type = 'video';
+                        else if(f.type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|flac)$/i.test(lower)) type = 'audio';
+                        else if(lower.endsWith('.pdf')) type = 'pdf';
+                        else if(/\.(docx|xlsx|pptx|txt|json|html|css|js|zip|rar)$/i.test(lower)) type = 'doc';
+
+                        CMP.files.push({
+                            id: Math.random().toString(36).substr(2,9),
+                            file: f,
+                            name: f.name,
+                            size: f.size,
+                            type: type,
+                            status: 'ready',
+                            progress: 0,
+                            compressedBlob: null,
+                            compressedSize: 0,
+                            outName: f.name,
+                            previewUrl: (type === 'image' || type === 'video') ? URL.createObjectURL(f) : null
+                        });
+                        added++;
+                    }
+                }
+                document.getElementById('cmp-file').value = '';
+                if(added > 0) Toast.show(`เพิ่มไฟล์แล้ว ${added} รายการ`, 'success');
+                CMP.render();
+            },
+
+            render: () => {
+                const list = document.getElementById('cmp-list');
+                list.innerHTML = '';
+                document.getElementById('cmp-count').innerText = `${CMP.files.length} FILES`;
+
+                let origTotal = 0;
+                let compTotal = 0;
+                let doneCount = 0;
+
+                if(CMP.files.length === 0) {
+                    list.innerHTML = `<div class="opacity-30 flex flex-col items-center justify-center h-full min-h-[300px]"><i class="fas fa-compress-arrows-alt text-4xl mb-2"></i> WAITING FOR FILES</div>`;
+                    document.getElementById('cmp-stats-badge').classList.add('hidden');
+                    document.getElementById('cmp-btn-dl').classList.add('hidden');
+                    return;
+                }
+
+                CMP.files.forEach(item => {
+                    origTotal += item.size;
+                    if(item.status === 'done' && item.compressedSize > 0) {
+                        compTotal += item.compressedSize;
+                        doneCount++;
+                    } else {
+                        compTotal += item.size;
+                    }
+
+                    const row = document.createElement('div');
+                    row.className = 'bg-gray-900/90 border border-gray-800 p-3 rounded flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 hover:border-cyan-500/40 transition';
+                    
+                    let thumbHtml = '';
+                    if(item.type === 'image' && item.previewUrl) {
+                        thumbHtml = `<img src="${item.previewUrl}" class="w-12 h-12 rounded object-cover border border-gray-700 cursor-pointer" onclick="Viewer.open('${item.previewUrl}')">`;
+                    } else if(item.type === 'video' && item.previewUrl) {
+                        thumbHtml = `<div class="w-12 h-12 rounded bg-black/60 border border-red-500/40 flex items-center justify-center cursor-pointer text-red-400" onclick="Viewer.open('${item.previewUrl}', 'video')"><i class="fas fa-play"></i></div>`;
+                    } else {
+                        const iconMap = { pdf: 'fa-file-pdf text-red-500', doc: 'fa-file-alt text-blue-400', audio: 'fa-music text-purple-400', other: 'fa-file text-gray-400' };
+                        thumbHtml = `<div class="w-12 h-12 rounded bg-black/60 border border-gray-700 flex items-center justify-center text-xl"><i class="fas ${iconMap[item.type] || iconMap.other}"></i></div>`;
+                    }
+
+                    let savingHtml = '';
+                    if(item.status === 'done') {
+                        const savedPct = Math.max(0, Math.round(((item.size - item.compressedSize) / item.size) * 100));
+                        savingHtml = `
+                            <div class="flex items-center gap-2">
+                                <span class="text-gray-400 line-through text-[9px]">${formatBytes(item.size)}</span>
+                                <span class="text-green-400 font-tech font-bold text-xs"><i class="fas fa-arrow-right text-[8px] mx-1"></i> ${formatBytes(item.compressedSize)}</span>
+                                <span class="bg-green-950/60 text-green-400 border border-green-500/40 text-[9px] px-1.5 py-0.5 rounded font-tech font-bold">-${savedPct}%</span>
+                            </div>
+                        `;
+                    } else if(item.status === 'compressing') {
+                        savingHtml = `
+                            <div class="w-full max-w-[150px]">
+                                <div class="flex justify-between text-[8px] text-cyan-400 font-tech mb-1">
+                                    <span>COMPRESSING...</span>
+                                    <span>${item.progress}%</span>
+                                </div>
+                                <div class="w-full bg-black h-1.5 rounded overflow-hidden border border-cyan-800">
+                                    <div class="bg-cyan-400 h-full transition-all duration-150" style="width: ${item.progress}%"></div>
+                                </div>
+                            </div>
+                        `;
+                    } else if(item.status === 'error') {
+                        savingHtml = `<span class="text-red-400 text-[10px]"><i class="fas fa-exclamation-circle"></i> ล้มเหลว</span>`;
+                    } else {
+                        savingHtml = `<span class="text-gray-400 text-[10px] font-tech">${formatBytes(item.size)} (พร้อมบีบอัด)</span>`;
+                    }
+
+                    row.innerHTML = `
+                        <div class="flex items-center gap-3 min-w-0 flex-1">
+                            ${thumbHtml}
+                            <div class="min-w-0 flex-1">
+                                <div class="text-xs text-white truncate font-medium" title="${item.name}">${item.name}</div>
+                                <div class="mt-1">${savingHtml}</div>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2 w-full sm:w-auto justify-end border-t sm:border-t-0 pt-2 sm:pt-0 border-gray-800">
+                            ${item.status === 'done' ? `
+                                <button onclick="CMP.downloadSingle('${item.id}')" class="btn-sao px-3 py-1 text-[10px] border-green-500 text-green-400 rounded" style="--neon-blue: #22c55e;" title="ดาวน์โหลดไฟล์นี้"><i class="fas fa-download"></i></button>
+                            ` : ''}
+                            <button onclick="CMP.remove('${item.id}')" class="text-red-400 hover:text-white px-2 py-1 text-xs rounded transition" title="ลบรายการ"><i class="fas fa-times"></i></button>
+                        </div>
+                    `;
+                    list.appendChild(row);
+                });
+
+                if(doneCount > 0) {
+                    const totalSavedPct = Math.max(0, Math.round(((origTotal - compTotal) / origTotal) * 100));
+                    const badge = document.getElementById('cmp-stats-badge');
+                    badge.innerHTML = `ประหยัดไป ${formatBytes(origTotal - compTotal)} (-${totalSavedPct}%) 🔥`;
+                    badge.classList.remove('hidden');
+                    document.getElementById('cmp-btn-dl').classList.remove('hidden');
+                } else {
+                    document.getElementById('cmp-stats-badge').classList.add('hidden');
+                    document.getElementById('cmp-btn-dl').classList.add('hidden');
+                }
+            },
+
+            remove: (id) => {
+                const item = CMP.files.find(f => f.id === id);
+                if(item && item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+                CMP.files = CMP.files.filter(f => f.id !== id);
+                CMP.render();
+            },
+
+            clear: () => {
+                SysAlert.confirm("ล้างไฟล์ทั้งหมดในคิว?", () => {
+                    CMP.files.forEach(f => { if(f.previewUrl) URL.revokeObjectURL(f.previewUrl); });
+                    CMP.files = [];
+                    CMP.render();
+                    Toast.show("ล้างคิวไฟล์เรียบร้อย");
+                });
+            },
+
+            // Process Video Compression
+            compressVideoFile: async (item, targetRes, targetBitrate, onProgress) => {
+                return new Promise(async (resolve, reject) => {
+                    try {
+                        const videoUrl = URL.createObjectURL(item.file);
+                        const video = document.createElement('video');
+                        video.src = videoUrl;
+                        video.muted = true;
+                        video.playsInline = true;
+                        video.crossOrigin = 'anonymous';
+
+                        await new Promise((res, rej) => {
+                            video.onloadedmetadata = () => res();
+                            video.onerror = () => rej(new Error('ไม่สามารถโหลดข้อมูลวิดีโอได้'));
+                        });
+
+                        let duration = video.duration;
+                        if(!duration || isNaN(duration) || duration <= 0) duration = 10;
+
+                        let origW = video.videoWidth || 1280;
+                        let origH = video.videoHeight || 720;
+                        let targetW = origW;
+                        let targetH = origH;
+
+                        if(targetRes !== 'original') {
+                            const maxH = parseInt(targetRes);
+                            if(origH > maxH) {
+                                const r = maxH / origH;
+                                targetW = Math.round(origW * r);
+                                targetH = maxH;
+                            }
+                        }
+                        if(targetW % 2 !== 0) targetW--;
+                        if(targetH % 2 !== 0) targetH--;
+
+                        const canvas = document.createElement('canvas');
+                        canvas.width = targetW;
+                        canvas.height = targetH;
+                        const ctx = canvas.getContext('2d', { alpha: false });
+
+                        let mimeType = 'video/webm;codecs=vp9';
+                        if(!MediaRecorder.isTypeSupported(mimeType)) mimeType = 'video/webm;codecs=vp8';
+                        if(!MediaRecorder.isTypeSupported(mimeType)) mimeType = 'video/webm';
+                        if(!MediaRecorder.isTypeSupported(mimeType)) mimeType = 'video/mp4';
+
+                        const stream = canvas.captureStream(30);
+                        
+                        try {
+                            const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+                            const source = audioCtx.createMediaElementSource(video);
+                            const dest = audioCtx.createMediaStreamDestination();
+                            source.connect(dest);
+                            source.connect(audioCtx.destination);
+                            const audioTracks = dest.stream.getAudioTracks();
+                            if(audioTracks && audioTracks.length > 0) stream.addTrack(audioTracks[0]);
+                        } catch(ae) {}
+
+                        const recorder = new MediaRecorder(stream, {
+                            mimeType: MediaRecorder.isTypeSupported(mimeType) ? mimeType : undefined,
+                            videoBitsPerSecond: parseInt(targetBitrate) || 1200000
+                        });
+
+                        const chunks = [];
+                        recorder.ondataavailable = (e) => { if(e.data && e.data.size > 0) chunks.push(e.data); };
+                        recorder.onstop = () => {
+                            URL.revokeObjectURL(videoUrl);
+                            const blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
+                            resolve(blob);
+                        };
+
+                        recorder.start(100);
+                        video.currentTime = 0;
+                        await video.play();
+
+                        const draw = () => {
+                            if(video.paused || video.ended) return;
+                            ctx.drawImage(video, 0, 0, targetW, targetH);
+                            if(onProgress && duration > 0) {
+                                const pct = Math.min(99, Math.round((video.currentTime / duration) * 100));
+                                onProgress(pct);
+                            }
+                            requestAnimationFrame(draw);
+                        };
+                        draw();
+
+                        video.onended = () => {
+                            if(onProgress) onProgress(100);
+                            setTimeout(() => recorder.stop(), 200);
+                        };
+                        video.onerror = (err) => {
+                            recorder.stop();
+                            reject(err);
+                        };
+                    } catch(err) {
+                        reject(err);
+                    }
+                });
+            },
+
+            // Process Image Compression
+            compressImageFile: async (item, quality, resizeOption, formatOption) => {
+                return new Promise(async (resolve, reject) => {
+                    try {
+                        let imgSource = item.file;
+                        if(item.name.toLowerCase().endsWith('.heic')) {
+                            try { imgSource = await heic2any({blob: item.file, toType: 'image/jpeg'}); } catch(e){}
+                        }
+
+                        const reader = new FileReader();
+                        reader.onload = (e) => {
+                            const img = new Image();
+                            img.onload = async () => {
+                                let w = img.width;
+                                let h = img.height;
+
+                                if(resizeOption === '0.75') { w = Math.round(w * 0.75); h = Math.round(h * 0.75); }
+                                else if(resizeOption === '0.5') { w = Math.round(w * 0.5); h = Math.round(h * 0.5); }
+                                else if(resizeOption === 'fhd') { const r = Math.min(1920/w, 1080/h); if(r < 1){ w = Math.round(w*r); h = Math.round(h*r); } }
+                                else if(resizeOption === 'hd') { const r = Math.min(1280/w, 720/h); if(r < 1){ w = Math.round(w*r); h = Math.round(h*r); } }
+                                else if(resizeOption === 'web') { const r = Math.min(800/w, 800/h); if(r < 1){ w = Math.round(w*r); h = Math.round(h*r); } }
+
+                                const canvas = document.createElement('canvas');
+                                canvas.width = w;
+                                canvas.height = h;
+                                const ctx = canvas.getContext('2d');
+                                ctx.drawImage(img, 0, 0, w, h);
+
+                                let outMime = 'image/webp';
+                                let outExt = 'webp';
+                                if(formatOption === 'image/jpeg') { outMime = 'image/jpeg'; outExt = 'jpg'; }
+                                else if(formatOption === 'original') {
+                                    outExt = item.name.split('.').pop().toLowerCase();
+                                    outMime = item.file.type || 'image/jpeg';
+                                } else if(formatOption === 'auto') {
+                                    outMime = 'image/webp';
+                                    outExt = 'webp';
+                                }
+
+                                canvas.toBlob((blob) => {
+                                    canvas.width = 0; canvas.height = 0;
+                                    if(blob) {
+                                        resolve({ blob, ext: outExt });
+                                    } else {
+                                        reject(new Error('Canvas compression failed'));
+                                    }
+                                }, outMime, quality);
+                            };
+                            img.onerror = reject;
+                            img.src = e.target.result;
+                        };
+                        reader.onerror = reject;
+                        reader.readAsDataURL(imgSource);
+                    } catch(e) {
+                        reject(e);
+                    }
+                });
+            },
+
+            // Process All Files
+            processAll: async () => {
+                if(CMP.files.length === 0) return Toast.show("กรุณาเพิ่มไฟล์ก่อนเริ่มบีบอัด", "warn");
+                Loader.show("COMPRESSING FILES...", true);
+
+                const quality = parseInt(document.getElementById('cmp-img-quality').value) / 100;
+                const resize = document.getElementById('cmp-img-resize').value;
+                const format = document.getElementById('cmp-img-format').value;
+                const vidRes = document.getElementById('cmp-vid-res').value;
+                const vidBit = document.getElementById('cmp-vid-bitrate').value;
+                const zipLvl = parseInt(document.getElementById('cmp-zip-level').value) || 9;
+                const prefix = document.getElementById('cmp-prefix').value.trim();
+
+                const total = CMP.files.length;
+
+                for(let i=0; i<total; i++) {
+                    const item = CMP.files[i];
+                    item.status = 'compressing';
+                    item.progress = 10;
+                    CMP.render();
+
+                    try {
+                        if(item.type === 'image') {
+                            item.progress = 50; CMP.render();
+                            const res = await CMP.compressImageFile(item, quality, resize, format);
+                            item.compressedBlob = res.blob;
+                            item.compressedSize = res.blob.size;
+                            const baseName = item.name.replace(/\.[^/.]+$/, '');
+                            item.outName = `${prefix}${baseName}.${res.ext}`;
+                            item.status = 'done';
+                            item.progress = 100;
+                        } else if(item.type === 'video') {
+                            const blob = await CMP.compressVideoFile(item, vidRes, vidBit, (p) => {
+                                item.progress = p;
+                                CMP.render();
+                            });
+                            item.compressedBlob = blob;
+                            item.compressedSize = blob.size;
+                            const baseName = item.name.replace(/\.[^/.]+$/, '');
+                            item.outName = `${prefix}${baseName}.webm`;
+                            item.status = 'done';
+                            item.progress = 100;
+                        } else {
+                            item.progress = 50; CMP.render();
+                            const zip = new JSZip();
+                            zip.file(item.name, item.file);
+                            const compressedZip = await zip.generateAsync({
+                                type: 'blob',
+                                compression: 'DEFLATE',
+                                compressionOptions: { level: zipLvl }
+                            }, (metadata) => {
+                                item.progress = Math.round(metadata.percent);
+                                CMP.render();
+                            });
+
+                            item.compressedBlob = compressedZip;
+                            item.compressedSize = compressedZip.size;
+                            item.outName = `${prefix}${item.name}.zip`;
+                            item.status = 'done';
+                            item.progress = 100;
+                        }
+                    } catch(err) {
+                        console.error("Compression error on", item.name, err);
+                        item.status = 'error';
+                    }
+
+                    Loader.update(((i+1)/total)*100);
+                }
+
+                Loader.hide();
+                CMP.render();
+                Toast.show("บีบอัดไฟล์ทั้งหมดเสร็จสิ้นแล้ว!", "success");
+            },
+
+            downloadSingle: (id) => {
+                const item = CMP.files.find(f => f.id === id);
+                if(item && item.compressedBlob) {
+                    saveAs(item.compressedBlob, item.outName);
+                    Toast.show(`บันทึก ${item.outName} แล้ว`, 'success');
+                }
+            },
+
+            downloadAllZip: async () => {
+                const doneItems = CMP.files.filter(f => f.status === 'done' && f.compressedBlob);
+                if(doneItems.length === 0) return Toast.show("ไม่มีไฟล์ที่บีบอัดเสร็จแล้ว", "warn");
+
+                if(doneItems.length === 1) {
+                    saveAs(doneItems[0].compressedBlob, doneItems[0].outName);
+                    return;
+                }
+
+                Loader.show("PACKING ZIP...", true);
+                const zip = new JSZip();
+                const folder = zip.folder("Compressed_Files");
+                const tracker = {};
+
+                for(let i=0; i<doneItems.length; i++) {
+                    let fn = sanitizeFileName(doneItems[i].outName);
+                    if(tracker[fn] !== undefined) {
+                        tracker[fn]++;
+                        const dot = fn.lastIndexOf('.');
+                        fn = dot !== -1 ? `${fn.substring(0,dot)}_(${tracker[fn]})${fn.substring(dot)}` : `${fn}_(${tracker[fn]})`;
+                    } else {
+                        tracker[fn] = 0;
+                    }
+                    folder.file(fn, doneItems[i].compressedBlob);
+                    Loader.update(((i+1)/doneItems.length)*100);
+                }
+
+                const outBlob = await zip.generateAsync({type: 'blob'});
+                saveAs(outBlob, `Kirito_Compressed_${Date.now()}.zip`);
+                Loader.hide();
+                Toast.show("ดาวน์โหลด ZIP รวมทุกไฟล์สำเร็จ!", "success");
+            }
+        };
+
+        // ==========================================
+        // 6. DOWNLOADER (Full Restoration & Multi-Proxy)
         // ==========================================
         const DL = {
             media: [], currentMain: 'all', currentSub: 'all', currentSize: 'all', currentDuration: 'all',
@@ -2255,11 +2906,16 @@
                             }
                         }
                     }, 500);
-                } else if (['hub', 'dr', 'wm', 'elu', 'dl'].includes(hash)) {
+                } else if (['hub', 'dr', 'wm', 'elu', 'cmp', 'dl'].includes(hash)) {
                     initialView = hash;
                 }
             }
             switchView(initialView);
+
+            // Register Service Worker for offline PWA
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW error:', err));
+            }
         };
         // Listen for Hash Changes
         window.addEventListener('hashchange', () => {
@@ -2276,7 +2932,7 @@
                         Toast.show("👉 กดปุ่มวาง (Ctrl+V) ลิงก์ที่คัดลอกมาลงในช่องนี้ได้เลยครับ!", "info");
                     }
                 }
-            } else if (['hub', 'dr', 'wm', 'elu', 'dl'].includes(hash)) {
+            } else if (['hub', 'dr', 'wm', 'elu', 'cmp', 'dl'].includes(hash)) {
                 switchView(hash);
             }
         });

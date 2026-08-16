@@ -7,7 +7,8 @@
     
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#000000">
-    <link rel="icon" type="image/png" href="คิรโตะธีมดำ.jpg">
+    <link rel="icon" type="image/jpeg" href="คิรโตะธีมดำ.jpg">
+    <link rel="shortcut icon" type="image/jpeg" href="คิรโตะธีมดำ.jpg">
     <link rel="apple-touch-icon" href="คิรโตะธีมดำ.jpg">
     
     <!-- Preconnect & Fonts -->
@@ -16,7 +17,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;600;700&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     
-    <!-- Tailwind CSS (for modern layout styling) -->
+    <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
 
     <style>
@@ -97,9 +98,9 @@
         .btn-elu i { color: #a855f7; }
         .btn-elu:hover { box-shadow: 0 0 15px rgba(168, 85, 247, 0.3); border-color: #a855f7; }
 
-        .btn-sys { border-left: 4px solid var(--system-green); }
-        .btn-sys i { color: var(--system-green); }
-        .btn-sys:hover { box-shadow: 0 0 15px rgba(57, 255, 20, 0.3); border-color: var(--system-green); }
+        .btn-cmp { border-left: 4px solid #06b6d4; }
+        .btn-cmp i { color: #06b6d4; }
+        .btn-cmp:hover { box-shadow: 0 0 15px rgba(6, 182, 212, 0.3); border-color: #06b6d4; background: rgba(6, 182, 212, 0.1); }
 
         .btn-dl { border-left: 4px solid var(--alert-red); }
         .btn-dl i { color: var(--alert-red); }
@@ -128,7 +129,7 @@
     <!-- Header -->
     <header class="w-full bg-black/90 border-b border-cyan-800/60 flex justify-between items-center px-4 md:px-8 py-3 relative z-50 backdrop-blur-md">
         <div class="flex items-center gap-4">
-            <div class="w-10 h-10 border border-cyan-400 rotate-45 flex items-center justify-center shadow-[0_0_15px_rgba(0,242,255,0.4)] bg-cyan-900/20 sound-hover" onclick="SFX.play('click')">
+            <div class="w-10 h-10 border border-cyan-400 rotate-45 flex items-center justify-center shadow-[0_0_15px_rgba(0,242,255,0.4)] bg-cyan-900/20 cursor-pointer" onclick="SFX.play('click')">
                 <div class="-rotate-45 text-cyan-200 text-lg"><i class="fas fa-home"></i></div>
             </div>
             <div>
@@ -138,7 +139,11 @@
                 <div class="text-[9px] text-cyan-600 font-tech tracking-[0.2em] uppercase">Porathat_012</div>
             </div>
         </div>
-        <div class="flex items-center gap-6">
+        <div class="flex items-center gap-4">
+            <!-- Sound Toggle Button -->
+            <button id="sound-toggle-btn" class="w-8 h-8 rounded border border-gray-700 bg-black/60 flex items-center justify-center hover:border-cyan-400 transition" onclick="SFX.toggle()" title="เปิด/ปิดเสียง (Sound FX)">
+                <i class="fas fa-volume-mute text-gray-500"></i>
+            </button>
             <div class="hidden sm:block text-right">
                 <div class="text-[9px] text-cyan-600 font-tech mb-1 uppercase tracking-widest flex items-center justify-end gap-2">
                     <span id="hub-network-status" class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> <span id="hub-network-text">ONLINE</span>
@@ -195,7 +200,7 @@
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
 
             <!-- THE MASTER SYSTEM LINK -->
-            <a href="System_Master.html#hub" class="link-btn btn-master sound-hover md:col-span-2" onclick="SFX.play('click')">
+            <a href="System_Master.html#hub" class="link-btn btn-master md:col-span-2" onclick="SFX.play('click')">
                 <i class="fas fa-crown btn-icon text-yellow-500"></i>
                 <div class="btn-text">
                     KIRITO SYSTEM MASTER
@@ -204,7 +209,7 @@
                 <span class="status-dot"></span>
             </a>
 
-            <a href="System_Master.html#dr" class="link-btn btn-dr sound-hover" onclick="SFX.play('click')">
+            <a href="System_Master.html#dr" class="link-btn btn-dr" onclick="SFX.play('click')">
                 <i class="fas fa-bolt btn-icon"></i>
                 <div class="btn-text">
                     DARK REPULSER
@@ -213,7 +218,7 @@
                 <span class="status-dot"></span>
             </a>
             
-            <a href="System_Master.html#wm" class="link-btn btn-wm sound-hover" onclick="SFX.play('click')">
+            <a href="System_Master.html#wm" class="link-btn btn-wm" onclick="SFX.play('click')">
                 <i class="fas fa-copyright btn-icon"></i>
                 <div class="btn-text">
                     WATERMARK TITANIUM
@@ -222,7 +227,7 @@
                 <span class="status-dot"></span>
             </a>
 
-            <a href="System_Master.html#elu" class="link-btn btn-elu sound-hover" onclick="SFX.play('click')">
+            <a href="System_Master.html#elu" class="link-btn btn-elu" onclick="SFX.play('click')">
                 <i class="fas fa-images btn-icon"></i>
                 <div class="btn-text">
                     ELUCIDATOR 
@@ -231,7 +236,17 @@
                 <span class="status-dot"></span>
             </a>
 
-            <a href="System_Master.html#dl" class="link-btn btn-dl sound-hover" onclick="SFX.play('click')">
+            <!-- NEW COMPRESSOR MASTER LINK -->
+            <a href="System_Master.html#cmp" class="link-btn btn-cmp" onclick="SFX.play('click')">
+                <i class="fas fa-compress-arrows-alt btn-icon text-cyan-400"></i>
+                <div class="btn-text">
+                    COMPRESSOR MASTER
+                    <span class="btn-subtext">ระบบบีบอัดไฟล์และวิดีโออัจฉริยะ (Images, Video, PDF, Docs, Zip)</span>
+                </div>
+                <span class="status-dot"></span>
+            </a>
+
+            <a href="System_Master.html#dl" class="link-btn btn-dl" onclick="SFX.play('click')">
                 <i class="fas fa-cloud-download-alt btn-icon"></i>
                 <div class="btn-text">
                     KIRITO DOWNLOADER
@@ -248,34 +263,48 @@
 
     <script>
         // ==========================================
-        // SYSTEM CORE: Hologram, Audio & Telemetry
+        // SYSTEM CORE: Hologram, Sound & Telemetry
         // ==========================================
         
-        // 1. Web Audio API Sound Effects (SAO Style)
+        // 1. Web Audio API Sound Effects (Clean, Toggleable, Non-intrusive)
         const SFX = {
             ctx: null,
+            enabled: localStorage.getItem('kirito_sound_enabled') === 'true',
+            toggle: () => {
+                SFX.enabled = !SFX.enabled;
+                localStorage.setItem('kirito_sound_enabled', SFX.enabled);
+                SFX.updateUI();
+                if (SFX.enabled) {
+                    SFX.play('click');
+                }
+            },
+            updateUI: () => {
+                const btn = document.getElementById('sound-toggle-btn');
+                if (btn) {
+                    btn.innerHTML = SFX.enabled ? '<i class="fas fa-volume-up text-cyan-400"></i>' : '<i class="fas fa-volume-mute text-gray-500"></i>';
+                    btn.title = SFX.enabled ? 'ปิดเสียง (Mute)' : 'เปิดเสียง (Unmute)';
+                }
+            },
             init: () => { if(!SFX.ctx) SFX.ctx = new (window.AudioContext || window.webkitAudioContext)(); },
             play: (type) => {
+                if(!SFX.enabled) return;
+                if(type === 'hover') return; // Silent hover
                 if(!SFX.ctx) SFX.init();
                 if(SFX.ctx.state === 'suspended') SFX.ctx.resume();
                 try {
                     const osc = SFX.ctx.createOscillator(); const gain = SFX.ctx.createGain();
                     osc.connect(gain); gain.connect(SFX.ctx.destination);
                     const now = SFX.ctx.currentTime;
-                    if(type === 'hover') { 
-                        osc.type = 'sine'; osc.frequency.setValueAtTime(800, now); osc.frequency.exponentialRampToValueAtTime(1200, now+0.03);
-                        gain.gain.setValueAtTime(0.015, now); osc.start(now); osc.stop(now + 0.03); 
-                    }
                     if(type === 'click') { 
-                        osc.type = 'square'; osc.frequency.setValueAtTime(1200, now); osc.frequency.exponentialRampToValueAtTime(400, now + 0.08); 
-                        gain.gain.setValueAtTime(0.05, now); gain.gain.exponentialRampToValueAtTime(0.01, now+0.08); osc.start(now); osc.stop(now + 0.08); 
+                        osc.type = 'sine'; osc.frequency.setValueAtTime(800, now); osc.frequency.exponentialRampToValueAtTime(400, now + 0.05); 
+                        gain.gain.setValueAtTime(0.03, now); gain.gain.exponentialRampToValueAtTime(0.001, now+0.05); osc.start(now); osc.stop(now + 0.05); 
                     }
                 } catch(e) {}
             }
         };
 
-        // Attach Hover SFX to UI globally
-        document.addEventListener('mouseover', (e) => { if(e.target.closest('.sound-hover') || e.target.closest('.link-btn')) SFX.play('hover'); });
+        // Initialize Sound UI state
+        SFX.updateUI();
 
         // 2. Matrix/SAO Hologram Background
         const initBackground = () => {
@@ -307,7 +336,7 @@
                     else document.getElementById('hub-battery-status').innerText = '60 Wh (Discharging)';
                 };
                 updateBat(); b.onlevelchange = updateBat; b.onchargingchange = updateBat;
-            });
+            }).catch(()=>{});
         }
 
         const updateNet = () => {
@@ -323,6 +352,9 @@
                 document.getElementById('hub-ram').style.width = '85%'; 
                 document.getElementById('hub-ssd').style.width = '45%'; 
             }, 300);
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW registration error:', err));
+            }
         };
     </script>
 </body>
