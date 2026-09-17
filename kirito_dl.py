@@ -154,6 +154,41 @@ def read_cr_lf(stream):
         else:
             buf.append(ch)
 
+def generate_smart_filename(url: str, title: str = "", referer: str = "") -> str:
+    if title:
+        clean = sanitize_name(title)
+        if clean.lower() not in ('playlist', 'video', 'stream', 'master', 'index', 'manifest', 'm3u8'):
+            return clean
+
+    if referer:
+        try:
+            p = urllib.parse.urlparse(referer)
+            path_parts = [seg for seg in p.path.split('/') if seg]
+            if path_parts:
+                candidate = path_parts[-1].split('?')[0].split('#')[0]
+                if len(candidate) > 4 and candidate.lower() not in ('watch', 'video', 'videos', 'index', 'default'):
+                    return sanitize_name(candidate)
+        except Exception:
+            pass
+
+    try:
+        p = urllib.parse.urlparse(url)
+        domain = p.netloc.split('.')[0] if p.netloc else "stream"
+        domain = re.sub(r'^(www\d*|m)$', 'stream', domain)
+        path_parts = [seg for seg in p.path.split('/') if seg]
+        meaningful = []
+        for seg in path_parts:
+            s_clean = re.sub(r'\.(m3u8|mp4|ts|m4v)$', '', seg, flags=re.IGNORECASE)
+            s_low = s_clean.lower()
+            if s_low in ('playlist', 'master', 'index', 'manifest', 'm3u8', 'hls', 'stream', 'chunks', 'media', 'videos', 'video'):
+                continue
+            meaningful.append(s_clean)
+        if meaningful:
+            return sanitize_name(f"{domain}_{'_'.join(meaningful)}")
+        return f"{domain}_video_{int(time.time())}"
+    except Exception:
+        return f"KIRITO_VIDEO_{int(time.time())}"
+
 def download(url: str, title: str = "", referer: str = ""):
     if not url:
         print(f" {RED}[!] ไม่พบ URL สำหรับดาวน์โหลด{RESET}")
@@ -161,12 +196,9 @@ def download(url: str, title: str = "", referer: str = ""):
 
     exe = YTDLP_PATH if os.path.exists(YTDLP_PATH) else "yt-dlp"
     
-    # Construct output filename pattern
-    if title:
-        safe_title = sanitize_name(title)
-        out_tmpl = os.path.join(DOWNLOAD_DIR, f"{safe_title}_%(id)s.%(ext)s")
-    else:
-        out_tmpl = os.path.join(DOWNLOAD_DIR, "%(title)s_%(id)s.%(ext)s")
+    # Construct smart distinct output filename (Never generic playlist_m3u8 again!)
+    smart_name = generate_smart_filename(url, title, referer)
+    out_tmpl = os.path.join(DOWNLOAD_DIR, f"{smart_name}.%(ext)s")
 
     cmd = [
         exe,
