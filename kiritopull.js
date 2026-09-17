@@ -12,6 +12,10 @@
 
     const cleanK = function(u) {
         try {
+            if (u.includes('.m3u8')) {
+                let m = u.match(/(mv\d+|video[_\-\d]+|[a-f0-9]{16,})/i);
+                if (m) return 'm3u8_' + m[1].toLowerCase();
+            }
             let p = u.split('?')[0].split('#')[0];
             p = p.replace(/[-_]\d+x\d+(?=\.[a-zA-Z0-9]+$)/i, '');
             return p;
@@ -20,6 +24,12 @@
     
     const getSc = function(u) {
         try {
+            if (u.includes('.m3u8')) {
+                let m = u.match(/_(\d+)(?:\.m3u8|$)/);
+                if (m) return parseInt(m[1]);
+                if (u.match(/mv\d+\.m3u8/)) return 99999;
+                return 1000;
+            }
             let p = u.split('?')[0];
             let m1 = p.match(/[-_](\d+)x(\d+)(?=\.[a-zA-Z0-9]+$)/i);
             if(m1) return parseInt(m1[1])*parseInt(m1[2]);
@@ -44,13 +54,18 @@
         return null; 
     };
 
-    const addMedia = function(s, forceType = null, altThumb = null, altTitle = null) {
+    const addMedia = function(s, forceType = null, altThumb = null, altTitle = null, isMain = false) {
         if(!s || typeof s !== 'string') return;
         s = s.trim();
         
+        // Filter out video ad networks, popups, and tracker domains
+        const lowerS = s.toLowerCase();
+        const adDomains = ['darkadv', 'tsyndicate', 'trafficjunky', 'exoclick', 'juicyads', 'adsterra', 'popads', 'propeller', 'betup', 'bet168', 'adtrue', 'adnxs', 'doubleclick', 'googleads', 'adservice', 'creativecdn', 'adform'];
+        if (adDomains.some(ad => lowerS.includes(ad))) return;
+
         if(/(?:%20|\s)(?:https?:|data:|\\\/\\\/|\/\/)/i.test(s)) {
             let parts = s.split(/(?:%20|\s)+(?=(?:https?:|data:|\\\/\\\/|\/\/))/i);
-            parts.forEach(p => addMedia(p, forceType, altThumb, altTitle));
+            parts.forEach(p => addMedia(p, forceType, altThumb, altTitle, isMain));
             return;
         }
 
@@ -70,6 +85,9 @@
             } catch(e) {}
         }
         
+        // Skip internal MSE blob if real stream/video is already tracked
+        if(s.startsWith('blob:') && allMedia.some(m => m.type === 'video' && !m.url.startsWith('blob:'))) return;
+
         let uL = s.toLowerCase().split('?')[0].split('#')[0];
         
         if(uL.endsWith('.js') || uL.endsWith('.css') || uL.endsWith('.html') || uL.endsWith('.php') || uL.endsWith('.json') || uL.endsWith('.xml') || uL.endsWith('.txt')) return;
@@ -82,6 +100,7 @@
             allMediaSet.add(s);
             let k = isDataUrl ? (s.substring(0, 60) + s.length) : cleanK(s);
             let sc = getSc(s);
+            if (isMain) sc += 50000;
             
             let exUrl = bestUrls.get(k);
             if (!exUrl) {
@@ -94,11 +113,14 @@
                     bestUrls.set(k, s);
                 }
             }
-            allMedia.push({ url: s, type: type, thumb: altThumb, title: altTitle, cleanK: k });
-        } else if (altThumb) {
+            allMedia.push({ url: s, type: type, thumb: altThumb, title: altTitle, isMain: isMain, cleanK: k });
+        } else {
             let ex = allMedia.find(m => m.url === s);
-            if (ex && !ex.thumb) ex.thumb = altThumb;
-            if (ex && !ex.title && altTitle) ex.title = altTitle;
+            if (ex) {
+                if (altThumb && !ex.thumb) ex.thumb = altThumb;
+                if (altTitle && !ex.title) ex.title = altTitle;
+                if (isMain) ex.isMain = true;
+            }
         }
     };
 
@@ -108,11 +130,12 @@
 
     Array.from(document.images).forEach(e => addMedia(e.src, 'image', null, e.alt));
     
-    Array.from(document.querySelectorAll('video')).forEach(e => {
-        const poster = e.poster || e.getAttribute('data-poster') || pageOgImage;
-        if(e.src) addMedia(e.src, 'video', poster, e.title || document.title); 
+    Array.from(document.querySelectorAll('video')).forEach((e, idx) => {
+        const isMainPlayer = (idx === 0) || !!e.closest('#video, .video-player, [id*="player"], [class*="player"]');
+        const poster = e.poster || e.getAttribute('data-poster') || (isMainPlayer ? pageOgImage : null);
+        if(e.src) addMedia(e.src, 'video', poster, isMainPlayer ? document.title : e.title, isMainPlayer); 
         if(e.poster) addMedia(e.poster, 'image'); 
-        Array.from(e.querySelectorAll('source')).forEach(src => addMedia(src.src, 'video', poster, e.title || document.title));
+        Array.from(e.querySelectorAll('source')).forEach(src => addMedia(src.src, 'video', poster, isMainPlayer ? document.title : e.title, isMainPlayer));
     });
     
     Array.from(document.querySelectorAll('audio')).forEach(e => {
@@ -164,11 +187,17 @@
             entries.forEach(ent => {
                 if (ent && ent.name) {
                     if (ent.name.includes('.m3u8') || (ent.name.includes('/hls/') && !ent.name.endsWith('.js'))) {
-                        let streamPoster = pageOgImage;
+                        let isMainStream = false;
+                        if (window.darkVPConfig?.postVideo) {
+                            isMainStream = ent.name.includes('hlsbroadcast') || ent.name.includes('mv1788');
+                        } else {
+                            isMainStream = true;
+                        }
+                        let streamPoster = isMainStream ? pageOgImage : null;
                         document.querySelectorAll('video[poster]').forEach(v => {
-                            if (v.poster) streamPoster = v.poster;
+                            if (v.poster && isMainStream) streamPoster = v.poster;
                         });
-                        addMedia(ent.name, 'video', streamPoster, document.title);
+                        addMedia(ent.name, 'video', streamPoster, isMainStream ? document.title : null, isMainStream);
                     }
                 }
             });
@@ -185,7 +214,7 @@
                 if (thumb && !thumb.startsWith('http')) {
                     thumb = 'https://img.hlsbroadcast.com/' + thumb;
                 }
-                if (sUrl) addMedia(sUrl, 'video', thumb, document.title);
+                if (sUrl) addMedia(sUrl, 'video', thumb, document.title, true);
             }).catch(() => {});
         }
     } catch(e) {}
@@ -193,8 +222,8 @@
     // Scan cards and data attributes for HLS stream configurations and thumbnails
     document.querySelectorAll('article, .item, .video-item, .post, [class*="video"], [data-json-url], [data-hls], [data-stream]').forEach(el => {
         let nearestImg = el.querySelector('img') || el.closest('div, a, li, article, .item, .post')?.querySelector('img');
-        let thumb = el.getAttribute('data-poster') || el.getAttribute('poster') || (nearestImg ? (nearestImg.src || nearestImg.getAttribute('data-src') || nearestImg.getAttribute('data-lazy-src')) : null) || pageOgImage;
-        let title = el.querySelector('h1, h2, h3, h4, .title, a[title]')?.innerText?.trim() || (nearestImg ? nearestImg.alt : null) || document.title;
+        let thumb = el.getAttribute('data-poster') || el.getAttribute('poster') || (nearestImg ? (nearestImg.src || nearestImg.getAttribute('data-src') || nearestImg.getAttribute('data-lazy-src')) : null);
+        let title = el.querySelector('h1, h2, h3, h4, .title, a[title]')?.innerText?.trim() || (nearestImg ? nearestImg.alt : null);
         
         const jUrl = el.getAttribute('data-json-url');
         if (jUrl) {
@@ -202,11 +231,11 @@
                 const sUrl = data.r2_url || data.video_url || data.hls_url || data.stream;
                 let dThumb = data.tv_pic || data.poster || data.thumb || thumb;
                 if (dThumb && !dThumb.startsWith('http')) dThumb = 'https://img.hlsbroadcast.com/' + dThumb;
-                if (sUrl) addMedia(sUrl, 'video', dThumb, title);
+                if (sUrl) addMedia(sUrl, 'video', dThumb, title, false);
             }).catch(() => {});
         }
         const hUrl = el.getAttribute('data-hls') || el.getAttribute('data-stream');
-        if (hUrl) addMedia(hUrl, 'video', thumb, title);
+        if (hUrl) addMedia(hUrl, 'video', thumb, title, false);
     });
 
     const b64Regex = /data:image\/(jpeg|png|gif|webp);base64,[a-zA-Z0-9+/=]+/gi;
@@ -219,6 +248,7 @@
     }
 
     const mediaArray = allMedia; 
+    mediaArray.sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0));
     let currentLbIndex = 0;
 
     const wrapper = document.createElement('div');
@@ -705,20 +735,23 @@
 
             } else if (mediaType === 'video') {
                 const isM3U8 = s.includes('.m3u8') || s.includes('/hls/');
-                typeBadge.innerText = isM3U8 ? 'HLS STREAM' : 'VIDEO';
-                if (isM3U8) typeBadge.style.background = '#e11d48';
+                typeBadge.innerText = item.isMain ? '⭐ MAIN VIDEO' : (isM3U8 ? 'HLS STREAM' : 'VIDEO');
+                if (item.isMain) typeBadge.style.background = '#e11d48';
+                else if (isM3U8) typeBadge.style.background = '#8b5cf6';
                 
                 let playIcon = document.createElement('div');
                 playIcon.className = "play-overlay";
                 playIcon.innerHTML = isM3U8 ? "📡" : "▶️";
 
                 let thumbUrl = item.thumb;
-                if (!thumbUrl) {
+                if (!thumbUrl && item.isMain) {
                     const og = document.querySelector('meta[property="og:image"]')?.content ||
                                document.querySelector('meta[name="twitter:image"]')?.content;
                     const vPoster = document.querySelector('video[poster]')?.poster;
                     thumbUrl = vPoster || og;
                 }
+
+                let displayTitle = item.title || fname;
 
                 if (thumbUrl) {
                     let img = document.createElement('img');
@@ -740,14 +773,14 @@
                     };
                     imgContainer.appendChild(img);
                     imgContainer.appendChild(playIcon);
-                    infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions" style="background:#e11d48">${isM3U8 ? 'M3U8' : 'VIDEO'}</span>`;
+                    infoContainer.innerHTML = `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="background:${item.isMain ? '#e11d48' : '#8b5cf6'}">${item.isMain ? 'MAIN' : (isM3U8 ? 'M3U8' : 'VIDEO')}</span>`;
                 } else if (isM3U8) {
                     let streamIcon = document.createElement('div');
                     streamIcon.innerHTML = "📡";
                     streamIcon.style.fontSize = "3.5rem";
                     streamIcon.style.opacity = "0.9";
                     imgContainer.appendChild(streamIcon);
-                    infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions" style="background:#e11d48">M3U8</span>`;
+                    infoContainer.innerHTML = `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="background:#8b5cf6">M3U8</span>`;
                 } else {
                     let vid = document.createElement('video');
                     vid.src = s; vid.preload = 'metadata'; vid.muted = true;
@@ -755,14 +788,14 @@
                     vid.onloadedmetadata = function() {
                         card.setAttribute('data-width', this.videoWidth);
                         card.setAttribute('data-duration', this.duration);
-                        infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`;
+                        infoContainer.innerHTML = `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`;
                     };
-                    vid.onerror = function() { infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions" style="color:#ff3333">Protected</span>`; };
+                    vid.onerror = function() { infoContainer.innerHTML = `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="color:#ff3333">Protected</span>`; };
                     
                     card.onmouseenter = () => { let p = vid.play(); if(p!==undefined) p.then(()=>playIcon.style.opacity='0').catch(e=>{}); };
                     card.onmouseleave = () => { vid.pause(); playIcon.style.opacity='1'; };
 
-                    infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Video...</span>`;
+                    infoContainer.innerHTML = `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions">Video...</span>`;
                     imgContainer.append(vid, playIcon);
                 }
 
