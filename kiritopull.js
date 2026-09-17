@@ -906,9 +906,15 @@
                             alert('⚡ คัดลอกลิงก์สตรีมแล้ว!\n\nเปิดแอป Seal แล้วกดปุ่ม Download เพื่อเริ่มโหลดได้ทันทีครับ');
                         }
                     } else {
-                        const cmd = `yt-dlp "${s}" --referer "${window.location.href}" -f "bv*+ba/b" --merge-output-format mp4 -o "D:\\Downloads\\%(title)s_%(id)s.%(ext)s"`;
+                        const pageTitle = (item.title || document.title || 'Kirito_Video')
+                            .replace(/[\\/:*?"<>|#\r\n\t]/g, '_')
+                            .replace(/\s+/g, ' ')
+                            .trim()
+                            .substring(0, 70);
+                        const cmd = `yt-dlp "${s}" --referer "${window.location.href}" -f "bv*+ba/b" --merge-output-format mp4 -o "D:\\Downloads\\${pageTitle}_%(id)s.%(ext)s"`;
                         try { navigator.clipboard.writeText(cmd); } catch(e){}
-                        window.location.href = 'kirito:' + s;
+                        const protoUrl = `kirito://download?url=${encodeURIComponent(s)}&title=${encodeURIComponent(pageTitle)}&referer=${encodeURIComponent(window.location.href)}`;
+                        window.location.href = protoUrl;
                         showTempIcon(btnDl, SVGs.check, SVGs.dl);
                     }
                     return;
