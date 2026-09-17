@@ -95,15 +95,24 @@
                 }
             }
             allMedia.push({ url: s, type: type, thumb: altThumb, title: altTitle, cleanK: k });
+        } else if (altThumb) {
+            let ex = allMedia.find(m => m.url === s);
+            if (ex && !ex.thumb) ex.thumb = altThumb;
+            if (ex && !ex.title && altTitle) ex.title = altTitle;
         }
     };
+
+    const pageOgImage = document.querySelector('meta[property="og:image"]')?.content || 
+                         document.querySelector('meta[name="twitter:image"]')?.content ||
+                         document.querySelector('link[rel="image_src"]')?.href;
 
     Array.from(document.images).forEach(e => addMedia(e.src, 'image', null, e.alt));
     
     Array.from(document.querySelectorAll('video')).forEach(e => {
-        addMedia(e.src, 'video'); 
+        const poster = e.poster || e.getAttribute('data-poster') || pageOgImage;
+        if(e.src) addMedia(e.src, 'video', poster, e.title || document.title); 
         if(e.poster) addMedia(e.poster, 'image'); 
-        Array.from(e.querySelectorAll('source')).forEach(src => addMedia(src.src, 'video'));
+        Array.from(e.querySelectorAll('source')).forEach(src => addMedia(src.src, 'video', poster, e.title || document.title));
     });
     
     Array.from(document.querySelectorAll('audio')).forEach(e => {
@@ -155,7 +164,11 @@
             entries.forEach(ent => {
                 if (ent && ent.name) {
                     if (ent.name.includes('.m3u8') || (ent.name.includes('/hls/') && !ent.name.endsWith('.js'))) {
-                        addMedia(ent.name, 'video');
+                        let streamPoster = pageOgImage;
+                        document.querySelectorAll('video[poster]').forEach(v => {
+                            if (v.poster) streamPoster = v.poster;
+                        });
+                        addMedia(ent.name, 'video', streamPoster, document.title);
                     }
                 }
             });
@@ -168,22 +181,32 @@
             const jUrl = window.darkVPConfig.postVideo.jsonUrl;
             fetch(jUrl).then(r => r.json()).then(data => {
                 const sUrl = data.r2_url || data.video_url || data.hls_url || data.stream;
-                if (sUrl) addMedia(sUrl, 'video');
+                let thumb = data.tv_pic || data.poster || data.thumb || pageOgImage;
+                if (thumb && !thumb.startsWith('http')) {
+                    thumb = 'https://img.hlsbroadcast.com/' + thumb;
+                }
+                if (sUrl) addMedia(sUrl, 'video', thumb, document.title);
             }).catch(() => {});
         }
     } catch(e) {}
 
-    // Scan data attributes for HLS stream configurations
-    document.querySelectorAll('[data-json-url], [data-hls], [data-stream]').forEach(el => {
+    // Scan cards and data attributes for HLS stream configurations and thumbnails
+    document.querySelectorAll('article, .item, .video-item, .post, [class*="video"], [data-json-url], [data-hls], [data-stream]').forEach(el => {
+        let nearestImg = el.querySelector('img') || el.closest('div, a, li, article, .item, .post')?.querySelector('img');
+        let thumb = el.getAttribute('data-poster') || el.getAttribute('poster') || (nearestImg ? (nearestImg.src || nearestImg.getAttribute('data-src') || nearestImg.getAttribute('data-lazy-src')) : null) || pageOgImage;
+        let title = el.querySelector('h1, h2, h3, h4, .title, a[title]')?.innerText?.trim() || (nearestImg ? nearestImg.alt : null) || document.title;
+        
         const jUrl = el.getAttribute('data-json-url');
         if (jUrl) {
             fetch(jUrl).then(r => r.json()).then(data => {
                 const sUrl = data.r2_url || data.video_url || data.hls_url || data.stream;
-                if (sUrl) addMedia(sUrl, 'video');
+                let dThumb = data.tv_pic || data.poster || data.thumb || thumb;
+                if (dThumb && !dThumb.startsWith('http')) dThumb = 'https://img.hlsbroadcast.com/' + dThumb;
+                if (sUrl) addMedia(sUrl, 'video', dThumb, title);
             }).catch(() => {});
         }
         const hUrl = el.getAttribute('data-hls') || el.getAttribute('data-stream');
-        if (hUrl) addMedia(hUrl, 'video');
+        if (hUrl) addMedia(hUrl, 'video', thumb, title);
     });
 
     const b64Regex = /data:image\/(jpeg|png|gif|webp);base64,[a-zA-Z0-9+/=]+/gi;
@@ -687,9 +710,38 @@
                 
                 let playIcon = document.createElement('div');
                 playIcon.className = "play-overlay";
-                playIcon.innerHTML = "▶️";
+                playIcon.innerHTML = isM3U8 ? "📡" : "▶️";
 
-                if (isM3U8) {
+                let thumbUrl = item.thumb;
+                if (!thumbUrl) {
+                    const og = document.querySelector('meta[property="og:image"]')?.content ||
+                               document.querySelector('meta[name="twitter:image"]')?.content;
+                    const vPoster = document.querySelector('video[poster]')?.poster;
+                    thumbUrl = vPoster || og;
+                }
+
+                if (thumbUrl) {
+                    let img = document.createElement('img');
+                    img.src = thumbUrl;
+                    img.loading = "lazy";
+                    img.style.width = "100%";
+                    img.style.height = "100%";
+                    img.style.objectFit = "cover";
+                    img.style.opacity = "0.85";
+                    img.onerror = function() {
+                        this.remove();
+                        if (isM3U8) {
+                            let streamIcon = document.createElement('div');
+                            streamIcon.innerHTML = "📡";
+                            streamIcon.style.fontSize = "3.5rem";
+                            streamIcon.style.opacity = "0.9";
+                            imgContainer.appendChild(streamIcon);
+                        }
+                    };
+                    imgContainer.appendChild(img);
+                    imgContainer.appendChild(playIcon);
+                    infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions" style="background:#e11d48">${isM3U8 ? 'M3U8' : 'VIDEO'}</span>`;
+                } else if (isM3U8) {
                     let streamIcon = document.createElement('div');
                     streamIcon.innerHTML = "📡";
                     streamIcon.style.fontSize = "3.5rem";
@@ -699,6 +751,7 @@
                 } else {
                     let vid = document.createElement('video');
                     vid.src = s; vid.preload = 'metadata'; vid.muted = true;
+                    if (thumbUrl) vid.poster = thumbUrl;
                     vid.onloadedmetadata = function() {
                         card.setAttribute('data-width', this.videoWidth);
                         card.setAttribute('data-duration', this.duration);
