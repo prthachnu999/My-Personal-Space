@@ -85,8 +85,8 @@
             } catch(e) {}
         }
         
-        // Skip internal MSE blob if real stream/video is already tracked
-        if(s.startsWith('blob:') && allMedia.some(m => m.type === 'video' && !m.url.startsWith('blob:'))) return;
+        // Never add internal MSE blob: URLs (they cannot be downloaded externally)
+        if(s.startsWith('blob:')) return;
 
         let uL = s.toLowerCase().split('?')[0].split('#')[0];
         
@@ -95,6 +95,19 @@
         let type = forceType || guessType(uL);
         if(!type && !uL.match(/\.(jpg|jpeg|png|webp|gif|svg|tiff|heic|ico)$/i)) return;
         if(!type) type = 'image'; 
+
+        // If this is the main video of the page, ensure only ONE main video card exists!
+        if (isMain && type === 'video') {
+            let existingMain = allMedia.find(m => m.isMain);
+            if (existingMain) {
+                if (s.includes('.m3u8') && (!existingMain.url.includes('.m3u8') || s.includes('2500') || !s.includes('_'))) {
+                    existingMain.url = s;
+                }
+                if (altThumb && !existingMain.thumb) existingMain.thumb = altThumb;
+                if (altTitle && !existingMain.title) existingMain.title = altTitle;
+                return;
+            }
+        } 
         
         if(!allMediaSet.has(s)) {
             allMediaSet.add(s);
@@ -247,8 +260,22 @@
         return;
     }
 
-    const mediaArray = allMedia; 
-    mediaArray.sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0));
+    // Deduplicate media items so the exact same video stream or ID is not duplicated
+    const finalMedia = [];
+    const seenVideoKeys = new Set();
+    
+    for (let m of allMedia) {
+        if (m.type === 'video') {
+            let baseId = m.url.match(/(mv\d+|video[_\-\d]+|[a-f0-9]{16,})/i)?.[1] || m.url;
+            if (m.isMain) baseId = '__MAIN_VIDEO__';
+            if (seenVideoKeys.has(baseId)) continue;
+            seenVideoKeys.add(baseId);
+        }
+        finalMedia.push(m);
+    }
+
+    finalMedia.sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0));
+    const mediaArray = finalMedia;
     let currentLbIndex = 0;
 
     const wrapper = document.createElement('div');
