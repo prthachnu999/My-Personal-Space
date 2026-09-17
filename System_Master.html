@@ -2342,12 +2342,12 @@
                         
                         let ext = isData ? url.substring(11, url.indexOf(';')).replace('jpeg','jpg') : url.split('?')[0].split('.').pop().toLowerCase();
                         let type = 'image';
-                        if(['mp4','webm','ogg','mov','m4v'].includes(ext)) type = 'video';
+                        if(['mp4','webm','ogg','mov','m4v','m3u8'].includes(ext) || url.includes('.m3u8')) type = 'video';
                         if(['mp3','wav','m4a','aac'].includes(ext)) type = 'audio';
                         if(url.match(/(youtube\.com|youtu\.be)/i)) type = 'youtube';
                         if(url.match(/(facebook\.com|tiktok\.com|instagram\.com)/i)) type = 'social';
                         
-                        if(ext.length>4 && type==='image' && !isData && type!=='youtube' && type!=='social') return; 
+                        if(ext.length>4 && type==='image' && !isData && type!=='youtube' && type!=='social' && !url.includes('.m3u8')) return; 
                         
                         finalUrls.push({ url, ext, type, checked: true, id: Math.random().toString(36).substr(2,9) });
                     } catch(e) {}
@@ -2564,6 +2564,11 @@
                 }
             },
             downloadSingle: async (url, type, btn) => {
+                if (url.includes('.m3u8') || url.includes('/hls/')) {
+                    const cmd = `yt-dlp "${url}" -f "bv*+ba/b" --merge-output-format mp4 -o "D:\\Downloads\\%(title)s_%(id)s.%(ext)s"`;
+                    navigator.clipboard.writeText(cmd);
+                    return Toast.show("📋 คัดลอกคำสั่งดาวน์โหลดสตรีม (YT-DLP) แล้ว! นำไปวางใน Download_Video.bat ได้เลย", "success", 6000);
+                }
                 if (url.startsWith('blob:') || type === 'youtube' || type === 'social') {
                     return window.open(url, '_blank');
                 }

@@ -33,12 +33,13 @@
     
     const guessType = (u) => {
         const ext = u.split('.').pop().split('?')[0].toLowerCase();
-        if (['mp4', 'webm', 'ogg', 'mov', 'm4v'].includes(ext)) return 'video';
+        if (['mp4', 'webm', 'ogg', 'mov', 'm4v', 'm3u8', 'ts'].includes(ext)) return 'video';
         if (['mp3', 'wav', 'm4a', 'aac', 'flac'].includes(ext)) return 'audio';
         if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg', 'tiff', 'heic', 'ico', 'bmp'].includes(ext)) return 'image';
         
         if (u.match(/(youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)/i)) return 'youtube';
         if (u.match(/(facebook\.com\/.*\/videos\/|tiktok\.com\/|instagram\.com\/reel\/|instagram\.com\/p\/)/i)) return 'social_video';
+        if (u.includes('.m3u8') || u.includes('/hls/')) return 'video';
         if (u.startsWith('data:image/')) return 'image';
         return null; 
     };
@@ -143,10 +144,48 @@
     });
     
     const htmlCode = document.documentElement.innerHTML;
-    const urlRegex = /(?:https?:|\\\/\\\/|\/\/)[^\s"'<>;&\\]+\.(?:jpg|jpeg|png|gif|webp|svg|ico|mp4|webm|ogg|mov|m4v|mp3|wav|m4a)(?:\?[^\s"'<>\\]*)?/gi;
+    const urlRegex = /(?:https?:|\\\/\\\/|\/\/)[^\s"'<>;&\\]+\.(?:jpg|jpeg|png|gif|webp|svg|ico|mp4|webm|ogg|mov|m4v|mp3|wav|m4a|m3u8)(?:\?[^\s"'<>\\]*)?/gi;
     let match;
     while ((match = urlRegex.exec(htmlCode)) !== null) { addMedia(match[0]); }
     
+    // Auto-detect HLS & Video Streams from Browser Network Log
+    try {
+        if (window.performance && typeof window.performance.getEntriesByType === 'function') {
+            const entries = window.performance.getEntriesByType('resource');
+            entries.forEach(ent => {
+                if (ent && ent.name) {
+                    if (ent.name.includes('.m3u8') || (ent.name.includes('/hls/') && !ent.name.endsWith('.js'))) {
+                        addMedia(ent.name, 'video');
+                    }
+                }
+            });
+        }
+    } catch(e) {}
+
+    // Auto-detect DarkVP / Embedded Video Player configs
+    try {
+        if (window.darkVPConfig && window.darkVPConfig.postVideo && window.darkVPConfig.postVideo.jsonUrl) {
+            const jUrl = window.darkVPConfig.postVideo.jsonUrl;
+            fetch(jUrl).then(r => r.json()).then(data => {
+                const sUrl = data.r2_url || data.video_url || data.hls_url || data.stream;
+                if (sUrl) addMedia(sUrl, 'video');
+            }).catch(() => {});
+        }
+    } catch(e) {}
+
+    // Scan data attributes for HLS stream configurations
+    document.querySelectorAll('[data-json-url], [data-hls], [data-stream]').forEach(el => {
+        const jUrl = el.getAttribute('data-json-url');
+        if (jUrl) {
+            fetch(jUrl).then(r => r.json()).then(data => {
+                const sUrl = data.r2_url || data.video_url || data.hls_url || data.stream;
+                if (sUrl) addMedia(sUrl, 'video');
+            }).catch(() => {});
+        }
+        const hUrl = el.getAttribute('data-hls') || el.getAttribute('data-stream');
+        if (hUrl) addMedia(hUrl, 'video');
+    });
+
     const b64Regex = /data:image\/(jpeg|png|gif|webp);base64,[a-zA-Z0-9+/=]+/gi;
     let b64Match;
     while ((b64Match = b64Regex.exec(htmlCode)) !== null) { addMedia(b64Match[0], 'image'); }
@@ -642,26 +681,37 @@
                 imgContainer.append(img, playIcon);
 
             } else if (mediaType === 'video') {
-                typeBadge.innerText = 'VIDEO';
-                let vid = document.createElement('video');
-                vid.src = s; vid.preload = 'metadata'; vid.muted = true;
+                const isM3U8 = s.includes('.m3u8') || s.includes('/hls/');
+                typeBadge.innerText = isM3U8 ? 'HLS STREAM' : 'VIDEO';
+                if (isM3U8) typeBadge.style.background = '#e11d48';
                 
                 let playIcon = document.createElement('div');
                 playIcon.className = "play-overlay";
                 playIcon.innerHTML = "▶️";
 
-                vid.onloadedmetadata = function() {
-                    card.setAttribute('data-width', this.videoWidth);
-                    card.setAttribute('data-duration', this.duration);
-                    infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`;
-                };
-                vid.onerror = function() { infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions" style="color:#ff3333">Protected</span>`; };
-                
-                card.onmouseenter = () => { let p = vid.play(); if(p!==undefined) p.then(()=>playIcon.style.opacity='0').catch(e=>{}); };
-                card.onmouseleave = () => { vid.pause(); playIcon.style.opacity='1'; };
+                if (isM3U8) {
+                    let streamIcon = document.createElement('div');
+                    streamIcon.innerHTML = "📡";
+                    streamIcon.style.fontSize = "3.5rem";
+                    streamIcon.style.opacity = "0.9";
+                    imgContainer.appendChild(streamIcon);
+                    infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions" style="background:#e11d48">M3U8</span>`;
+                } else {
+                    let vid = document.createElement('video');
+                    vid.src = s; vid.preload = 'metadata'; vid.muted = true;
+                    vid.onloadedmetadata = function() {
+                        card.setAttribute('data-width', this.videoWidth);
+                        card.setAttribute('data-duration', this.duration);
+                        infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`;
+                    };
+                    vid.onerror = function() { infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions" style="color:#ff3333">Protected</span>`; };
+                    
+                    card.onmouseenter = () => { let p = vid.play(); if(p!==undefined) p.then(()=>playIcon.style.opacity='0').catch(e=>{}); };
+                    card.onmouseleave = () => { vid.pause(); playIcon.style.opacity='1'; };
 
-                infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Video...</span>`;
-                imgContainer.append(vid, playIcon);
+                    infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Video...</span>`;
+                    imgContainer.append(vid, playIcon);
+                }
 
             } else if (mediaType === 'audio') {
                 typeBadge.innerText = 'AUDIO'; typeBadge.style.background = 'rgba(0, 123, 255, 0.7)';
@@ -721,8 +771,17 @@
             actions.className = 'media-actions';
             
             let btnDl = document.createElement('button');
-            btnDl.className = 'btn-icon btn-dl'; btnDl.title = 'ดาวน์โหลด'; btnDl.innerHTML = SVGs.dl;
+            const isM3U8Stream = s.includes('.m3u8') || s.includes('/hls/');
+            btnDl.className = 'btn-icon btn-dl'; 
+            btnDl.title = isM3U8Stream ? 'คัดลอกคำสั่งดาวน์โหลดสตรีม (YT-DLP)' : 'ดาวน์โหลด'; 
+            btnDl.innerHTML = SVGs.dl;
             btnDl.onclick = async () => {
+                if (isM3U8Stream) {
+                    const cmd = `yt-dlp "${s}" --referer "${window.location.href}" -f "bv*+ba/b" --merge-output-format mp4 -o "D:\\Downloads\\%(title)s_%(id)s.%(ext)s"`;
+                    navigator.clipboard.writeText(cmd);
+                    alert('📋 คัดลอกคำสั่งดาวน์โหลดสตรีมแล้ว!\n\nคำสั่ง:\n' + cmd + '\n\n👉 สามารถเปิดรันสคริปต์ D:\\Downloads\\Download_Video.bat แล้ววางลิงก์สตรีมนี้เพื่อโหลดเป็นไฟล์ MP4 ได้ทันทีครับ!');
+                    return;
+                }
                 if (s.startsWith('blob:') || mediaType === 'youtube' || mediaType === 'social_video') return window.open(s, '_blank'); 
                 
                 let b = null;
