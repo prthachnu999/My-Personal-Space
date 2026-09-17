@@ -777,9 +777,27 @@
             btnDl.innerHTML = SVGs.dl;
             btnDl.onclick = async () => {
                 if (isM3U8Stream) {
-                    const cmd = `yt-dlp "${s}" --referer "${window.location.href}" -f "bv*+ba/b" --merge-output-format mp4 -o "D:\\Downloads\\%(title)s_%(id)s.%(ext)s"`;
-                    try { navigator.clipboard.writeText(cmd); } catch(e){}
-                    window.location.href = 'kirito:' + s;
+                    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+                    if (isMobile) {
+                        try { await navigator.clipboard.writeText(s); } catch(e){
+                            let t = document.createElement('textarea'); t.value = s; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t);
+                        }
+                        showTempIcon(btnDl, SVGs.check, SVGs.dl);
+                        if (navigator.share) {
+                            navigator.share({
+                                title: 'Kirito Stream Download',
+                                text: 'เปิดด้วย Seal เพื่อเริ่มดาวน์โหลด',
+                                url: s
+                            }).catch(() => {});
+                        } else {
+                            alert('⚡ คัดลอกลิงก์สตรีมแล้ว!\n\nเปิดแอป Seal แล้วกดปุ่ม Download เพื่อเริ่มโหลดได้ทันทีครับ');
+                        }
+                    } else {
+                        const cmd = `yt-dlp "${s}" --referer "${window.location.href}" -f "bv*+ba/b" --merge-output-format mp4 -o "D:\\Downloads\\%(title)s_%(id)s.%(ext)s"`;
+                        try { navigator.clipboard.writeText(cmd); } catch(e){}
+                        window.location.href = 'kirito:' + s;
+                        showTempIcon(btnDl, SVGs.check, SVGs.dl);
+                    }
                     return;
                 }
                 if (s.startsWith('blob:') || mediaType === 'youtube' || mediaType === 'social_video') return window.open(s, '_blank'); 
