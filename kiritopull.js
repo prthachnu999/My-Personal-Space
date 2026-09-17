@@ -2,7 +2,7 @@
 // KIRITO PULL SYSTEM - ULTIMATE MEDIA EDITION v8.1 (Fix Render Loop & Filter Bugs)
 // ==========================================
 (function() {
-    if(window.location.pathname.includes('System_Master.html')) {
+    if(window.location.pathname.toLowerCase().includes('system_master')) {
         alert('👉 วิธีใช้งาน Kirito Pull (FULL):\\n\\nอย่าคลิกปุ่มนี้โดยตรงในหน้านี้!\\n\\n1. ให้ใช้เมาส์ "ลาก" (Drag) ปุ่มนี้ไปวางไว้ที่แถบบุ๊กมาร์ก (Bookmark Bar) ของเบราว์เซอร์\\n2. เปิดหน้าเว็บไซต์ที่ต้องการสแกน (เช่น Facebook, Pinterest)\\n3. คลิกบุ๊กมาร์กตัวนั้นเพื่อรันระบบดูดสื่อครับ');
         return;
     }
