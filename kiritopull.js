@@ -778,8 +778,8 @@
             btnDl.onclick = async () => {
                 if (isM3U8Stream) {
                     const cmd = `yt-dlp "${s}" --referer "${window.location.href}" -f "bv*+ba/b" --merge-output-format mp4 -o "D:\\Downloads\\%(title)s_%(id)s.%(ext)s"`;
-                    navigator.clipboard.writeText(cmd);
-                    alert('📋 คัดลอกคำสั่งดาวน์โหลดสตรีมแล้ว!\n\nคำสั่ง:\n' + cmd + '\n\n👉 สามารถเปิดรันสคริปต์ D:\\Downloads\\Download_Video.bat แล้ววางลิงก์สตรีมนี้เพื่อโหลดเป็นไฟล์ MP4 ได้ทันทีครับ!');
+                    try { navigator.clipboard.writeText(cmd); } catch(e){}
+                    window.location.href = 'kirito:' + s;
                     return;
                 }
                 if (s.startsWith('blob:') || mediaType === 'youtube' || mediaType === 'social_video') return window.open(s, '_blank'); 
