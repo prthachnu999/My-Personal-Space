@@ -2205,14 +2205,22 @@
                 });
             },
             copyMobileCodeFull: () => {
-                const fullLink = document.getElementById('dl-bookmarklet-full');
-                const shortCode = fullLink ? fullLink.getAttribute('href') : '';
-                if (!shortCode) return Toast.show("เกิดข้อผิดพลาดในการดึงโค้ด", "error");
-                navigator.clipboard.writeText(shortCode).then(() => {
-                    Toast.show("คัดลอก Mobile Loader FULL แล้ว!", "success");
+                let baseUrl = window.location.origin;
+                let path = window.location.pathname;
+                if (!baseUrl || baseUrl === 'null' || window.location.protocol === 'file:') {
+                    baseUrl = 'https://remarkable-mousse-374061.netlify.app';
+                    path = '/system_master';
+                }
+                let folderUrl = (baseUrl + path).substring(0, (baseUrl + path).lastIndexOf('/'));
+                if (!folderUrl || folderUrl.endsWith(':') || folderUrl === baseUrl) folderUrl = baseUrl;
+                
+                const mobileLoader = `javascript:(function(){var s=document.createElement('script');s.src='${folderUrl}/kiritopull.js?v='+Date.now();document.body.appendChild(s);})();`;
+                
+                navigator.clipboard.writeText(mobileLoader).then(() => {
+                    Toast.show("คัดลอก Mobile Loader FULL สำหรับมือถือแล้ว!", "success");
                 }).catch(err => {
-                    const t = document.createElement("textarea"); t.value = shortCode; t.style.position = 'fixed'; t.style.left = '-9999px'; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t);
-                    Toast.show("คัดลอก Mobile Loader FULL แล้ว!", "success");
+                    const t = document.createElement("textarea"); t.value = mobileLoader; t.style.position = 'fixed'; t.style.left = '-9999px'; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t);
+                    Toast.show("คัดลอก Mobile Loader FULL สำหรับมือถือแล้ว!", "success");
                 });
             },
             initBookmarklets: async () => {
