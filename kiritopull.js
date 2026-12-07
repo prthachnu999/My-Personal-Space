@@ -394,6 +394,13 @@
             .lb-next { right: 12px; border-radius: 12px; }
             .lb-hint { position: absolute; bottom: 20px; background: rgba(17, 17, 20, 0.85); padding: 8px 18px; border-radius: 999px; display: flex; gap: 16px; color: #d4d4d8; font-size: 12px; z-index: 2003; pointer-events: none; border: 1px solid rgba(255,255,255,0.12); backdrop-filter: blur(8px); }
 
+            /* --- Studio Toast --- */
+            #krt-toast-box { position: fixed; top: 18px; right: 18px; z-index: 3000; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+            .krt-toast { pointer-events: auto; background: rgba(17, 17, 20, 0.94); border: 1px solid rgba(255,255,255,0.12); border-left: 3px solid #06b6d4; color: #f4f4f5; padding: 10px 14px; border-radius: 12px; font-size: 12px; font-weight: 500; box-shadow: 0 12px 30px rgba(0,0,0,0.5); backdrop-filter: blur(12px); max-width: 320px; animation: krtFadeIn 0.2s ease-out; }
+            .krt-toast.warn { border-left-color: #f59e0b; }
+            .krt-toast.err { border-left-color: #ef4444; }
+            .krt-toast.ok { border-left-color: #10b981; }
+
             /* --- Scroll To Top --- */
             #scrollTopBtn { display: none; position: fixed; bottom: 24px; right: 24px; z-index: 99; border: 1px solid rgba(6,182,212,0.4); background: #06b6d4; color: #041318; cursor: pointer; padding: 12px; border-radius: 14px; box-shadow: 0 8px 24px rgba(6, 182, 212, 0.4); transition: 0.2s; width: 44px; height: 44px; align-items: center; justify-content: center; }
             #scrollTopBtn:hover { background: #22d3ee; transform: translateY(-3px); }
@@ -407,7 +414,8 @@
                 <div class="btn-group">
                     <button id="btn-select-all" class="btn-select">${SVGs.checkSq} เลือกทั้งหมด</button>
                     <button id="btn-copy-all" class="btn-select">${SVGs.link} คัดลอกลิงก์</button>
-                    <button id="btn-folder" class="btn-select" style="display:none; border-color:rgba(6,182,212,0.45); color:#22d3ee;">${SVGs.dl} ลงโฟลเดอร์</button>
+                    <button id="btn-dl-all" class="btn-select" style="border-color:rgba(16,185,129,0.4); color:#6ee7b7;" title="โหลดทุกไฟล์ที่เลือกลง Downloads โดยตรง ไม่ต้องขอสิทธิ์โฟลเดอร์">${SVGs.dl} โหลดทั้งหมด</button>
+                    <button id="btn-folder" class="btn-select" style="display:none; border-color:rgba(6,182,212,0.45); color:#22d3ee;" title="บันทึกตรงลงโฟลเดอร์ที่เลือก (Chrome จะถามสิทธิ์ Allow 1 ครั้ง)">${SVGs.dl} ลงโฟลเดอร์</button>
                     <button id="btn-zip" class="btn-zip">${SVGs.box} โหลด ZIP</button>
                     <button id="btn-close" class="btn-close">${SVGs.times} ปิด [ESC]</button>
                 </div>
@@ -492,6 +500,7 @@
         
         <!-- Scroll to Top Button -->
         <button id="scrollTopBtn" title="ขึ้นบนสุด">${SVGs.rocket}</button>
+        <div id="krt-toast-box"></div>
 
         <div id="lightbox" class="lightbox">
             <div id="lb-close" class="lb-close">${SVGs.times}</div>
@@ -516,6 +525,20 @@
     const countBadge = shadow.getElementById('count-badge');
     const scrollContainer = shadow.getElementById('scroll-container');
     const topBtn = shadow.getElementById('scrollTopBtn');
+    const toastBox = shadow.getElementById('krt-toast-box');
+
+    const showToast = (msg, type = 'info') => {
+        if (!toastBox) return;
+        const el = document.createElement('div');
+        el.className = 'krt-toast ' + (type === 'warn' || type === 'err' || type === 'ok' ? type : '');
+        el.innerText = msg;
+        toastBox.appendChild(el);
+        setTimeout(() => {
+            el.style.opacity = '0';
+            el.style.transition = 'opacity 0.25s';
+            setTimeout(() => el.remove(), 260);
+        }, 3200);
+    };
 
     const showTempIcon = (btn, tempSvg, origSvg) => {
         btn.innerHTML = tempSvg; btn.style.background = '#28a745';
@@ -1045,15 +1068,15 @@
             let btnCopyImg = document.createElement('button');
             btnCopyImg.className = 'btn-icon btn-copy-img'; btnCopyImg.title = 'คัดลอกรูปลงคลิปบอร์ด'; btnCopyImg.innerHTML = SVGs.copy;
             btnCopyImg.onclick = async () => {
-                if(mediaType !== 'image') return alert("คลิปวิดีโอและเสียงไม่สามารถก๊อปปี้ลงคลิปบอร์ดได้ กรุณากดโหลดแทนครับ");
+                if(mediaType !== 'image') return showToast('คลิปวิดีโอและเสียงไม่สามารถคัดลอกลงคลิปบอร์ดได้ กรุณากดโหลดแทนครับ', 'warn');
                 try {
                     if (!navigator.clipboard || !navigator.clipboard.write) throw new Error("Blocked");
                     let b = isDataUrl ? b64toBlob(s) : await fetchMedia(s);
                     if(b) {
                         await navigator.clipboard.write([new ClipboardItem({[b.type]: b})]);
                         showTempIcon(btnCopyImg, SVGs.check, SVGs.copy);
-                    } else alert("โดนบล็อกการดึงข้อมูลรูปภาพ");
-                } catch(e) { alert("เบราว์เซอร์ไม่รองรับการคัดลอกรูปนี้"); }
+                    } else showToast('โดนบล็อกการดึงข้อมูลรูปภาพ', 'err');
+                } catch(e) { showToast('เบราว์เซอร์ไม่รองรับการคัดลอกรูปนี้', 'warn'); }
             };
 
             actions.append(btnDl, btnCopyLink, btnCopyImg);
@@ -1333,7 +1356,7 @@
     shadow.getElementById('btn-zip').onclick = function() {
         let btn = this;
         let selectedCheckboxes = shadow.querySelectorAll('.media-card:not(.hidden-by-filter) .chk-select:checked');
-        if(selectedCheckboxes.length === 0) return alert('กรุณาเลือกไฟล์บนหน้าจออย่างน้อย 1 ไฟล์');
+        if(selectedCheckboxes.length === 0) return showToast('กรุณาเลือกไฟล์บนหน้าจออย่างน้อย 1 ไฟล์', 'warn');
 
         btn.disabled = true;
         let origBtnText = btn.innerHTML;
@@ -1453,12 +1476,54 @@
             const urls = Array.from(shadow.querySelectorAll('.media-card:not(.hidden-by-filter) .chk-select:checked'))
                 .map(c => c.getAttribute('data-url'))
                 .filter(Boolean);
-            if (!urls.length) return alert('กรุณาเลือกไฟล์อย่างน้อย 1 รายการครับ');
+            if (!urls.length) return showToast('กรุณาเลือกไฟล์อย่างน้อย 1 รายการครับ', 'warn');
             navigator.clipboard.writeText(urls.join('\n')).then(() => {
                 const orig = btnCopyAll.innerHTML;
                 btnCopyAll.innerHTML = `${SVGs.check} คัดลอกแล้ว (${urls.length})`;
+                showToast(`คัดลอก ${urls.length} ลิงก์เรียบร้อย`, 'ok');
                 setTimeout(() => { btnCopyAll.innerHTML = orig; }, 2000);
-            }).catch(() => alert('คัดลอกไม่สำเร็จ'));
+            }).catch(() => showToast('คัดลอกไม่สำเร็จ', 'err'));
+        };
+    }
+
+    // === Direct Download All (Standard browser download — NO "edit files" folder popup!) ===
+    const btnDlAll = shadow.getElementById('btn-dl-all');
+    if (btnDlAll) {
+        btnDlAll.onclick = async () => {
+            const selected = Array.from(shadow.querySelectorAll('.media-card:not(.hidden-by-filter) .chk-select:checked'));
+            if (!selected.length) return showToast('กรุณาเลือกไฟล์อย่างน้อย 1 รายการครับ', 'warn');
+            const orig = btnDlAll.innerHTML;
+            btnDlAll.disabled = true;
+            btnDlAll.innerHTML = `${SVGs.spin} กำลังโหลด...`;
+            let ok = 0;
+            for (let i = 0; i < selected.length; i++) {
+                const s = selected[i].getAttribute('data-url');
+                const type = selected[i].getAttribute('data-type') || 'img';
+                if (!s || s.startsWith('blob:')) continue;
+                try {
+                    const b = s.startsWith('data:image/') ? b64toBlob(s) : await fetchMedia(s);
+                    if (b) {
+                        let ext = s.startsWith('data:image/')
+                            ? ((s.match(/data:image\/([a-z0-9+.-]+);/i) || [])[1] || 'jpg').replace('jpeg', 'jpg')
+                            : (s.split('.').pop().split('?')[0].toLowerCase());
+                        if (!['jpg','jpeg','png','gif','webp','svg','mp4','webm','mov','mp3','wav','m4a'].includes(ext)) {
+                            ext = type === 'video' ? 'mp4' : (type === 'audio' ? 'mp3' : 'jpg');
+                        }
+                        const objUrl = URL.createObjectURL(b);
+                        const a = document.createElement('a');
+                        a.href = objUrl;
+                        a.download = `KIRITO_${type.toUpperCase()}_${String(i + 1).padStart(3, '0')}.${ext}`;
+                        a.click();
+                        setTimeout(() => URL.revokeObjectURL(objUrl), 2500);
+                        ok++;
+                        await new Promise(r => setTimeout(r, 180));
+                    }
+                } catch (e) {}
+                statusText.innerText = `กำลังโหลดไฟล์ ${i + 1}/${selected.length} (สำเร็จ ${ok})`;
+            }
+            showToast(`ดาวน์โหลดเสร็จสิ้น ${ok}/${selected.length} ไฟล์ลง Downloads`, 'ok');
+            btnDlAll.innerHTML = `${SVGs.check} สำเร็จ (${ok})`;
+            setTimeout(() => { btnDlAll.disabled = false; btnDlAll.innerHTML = orig; }, 2500);
         };
     }
 
@@ -1468,7 +1533,7 @@
         btnFolder.style.display = 'inline-flex';
         btnFolder.onclick = async () => {
             const selected = Array.from(shadow.querySelectorAll('.media-card:not(.hidden-by-filter) .chk-select:checked'));
-            if (!selected.length) return alert('กรุณาเลือกไฟล์อย่างน้อย 1 รายการครับ');
+            if (!selected.length) return showToast('กรุณาเลือกไฟล์อย่างน้อย 1 รายการครับ', 'warn');
             let dirHandle;
             try {
                 dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
