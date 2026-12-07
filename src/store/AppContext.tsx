@@ -106,14 +106,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     const onHash = () => setActiveModuleState(parseInitialModule());
     window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+    };
   }, []);
 
   const setActiveModule = useCallback((m: ModuleId) => {
     SFX.play('click');
     setActiveModuleState(m);
     if (window.location.hash !== `#${m}`) {
-      window.history.replaceState(null, '', `#${m}`);
+      window.history.pushState({ module: m }, '', `#${m}`);
     }
   }, []);
 

@@ -988,37 +988,61 @@
     // เริ่มการวาด
     requestAnimationFrame(renderLoop);
 
-    // === Back-button & ESC Guard (กดย้อนกลับ / ปัดกลับ = ปิดแค่ Lightbox หรือปิดแค่ Kirito ไม่เด้งออกทั้งหน้า) ===
+    // === Back-button & ESC Guard (Capture Phase + User-Gesture pushState รองรับ Chrome/Facebook 100%) ===
     let kiritoClosed = false;
-    let pushedHistory = false;
-    try {
-        history.pushState({ kiritoPullOpen: true }, '', location.href);
-        pushedHistory = true;
-    } catch(e) {}
+    let sentinelPushed = false;
+    const ensureHistorySentinel = () => {
+        if (sentinelPushed || kiritoClosed) return;
+        try {
+            if (!history.state || !history.state.kiritoPullOpen) {
+                history.pushState({ kiritoPullOpen: true }, '', location.href);
+            }
+            sentinelPushed = true;
+        } catch(e) {}
+    };
+    ensureHistorySentinel();
+    // Re-arm on first real user pointer interaction inside overlay so Chrome never ignores it
+    wrapper.addEventListener('pointerdown', () => {
+        if (!history.state || !history.state.kiritoPullOpen) {
+            sentinelPushed = false;
+            ensureHistorySentinel();
+        }
+    }, { passive: true });
+
+    const closeKiritoLightbox = () => {
+        if (!lightbox || !lightbox.classList.contains('active')) return false;
+        lightbox.classList.remove('active');
+        const v = shadow.getElementById('lb-vid');
+        const a = shadow.getElementById('lb-aud');
+        const fr = shadow.getElementById('lb-iframe');
+        if (v) v.pause();
+        if (a) a.pause();
+        if (fr) fr.src = '';
+        return true;
+    };
 
     const closeKiritoOverlay = (fromPopstate = false) => {
         if (kiritoClosed) return;
         kiritoClosed = true;
-        window.removeEventListener('popstate', onKiritoPopstate);
-        window.removeEventListener('keydown', onKiritoKeydown);
+        window.removeEventListener('popstate', onKiritoPopstate, true);
+        window.removeEventListener('keydown', onKiritoKeydown, true);
         wrapper.style.opacity = '0';
         wrapper.style.transition = 'opacity 0.25s';
         setTimeout(() => wrapper.remove(), 250);
-        if (!fromPopstate && pushedHistory && history.state && history.state.kiritoPullOpen) {
+        if (!fromPopstate && history.state && history.state.kiritoPullOpen) {
             try { history.back(); } catch(e) {}
         }
     };
 
-    const onKiritoPopstate = () => {
+    const onKiritoPopstate = (e) => {
         if (kiritoClosed) return;
-        // ถ้ากำลังเปิด Lightbox อยู่ ให้ปิดแค่ Lightbox ก่อนแล้วดัน state กลับไว้กันเด้งออก
-        if (lightbox && lightbox.style.display === 'flex') {
-            lightbox.style.display = 'none';
-            const v = shadow.getElementById('lb-vid');
-            const a = shadow.getElementById('lb-aud');
-            if (v) v.pause();
-            if (a) a.pause();
-            try { history.pushState({ kiritoPullOpen: true }, '', location.href); } catch(e) {}
+        if (e && typeof e.stopImmediatePropagation === 'function') {
+            e.stopImmediatePropagation();
+        }
+        // ถ้ากำลังเปิด Lightbox อยู่ ให้ปิดแค่ Lightbox ก่อนแล้วดัน sentinel กลับไว้
+        if (closeKiritoLightbox()) {
+            sentinelPushed = false;
+            ensureHistorySentinel();
             return;
         }
         closeKiritoOverlay(true);
@@ -1026,19 +1050,14 @@
 
     const onKiritoKeydown = (e) => {
         if (e.key !== 'Escape' || kiritoClosed) return;
-        if (lightbox && lightbox.style.display === 'flex') {
-            lightbox.style.display = 'none';
-            const v = shadow.getElementById('lb-vid');
-            const a = shadow.getElementById('lb-aud');
-            if (v) v.pause();
-            if (a) a.pause();
-        } else {
+        e.stopPropagation();
+        if (!closeKiritoLightbox()) {
             closeKiritoOverlay(false);
         }
     };
 
-    window.addEventListener('popstate', onKiritoPopstate);
-    window.addEventListener('keydown', onKiritoKeydown);
+    window.addEventListener('popstate', onKiritoPopstate, true);
+    window.addEventListener('keydown', onKiritoKeydown, true);
 
     shadow.getElementById('btn-close').onclick = () => closeKiritoOverlay(false);
 
@@ -1127,6 +1146,7 @@
 
         updateTransform();
         lightbox.classList.add('active');
+        try { history.pushState({ kiritoPullOpen: true, kiritoLightbox: true }, '', location.href); } catch(e) {}
     };
 
     const navLb = (dir) => {
