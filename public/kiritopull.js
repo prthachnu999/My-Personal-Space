@@ -589,6 +589,8 @@
 
     const applyVisualFilters = () => {
         const filterDupes = shadow.getElementById('krt-filter-duplicates').checked;
+        const hideTinyEl = shadow.getElementById('krt-hide-tiny');
+        const hideTiny = hideTinyEl ? hideTinyEl.checked : false;
         const cards = shadow.querySelectorAll('.media-card');
         cards.forEach(card => {
             const width = parseInt(card.getAttribute('data-width') || 0);
@@ -636,6 +638,9 @@
                     if (currentDurationFilter === 'long' && duration <= 180) show = false;
                 }
             }
+            if (show && hideTiny && mediaType === 'image' && width > 0 && width < 100) {
+                show = false;
+            }
             if (show && filterDupes && card.classList.contains('duplicate-card')) {
                 show = false;
             }
@@ -659,6 +664,8 @@
     shadow.getElementById('krt-filter-duplicates').addEventListener('change', () => {
         applyVisualFilters();
     });
+    const hideTinyChk = shadow.getElementById('krt-hide-tiny');
+    if (hideTinyChk) hideTinyChk.addEventListener('change', () => applyVisualFilters());
 
     shadow.querySelectorAll('#mainTypeFilters .filter-btn').forEach(btn => {
         btn.onclick = () => {
