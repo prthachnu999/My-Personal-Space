@@ -1,10 +1,50 @@
-import { defineConfig } from 'vite';
+import { defineConfig, Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/**
+ * Automatically generates dist/precache-manifest.json listing every built asset
+ * so the Service Worker can precache 100% of the app for true Offline Mode.
+ */
+function offlinePrecachePlugin(): Plugin {
+  return {
+    name: 'offline-precache-manifest',
+    closeBundle() {
+      const distDir = path.resolve(__dirname, 'dist');
+      if (!fs.existsSync(distDir)) return;
+
+      const files: string[] = ['./'];
+      const walk = (dir: string, rel = '') => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+          if (entry.isDirectory()) {
+            walk(full, nextRel);
+          } else if (entry.name !== 'sw.js' && entry.name !== 'precache-manifest.json') {
+            files.push(`./${nextRel}`);
+          }
+        }
+      };
+      walk(distDir);
+
+      const payload = {
+        version: `v10-${Date.now().toString(36)}`,
+        files,
+      };
+      fs.writeFileSync(
+        path.join(distDir, 'precache-manifest.json'),
+        JSON.stringify(payload, null, 2),
+        'utf-8'
+      );
+    },
+  };
+}
 
 export default defineConfig({
   base: './',
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), offlinePrecachePlugin()],
   build: {
     target: 'es2022',
     sourcemap: false,
