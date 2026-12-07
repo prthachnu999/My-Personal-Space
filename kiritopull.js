@@ -56,7 +56,11 @@
 
     const addMedia = function(s, forceType = null, altThumb = null, altTitle = null, isMain = false) {
         if(!s || typeof s !== 'string') return;
-        s = s.trim();
+        s = s.trim()
+             .replace(/&amp;/gi, '&')
+             .replace(/\\u0026/gi, '&')
+             .replace(/\\u002f/gi, '/')
+             .replace(/\\\//g, '/');
         
         // Filter out video ad networks, popups, and tracker domains
         const lowerS = s.toLowerCase();
@@ -334,10 +338,11 @@
             .filter-section { margin-bottom: 14px; padding: 12px 14px; background: #111114; border-radius: 14px; border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 10px; }
             .filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
             .filter-label { font-size: 11px; color: #a1a1aa; font-weight: 600; min-width: 68px; }
-            .filter-group { display: flex; gap: 6px; flex-wrap: wrap; margin: 0; }
-            .filter-btn { padding: 5px 11px; font-size: 11.5px; background: #18181c; border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; color: #a1a1aa; cursor: pointer; transition: all 0.16s ease; font-weight: 500; outline: none; }
-            .filter-btn:hover { background: #222228; color: #f4f4f5; border-color: rgba(255,255,255,0.18); }
-            .filter-btn.active { background: rgba(6, 182, 212, 0.16); color: #22d3ee; border-color: rgba(6, 182, 212, 0.5); box-shadow: 0 0 12px rgba(6, 182, 212, 0.18); font-weight: 600; }
+            .filter-group { position: relative; display: inline-flex; gap: 4px; flex-wrap: wrap; margin: 0; padding: 3px; border-radius: 12px; background: #18181c; border: 1px solid rgba(255,255,255,0.06); }
+            .filter-pill-bg { position: absolute; top: 0; left: 0; border-radius: 9px; background: rgba(6, 182, 212, 0.18); border: 1px solid rgba(6, 182, 212, 0.5); box-shadow: 0 0 14px rgba(6, 182, 212, 0.22); pointer-events: none; z-index: 0; transition: transform 320ms cubic-bezier(0.34, 1.32, 0.64, 1), width 320ms cubic-bezier(0.34, 1.32, 0.64, 1), height 220ms ease; }
+            .filter-btn { position: relative; z-index: 1; padding: 5px 11px; font-size: 11.5px; background: transparent; border: 1px solid transparent; border-radius: 9px; color: #a1a1aa; cursor: pointer; transition: color 0.16s ease; font-weight: 500; outline: none; }
+            .filter-btn:hover { color: #f4f4f5; }
+            .filter-btn.active { color: #22d3ee; font-weight: 600; }
 
             .sub-filter-container { display: none; padding: 8px 12px; background: rgba(6, 182, 212, 0.05); border-left: 2px solid #06b6d4; border-radius: 0 10px 10px 0; animation: fadeInDown 0.18s ease-out; }
             .sub-group { display: none; gap: 6px; flex-wrap: wrap; margin: 0; }
@@ -468,6 +473,9 @@
             <div class="info-text">
                 <span id="status-text">กำลังรวบรวมข้อมูล...</span>
                 <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+                    <label style="font-size:12px; color:#a1a1aa; cursor:pointer; display:flex; align-items:center; gap:6px;" title="ซ่อนรูปที่โหลดไม่ขึ้น (!)">
+                        <input type="checkbox" id="krt-hide-broken" checked style="accent-color:#06b6d4;"> ซ่อนรูปเสีย
+                    </label>
                     <label style="font-size:12px; color:#a1a1aa; cursor:pointer; display:flex; align-items:center; gap:6px;" title="ซ่อนไอคอนเล็กกว่า 100px (เช่น ไอคอนปุ่มบน Facebook)">
                         <input type="checkbox" id="krt-hide-tiny" checked style="accent-color:#06b6d4;"> ซ่อนไอคอนเล็ก (&lt;100px)
                     </label>
@@ -587,10 +595,31 @@
     let currentSizeFilter = 'all';
     let currentDurationFilter = 'all';
 
+    const syncFilterPills = () => {
+        shadow.querySelectorAll('.filter-group').forEach(grp => {
+            const active = grp.querySelector('.filter-btn.active');
+            if (!active || grp.offsetParent === null) return;
+            let pill = grp.querySelector('.filter-pill-bg');
+            if (!pill) {
+                pill = document.createElement('div');
+                pill.className = 'filter-pill-bg';
+                grp.insertBefore(pill, grp.firstChild);
+            }
+            pill.style.transform = `translate3d(${active.offsetLeft}px, ${active.offsetTop}px, 0)`;
+            pill.style.width = `${active.offsetWidth}px`;
+            pill.style.height = `${active.offsetHeight}px`;
+        });
+    };
+    setTimeout(syncFilterPills, 60);
+    window.addEventListener('resize', syncFilterPills);
+
     const applyVisualFilters = () => {
+        syncFilterPills();
         const filterDupes = shadow.getElementById('krt-filter-duplicates').checked;
         const hideTinyEl = shadow.getElementById('krt-hide-tiny');
         const hideTiny = hideTinyEl ? hideTinyEl.checked : false;
+        const hideBrokenEl = shadow.getElementById('krt-hide-broken');
+        const hideBroken = hideBrokenEl ? hideBrokenEl.checked : true;
         const cards = shadow.querySelectorAll('.media-card');
         cards.forEach(card => {
             const width = parseInt(card.getAttribute('data-width') || 0);
@@ -638,6 +667,9 @@
                     if (currentDurationFilter === 'long' && duration <= 180) show = false;
                 }
             }
+            if (show && hideBroken && card.classList.contains('broken-card')) {
+                show = false;
+            }
             if (show && hideTiny && mediaType === 'image' && width > 0 && width < 100) {
                 show = false;
             }
@@ -666,6 +698,8 @@
     });
     const hideTinyChk = shadow.getElementById('krt-hide-tiny');
     if (hideTinyChk) hideTinyChk.addEventListener('change', () => applyVisualFilters());
+    const hideBrokenChk = shadow.getElementById('krt-hide-broken');
+    if (hideBrokenChk) hideBrokenChk.addEventListener('change', () => applyVisualFilters());
 
     shadow.querySelectorAll('#mainTypeFilters .filter-btn').forEach(btn => {
         btn.onclick = () => {
@@ -911,10 +945,14 @@
                         this.setAttribute('data-rts', rts + 1);
                         this.src = pxs[rts] + encodeURIComponent(s);
                     } else {
-                        // ป้องกันรูปเสียโดยการดึง proxy ไม่สำเร็จ ให้เปลี่ยนเป็น Error Icon เพื่อความสะอาดตา
-                        this.src = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%23ff3333"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>';
-                        this.style.opacity = '0.5'; this.style.padding = '30px';
+                        // รูปโหลดไม่สำเร็จ: ซ่อนอัตโนมัติและเอาติ๊กถูกออกไม่ให้รกจอหรือติดลง ZIP
+                        this.src = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%23ef4444"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>';
+                        this.style.opacity = '0.45'; this.style.padding = '30px';
                         this.title = 'โหลดภาพล้มเหลว';
+                        card.classList.add('broken-card');
+                        checkbox.checked = false;
+                        infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions" style="color:#f87171">โหลดไม่ได้</span>`;
+                        applyVisualFilters();
                     }
                 };
                 
