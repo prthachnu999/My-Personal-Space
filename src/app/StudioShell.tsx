@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   Home,
   Zap,
@@ -57,6 +57,21 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const sidebarNavRef = useRef<HTMLElement>(null);
+  const sidebarBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const [sidebarPill, setSidebarPill] = useState({ top: 0, height: 48, ready: false });
+
+  const activeModIdx = Math.max(
+    0,
+    MODULES.findIndex((m) => m.id === activeModule)
+  );
+
+  useLayoutEffect(() => {
+    const btn = sidebarBtnRefs.current[activeModIdx];
+    if (btn) {
+      setSidebarPill({ top: btn.offsetTop, height: btn.offsetHeight, ready: true });
+    }
+  }, [activeModIdx, collapsed]);
   const [clock, setClock] = useState(() =>
     new Date().toLocaleTimeString('th-TH', { hour12: false })
   );
@@ -204,27 +219,48 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
             collapsed ? 'w-[64px]' : 'w-[228px]'
           }`}
         >
-          <nav className="flex-1 p-2 space-y-1 overflow-y-auto">
-            {MODULES.map((mod) => {
+          <nav ref={sidebarNavRef} className="relative flex-1 p-2 space-y-1 overflow-y-auto">
+            {/* Smooth Spring Sliding Active Pill on Desktop Sidebar */}
+            {sidebarPill.ready && (
+              <div
+                aria-hidden="true"
+                style={{
+                  transform: `translate3d(0, ${sidebarPill.top}px, 0)`,
+                  height: `${sidebarPill.height}px`,
+                  transition:
+                    'transform 360ms cubic-bezier(0.34, 1.32, 0.64, 1), height 300ms ease',
+                  borderColor: `${currentMod.accent}55`,
+                  boxShadow: `0 0 18px -6px ${currentMod.accent}55`,
+                }}
+                className="pointer-events-none absolute left-2 right-2 top-0 rounded-xl bg-[var(--bg-elevated)] border z-0 overflow-hidden"
+              >
+                <span
+                  className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full transition-colors duration-300"
+                  style={{ background: currentMod.accent }}
+                />
+              </div>
+            )}
+
+            {MODULES.map((mod, idx) => {
               const active = activeModule === mod.id;
               return (
                 <button
                   key={mod.id}
+                  ref={(el) => {
+                    sidebarBtnRefs.current[idx] = el;
+                  }}
                   onClick={() => setActiveModule(mod.id)}
                   title={collapsed ? `${mod.thaiName} (${mod.name})` : undefined}
-                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition relative ${
+                  className={`relative z-10 w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all duration-150 cursor-pointer group ${
                     active
-                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold border border-[var(--border-strong)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] border border-transparent'
+                      ? 'text-[var(--text-primary)] font-semibold'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]/70 hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {active && (
-                    <span
-                      className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full"
-                      style={{ background: mod.accent }}
-                    />
-                  )}
-                  <span style={{ color: active ? mod.accent : undefined }} className="shrink-0">
+                  <span
+                    style={{ color: active ? mod.accent : undefined }}
+                    className="shrink-0 transition-transform duration-150 group-hover:scale-110"
+                  >
                     {MODULE_ICONS[mod.id]}
                   </span>
                   {!collapsed && (
@@ -257,12 +293,12 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         </aside>
 
         {/* Main Workspace Canvas */}
-        <main className="flex-1 min-w-0 overflow-y-auto pb-28">
+        <main className="flex-1 min-w-0 overflow-y-auto pb-24 md:pb-6">
           <div className="max-w-[1440px] mx-auto px-4 md:px-6 py-5">{children}</div>
         </main>
       </div>
 
-      {/* Floating Concave-Notch Navigation Dock (PC + Mobile, Hover & Click Fluid Orb) */}
+      {/* Mobile-only Slim Concave-Notch Dock */}
       <FluidNotchNav
         activeModule={activeModule}
         moreOpen={mobileMoreOpen}
@@ -273,10 +309,10 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         onToggleMore={() => setMobileMoreOpen((v) => !v)}
       />
 
-      {/* More Tools Popover Sheet (PC + Mobile) */}
+      {/* Mobile More Popover Sheet */}
       {mobileMoreOpen && (
         <div
-          className="fixed inset-0 z-30 bg-black/55 backdrop-blur-xs flex items-end justify-center"
+          className="md:hidden fixed inset-0 z-30 bg-black/55 backdrop-blur-xs flex items-end justify-center"
           onClick={() => setMobileMoreOpen(false)}
         >
           <div

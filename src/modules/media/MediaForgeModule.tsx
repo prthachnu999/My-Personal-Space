@@ -29,6 +29,7 @@ import { DropZone } from '../../components/DropZone';
 import { SplitCompare } from '../../components/SplitCompare';
 import { SendToMenu } from '../../components/SendToMenu';
 import { StudioSelect } from '../../components/StudioSelect';
+import { SlidingTabs } from '../../components/SlidingTabs';
 import { formatBytes, getBaseName, loadImageFromBlob, todayStamp, uid } from '../../utils/format';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 
@@ -956,29 +957,25 @@ export const MediaForgeModule: React.FC = () => {
         </div>
       </div>
 
-      {/* Mode Switcher */}
-      <div className="inline-flex p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] gap-1">
-        <button
-          onClick={() => setTab('convert')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition ${
-            tab === 'convert'
-              ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <Layers size={14} /> แปลง & แยกไฟล์ (Convert)
-        </button>
-        <button
-          onClick={() => setTab('compress')}
-          className={`px-4 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition ${
-            tab === 'compress'
-              ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
-              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-          }`}
-        >
-          <Minimize2 size={14} /> บีบอัด & เทียบชัด (Compress)
-        </button>
-      </div>
+      {/* Mode Switcher — Smooth Sliding Pill */}
+      <SlidingTabs
+        value={tab}
+        onChange={setTab}
+        options={[
+          {
+            id: 'convert',
+            label: 'แปลง & แยกไฟล์ (Convert)',
+            icon: <Layers size={14} />,
+            accent: '#a855f7',
+          },
+          {
+            id: 'compress',
+            label: 'บีบอัด & เทียบชัด (Compress)',
+            icon: <Minimize2 size={14} />,
+            accent: '#14b8a6',
+          },
+        ]}
+      />
 
       {/* Savings Banner in Compress mode */}
       {tab === 'compress' && doneCompressed.length > 0 && (
@@ -1285,28 +1282,19 @@ export const MediaForgeModule: React.FC = () => {
                 <div className="flex flex-wrap items-center gap-1.5">
                   {doneImageItems.length > 1 && (
                     <>
-                      <div className="inline-flex rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-0.5">
-                        <button
-                          onClick={() => setCompareMode('single')}
-                          className={`px-2 py-0.5 rounded-md text-[11px] transition ${
-                            compareMode === 'single'
-                              ? 'bg-teal-500/20 text-teal-300 font-semibold'
-                              : 'text-[var(--text-muted)]'
-                          }`}
-                        >
-                          ทีละหน้า
-                        </button>
-                        <button
-                          onClick={() => setCompareMode('all')}
-                          className={`px-2 py-0.5 rounded-md text-[11px] transition ${
-                            compareMode === 'all'
-                              ? 'bg-teal-500/20 text-teal-300 font-semibold'
-                              : 'text-[var(--text-muted)]'
-                          }`}
-                        >
-                          ทั้งไฟล์ ({doneImageItems.length})
-                        </button>
-                      </div>
+                      <SlidingTabs
+                        value={compareMode}
+                        onChange={setCompareMode}
+                        compact
+                        options={[
+                          { id: 'single', label: 'ทีละหน้า', accent: '#14b8a6' },
+                          {
+                            id: 'all',
+                            label: `ทั้งไฟล์ (${doneImageItems.length})`,
+                            accent: '#14b8a6',
+                          },
+                        ]}
+                      />
 
                       {compareMode === 'single' && (
                         <div className="inline-flex items-center gap-1">

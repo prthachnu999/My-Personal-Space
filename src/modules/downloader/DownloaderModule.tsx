@@ -18,6 +18,7 @@ import {
 import { useApp } from '../../store/AppContext';
 import { exportAsZip } from '../../utils/export';
 import { todayStamp, uid } from '../../utils/format';
+import { SlidingTabs } from '../../components/SlidingTabs';
 
 interface MediaItem {
   id: string;
@@ -225,24 +226,16 @@ export const DownloaderModule: React.FC = () => {
 
       {/* Source Bar */}
       <div className="studio-panel p-4 space-y-4">
-        <div className="flex flex-wrap gap-2 border-b border-[var(--border-subtle)] pb-3">
-          {(
-            [
-              ['auto', 'สแกนอัตโนมัติ (URL)', <Radar size={14} />],
-              ['manual', 'วางโค้ด / ลิงก์ (Manual)', <Code2 size={14} />],
-              ['bookmarklet', 'Bookmarklet (Kirito Pull)', <Bookmark size={14} />],
-            ] as const
-          ).map(([id, label, icon]) => (
-            <button
-              key={id}
-              onClick={() => setTab(id)}
-              className={`studio-btn text-xs ${
-                tab === id ? '!border-red-400 !bg-red-500/15 !text-red-300' : ''
-              }`}
-            >
-              {icon} {label}
-            </button>
-          ))}
+        <div className="border-b border-[var(--border-subtle)] pb-3">
+          <SlidingTabs
+            value={tab}
+            onChange={setTab}
+            options={[
+              { id: 'auto', label: 'สแกนอัตโนมัติ (URL)', icon: <Radar size={14} />, accent: '#ef4444' },
+              { id: 'manual', label: 'วางโค้ด / ลิงก์ (Manual)', icon: <Code2 size={14} />, accent: '#ef4444' },
+              { id: 'bookmarklet', label: 'Bookmarklet (Kirito Pull)', icon: <Bookmark size={14} />, accent: '#ef4444' },
+            ]}
+          />
         </div>
 
         {tab === 'auto' && (

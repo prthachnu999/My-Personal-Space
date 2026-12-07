@@ -17,6 +17,7 @@ import { useApp } from '../../store/AppContext';
 import { DropZone } from '../../components/DropZone';
 import { SendToMenu } from '../../components/SendToMenu';
 import { StudioSelect } from '../../components/StudioSelect';
+import { SlidingTabs } from '../../components/SlidingTabs';
 import { loadImageFromBlob, todayStamp, uid } from '../../utils/format';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 import {
@@ -397,37 +398,18 @@ export const WatermarkModule: React.FC = () => {
 
         {/* Right Inspector Tabs */}
         <div className="lg:col-span-4 studio-panel overflow-hidden">
-          <div className="grid grid-cols-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-xs font-medium">
-            <button
-              onClick={() => setTab('wm')}
-              className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition ${
-                tab === 'wm'
-                  ? 'border-orange-400 text-orange-400'
-                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Copyright size={13} /> ลายน้ำ
-            </button>
-            <button
-              onClick={() => setTab('adjust')}
-              className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition ${
-                tab === 'adjust'
-                  ? 'border-orange-400 text-orange-400'
-                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Sliders size={13} /> ปรับภาพ
-            </button>
-            <button
-              onClick={() => setTab('ai')}
-              className={`py-2.5 flex items-center justify-center gap-1.5 border-b-2 transition ${
-                tab === 'ai'
-                  ? 'border-purple-400 text-purple-400'
-                  : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Sparkles size={13} /> AI Studio
-            </button>
+          <div className="p-2 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
+            <SlidingTabs
+              value={tab}
+              onChange={setTab}
+              fullWidth
+              compact
+              options={[
+                { id: 'wm', label: 'ลายน้ำ', icon: <Copyright size={13} />, accent: '#f97316' },
+                { id: 'adjust', label: 'ปรับภาพ', icon: <Sliders size={13} />, accent: '#f97316' },
+                { id: 'ai', label: 'AI Studio', icon: <Sparkles size={13} />, accent: '#a855f7' },
+              ]}
+            />
           </div>
 
           <div className="p-4 space-y-4">
