@@ -12,6 +12,7 @@ import {
   ShieldCheck,
   ArrowUp,
   ArrowDown,
+  ZoomIn,
 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import { DropZone } from '../../components/DropZone';
@@ -35,9 +36,10 @@ interface OutEntry {
 }
 
 export const ConverterModule: React.FC = () => {
-  const { consumeHandoff, notify, startTask, updateTask, finishTask } = useApp();
+  const { consumeHandoff, notify, startTask, updateTask, finishTask, setLightbox } = useApp();
 
   const [items, setItems] = useState<EluItem[]>([]);
+  const [sortBy, setSortBy] = useState('import');
   const [outputs, setOutputs] = useState<OutEntry[]>([]);
   const [prefix, setPrefix] = useState('');
   const [format, setFormat] = useState<
@@ -111,7 +113,10 @@ export const ConverterModule: React.FC = () => {
       } else if (lower.endsWith('.pdf')) {
         try {
           const pdfjs = await import('pdfjs-dist');
-          pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.mjs`;
+          pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+            'pdfjs-dist/build/pdf.worker.min.mjs',
+            import.meta.url
+          ).toString();
           const pdf = await pdfjs.getDocument({ data: await f.arrayBuffer() }).promise;
           for (let p = 1; p <= pdf.numPages; p++) {
             const page = await pdf.getPage(p);
@@ -296,11 +301,27 @@ export const ConverterModule: React.FC = () => {
   };
 
   const moveItem = (idx: number, dir: -1 | 1) => {
+    setSortBy('custom');
     setItems((prev) => {
       const target = idx + dir;
       if (target < 0 || target >= prev.length) return prev;
       const copy = [...prev];
       [copy[idx], copy[target]] = [copy[target], copy[idx]];
+      return copy;
+    });
+  };
+
+  const applySort = (mode: string) => {
+    setSortBy(mode);
+    setItems((prev) => {
+      const copy = [...prev];
+      if (mode === 'name_asc')
+        copy.sort((a, b) => a.name.localeCompare(b.name, 'th', { numeric: true, sensitivity: 'base' }));
+      else if (mode === 'name_desc')
+        copy.sort((a, b) => b.name.localeCompare(a.name, 'th', { numeric: true, sensitivity: 'base' }));
+      else if (mode === 'size_asc') copy.sort((a, b) => a.file.size - b.file.size);
+      else if (mode === 'size_desc') copy.sort((a, b) => b.file.size - a.file.size);
+      else if (mode === 'reverse') copy.reverse();
       return copy;
     });
   };
@@ -485,17 +506,34 @@ export const ConverterModule: React.FC = () => {
                 <ShieldCheck size={12} /> Auto EXIF Strip
               </span>
             </div>
-            {items.length > 0 && (
-              <button
-                onClick={() => {
-                  setItems([]);
-                  setOutputs([]);
-                }}
-                className="studio-btn !py-1 !px-2.5 text-xs hover:!text-red-400"
-              >
-                <Trash2 size={13} /> ล้าง
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {items.length > 1 && (
+                <select
+                  value={sortBy}
+                  onChange={(e) => applySort(e.target.value)}
+                  className="studio-input !w-auto !py-1 text-xs"
+                  title="เรียงลำดับรายการ"
+                >
+                  <option value="import">เรียงตามที่นำเข้า</option>
+                  <option value="name_asc">ชื่อ A → Z (1, 2, 10)</option>
+                  <option value="name_desc">ชื่อ Z → A</option>
+                  <option value="size_asc">ขนาด เล็ก → ใหญ่</option>
+                  <option value="size_desc">ขนาด ใหญ่ → เล็ก</option>
+                  <option value="reverse">กลับลำดับ (Reverse)</option>
+                </select>
+              )}
+              {items.length > 0 && (
+                <button
+                  onClick={() => {
+                    setItems([]);
+                    setOutputs([]);
+                  }}
+                  className="studio-btn !py-1 !px-2.5 text-xs hover:!text-red-400"
+                >
+                  <Trash2 size={13} /> ล้าง
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="p-4 space-y-2 flex-1 overflow-y-auto">
@@ -512,11 +550,19 @@ export const ConverterModule: React.FC = () => {
                   className="studio-elevated p-2.5 flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={item.thumbUrl}
-                      alt=""
-                      className="w-12 h-12 rounded-lg object-cover border border-[var(--border-subtle)] shrink-0"
-                    />
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLightbox({ url: item.thumbUrl, title: item.name, kind: 'image' })
+                      }
+                      title="คลิกเพื่อขยายดูภาพเต็มจอ"
+                      className="relative group w-12 h-12 rounded-lg overflow-hidden border border-[var(--border-subtle)] hover:border-purple-400 shrink-0 cursor-zoom-in"
+                    >
+                      <img src={item.thumbUrl} alt="" className="w-full h-full object-cover" />
+                      <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition">
+                        <ZoomIn size={15} />
+                      </span>
+                    </button>
                     <div className="min-w-0">
                       <div className="text-xs font-medium truncate flex items-center gap-2">
                         <span className="truncate">{item.name}</span>

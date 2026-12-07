@@ -1,14 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { saveAs } from 'file-saver';
 import {
   Minimize2,
   Play,
+  Square,
   Download,
   FolderOutput,
   Trash2,
   CheckCircle2,
+  AlertCircle,
   Eye,
   FileIcon,
+  Film,
+  ZoomIn,
 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import { DropZone } from '../../components/DropZone';
@@ -26,9 +30,18 @@ interface CmpItem {
   outName?: string;
   outUrl?: string;
   status: 'idle' | 'working' | 'done' | 'error';
+  progress?: number;
+  statusMsg?: string;
 }
 
 type PresetId = 'max' | 'balanced' | 'high' | 'target';
+
+function fmtSec(sec: number): string {
+  if (!isFinite(sec) || sec < 0) return '00:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
 
 async function compressImageBlob(
   file: File,
@@ -91,56 +104,210 @@ async function compressImageBlob(
   return { blob, ext };
 }
 
-async function compressVideoBlob(file: File, maxH: number, bitrate: number): Promise<Blob> {
-  return new Promise((resolve, reject) => {
-    const video = document.createElement('video');
-    video.muted = true;
-    video.playsInline = true;
-    video.src = URL.createObjectURL(file);
+/**
+ * Rock-solid browser video compressor:
+ * - Mounts hidden <video> offscreen in DOM so Chrome never freezes frame decoding
+ * - Captures audio tracks if available
+ * - Emits live progress (% + mm:ss / mm:ss)
+ * - Detects unsupported codecs / stalls within 10s so it NEVER hangs infinitely
+ * - Supports AbortSignal cancellation
+ */
+async function compressVideoBlob(
+  file: File,
+  maxH: number,
+  bitrate: number,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<Blob> {
+  if (typeof MediaRecorder === 'undefined') {
+    throw new Error('เบราว์เซอร์นี้ไม่รองรับ MediaRecorder สำหรับบีบอัดวิดีโอ');
+  }
 
-    video.onloadedmetadata = () => {
-      let w = video.videoWidth || 1280;
-      let h = video.videoHeight || 720;
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.src = url;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.muted = true; // Required for reliable autoplay without user-gesture block
+    video.style.cssText =
+      'position:fixed;top:-9999px;left:-9999px;width:2px;height:2px;opacity:0.001;pointer-events:none;';
+    document.body.appendChild(video);
+
+    let drawTimer: number | null = null;
+    let stallTimer: number | null = null;
+    let metaTimer: number | null = null;
+    let rec: MediaRecorder | null = null;
+    let settled = false;
+
+    const cleanup = () => {
+      if (drawTimer !== null) window.clearInterval(drawTimer);
+      if (stallTimer !== null) window.clearInterval(stallTimer);
+      if (metaTimer !== null) window.clearTimeout(metaTimer);
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        video.remove();
+      } catch {
+        // ignore
+      }
+      URL.revokeObjectURL(url);
+    };
+
+    const fail = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      try {
+        if (rec && rec.state !== 'inactive') rec.stop();
+      } catch {
+        // ignore
+      }
+      cleanup();
+      reject(new Error(reason));
+    };
+
+    const onAbort = () => fail('ยกเลิกการบีบอัดโดยผู้ใช้');
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    // Metadata timeout (12s) — prevents spinning forever on HEVC/H.265 or corrupt files
+    metaTimer = window.setTimeout(() => {
+      fail('โหลดข้อมูลวิดีโอไม่สำเร็จ (เบราว์เซอร์อาจไม่รองรับโคเดก เช่น H.265/HEVC หรือ MKV)');
+    }, 12000);
+
+    video.onerror = () => {
+      fail('ไม่สามารถเล่นไฟล์วิดีโอนี้ได้ (โคเดกไม่รองรับในเบราว์เซอร์ เช่น H.265/HEVC)');
+    };
+
+    video.onloadedmetadata = async () => {
+      if (metaTimer !== null) {
+        window.clearTimeout(metaTimer);
+        metaTimer = null;
+      }
+
+      const duration = video.duration;
+      let w = video.videoWidth;
+      let h = video.videoHeight;
+
+      if (!w || !h) {
+        fail('ไม่พบภาพวิดีโอในไฟล์นี้ (อาจเป็นโคเดกที่เบราว์เซอร์ไม่รองรับ)');
+        return;
+      }
+
       if (maxH > 0 && h > maxH) {
         w = Math.round((w * maxH) / h);
         h = maxH;
       }
-      const c = document.createElement('canvas');
-      c.width = w;
-      c.height = h;
-      const ctx = c.getContext('2d')!;
-      const stream = c.captureStream(30);
-      const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
-        ? 'video/webm;codecs=vp9'
-        : 'video/webm';
-      const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate });
+      // Ensure even dimensions for video encoders
+      w = Math.max(2, w - (w % 2));
+      h = Math.max(2, h - (h % 2));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        fail('ไม่สามารถสร้าง Canvas สำหรับวิดีโอได้');
+        return;
+      }
+
+      const stream = canvas.captureStream(30);
+
+      // Try to include audio track from source video
+      try {
+        const cap = (video as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream?.();
+        if (cap) {
+          cap.getAudioTracks().forEach((track) => stream.addTrack(track));
+        }
+      } catch {
+        // Audio capture optional
+      }
+
+      const mimeCandidates = [
+        'video/webm;codecs=vp9,opus',
+        'video/webm;codecs=vp8,opus',
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+      ];
+      const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+
+      try {
+        rec = new MediaRecorder(
+          stream,
+          mimeType ? { mimeType, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate }
+        );
+      } catch {
+        fail('MediaRecorder ไม่สามารถเริ่มบันทึกวิดีโอได้');
+        return;
+      }
+
       const chunks: Blob[] = [];
       rec.ondataavailable = (e) => {
-        if (e.data.size > 0) chunks.push(e.data);
+        if (e.data && e.data.size > 0) chunks.push(e.data);
       };
+
+      rec.onerror = () => fail('เกิดข้อผิดพลาดระหว่างเข้ารหัสวิดีโอ');
+
       rec.onstop = () => {
-        URL.revokeObjectURL(video.src);
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        cleanup();
+        if (!chunks.length) {
+          reject(new Error('ไม่ได้รับข้อมูลวิดีโอหลังการบีบอัด'));
+          return;
+        }
         resolve(new Blob(chunks, { type: 'video/webm' }));
       };
 
-      const draw = () => {
+      // Stall detector: if currentTime doesn't move for 10s, abort with clear message
+      let lastTime = -1;
+      let stalledSeconds = 0;
+      stallTimer = window.setInterval(() => {
+        if (video.ended) return;
+        if (Math.abs(video.currentTime - lastTime) < 0.05) {
+          stalledSeconds += 1;
+          if (stalledSeconds >= 10) {
+            fail('วิดีโอค้างระหว่างถอดรหัส (โคเดกไม่รองรับหรือไฟล์เสียหาย)');
+          }
+        } else {
+          lastTime = video.currentTime;
+          stalledSeconds = 0;
+        }
+      }, 1000);
+
+      // Draw at ~30fps using setInterval so switching tabs doesn't completely freeze rAF
+      drawTimer = window.setInterval(() => {
         if (video.paused || video.ended) return;
         ctx.drawImage(video, 0, 0, w, h);
-        requestAnimationFrame(draw);
+        const pct =
+          duration && isFinite(duration) && duration > 0
+            ? Math.min(99, Math.round((video.currentTime / duration) * 100))
+            : 50;
+        onProgress(pct, `${fmtSec(video.currentTime)} / ${fmtSec(duration)} (${w}×${h})`);
+      }, 33);
+
+      video.onended = () => {
+        onProgress(100, 'กำลังปิดไฟล์วิดีโอ...');
+        if (rec && rec.state !== 'inactive') rec.stop();
       };
 
-      video.onended = () => rec.stop();
-      rec.start();
-      video.play().then(draw).catch(reject);
+      try {
+        rec.start(1000); // timeslice 1s ensures chunks flush steadily
+        await video.play();
+      } catch {
+        fail('เบราว์เซอร์บล็อกการเล่นวิดีโอเพื่อบีบอัด กรุณาลองกดเริ่มใหม่อีกครั้ง');
+      }
     };
-    video.onerror = () => reject(new Error('ไม่สามารถอ่านไฟล์วิดีโอได้'));
   });
 }
 
 export const CompressorModule: React.FC = () => {
-  const { consumeHandoff, notify, startTask, updateTask, finishTask } = useApp();
+  const { consumeHandoff, notify, startTask, updateTask, finishTask, setLightbox } = useApp();
 
   const [items, setItems] = useState<CmpItem[]>([]);
+  const [sortBy, setSortBy] = useState('import');
   const [compareId, setCompareId] = useState<string | null>(null);
   const [preset, setPreset] = useState<PresetId>('balanced');
   const [imgQuality, setImgQuality] = useState(75);
@@ -151,6 +318,8 @@ export const CompressorModule: React.FC = () => {
   const [vidBitrate, setVidBitrate] = useState(1200000);
   const [prefix, setPrefix] = useState('min_');
   const [busy, setBusy] = useState(false);
+
+  const abortRef = useRef<AbortController | null>(null);
 
   const addFiles = (files: File[]) => {
     const added: CmpItem[] = files.map((file) => {
@@ -163,7 +332,7 @@ export const CompressorModule: React.FC = () => {
         id: uid('cmp'),
         file,
         kind,
-        origUrl: kind === 'image' ? URL.createObjectURL(file) : undefined,
+        origUrl: kind === 'image' || kind === 'video' ? URL.createObjectURL(file) : undefined,
         status: 'idle',
       };
     });
@@ -176,6 +345,24 @@ export const CompressorModule: React.FC = () => {
     if (incoming?.length) addFiles(incoming);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [consumeHandoff]);
+
+  const applySort = (mode: string) => {
+    setSortBy(mode);
+    setItems((prev) => {
+      const copy = [...prev];
+      if (mode === 'name_asc')
+        copy.sort((a, b) =>
+          a.file.name.localeCompare(b.file.name, 'th', { numeric: true, sensitivity: 'base' })
+        );
+      else if (mode === 'name_desc')
+        copy.sort((a, b) =>
+          b.file.name.localeCompare(a.file.name, 'th', { numeric: true, sensitivity: 'base' })
+        );
+      else if (mode === 'size_asc') copy.sort((a, b) => a.file.size - b.file.size);
+      else if (mode === 'size_desc') copy.sort((a, b) => b.file.size - a.file.size);
+      return copy;
+    });
+  };
 
   const applyPreset = (p: PresetId) => {
     setPreset(p);
@@ -211,16 +398,39 @@ export const CompressorModule: React.FC = () => {
     return { orig, out, saved, pct };
   }, [doneItems]);
 
-  const compareItem = items.find((i) => i.id === compareId) || doneItems.find((i) => i.kind === 'image') || null;
+  const compareItem =
+    items.find((i) => i.id === compareId) || doneItems.find((i) => i.kind === 'image') || null;
+
+  const cancelAll = () => {
+    abortRef.current?.abort();
+    notify('กำลังยกเลิกงานบีบอัด...', 'warning');
+  };
 
   const processAll = async () => {
     if (!items.length) return;
     setBusy(true);
+    const controller = new AbortController();
+    abortRef.current = controller;
     const taskId = startTask('กำลังบีบอัดไฟล์ทั้งหมด', 'compressor');
 
+    let okCount = 0;
+    let errCount = 0;
+
     for (let i = 0; i < items.length; i++) {
+      if (controller.signal.aborted) break;
       const item = items[i];
-      setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, status: 'working' } : x)));
+      setItems((prev) =>
+        prev.map((x) =>
+          x.id === item.id
+            ? {
+                ...x,
+                status: 'working',
+                progress: 0,
+                statusMsg: item.kind === 'video' ? 'กำลังโหลดวิดีโอ...' : 'กำลังบีบอัด...',
+              }
+            : x
+        )
+      );
       updateTask(taskId, {
         progress: Math.round((i / items.length) * 100),
         detail: `${i + 1}/${items.length}: ${item.file.name}`,
@@ -229,6 +439,7 @@ export const CompressorModule: React.FC = () => {
       try {
         let outBlob: Blob = item.file;
         let outName = `${prefix}${item.file.name}`;
+        let doneNote = '';
 
         if (item.kind === 'image') {
           const res = await compressImageBlob(
@@ -241,23 +452,55 @@ export const CompressorModule: React.FC = () => {
           outBlob = res.blob;
           outName = `${prefix}${getBaseName(item.file.name)}.${res.ext}`;
         } else if (item.kind === 'video') {
-          outBlob = await compressVideoBlob(item.file, vidHeight, vidBitrate);
+          outBlob = await compressVideoBlob(
+            item.file,
+            vidHeight,
+            vidBitrate,
+            controller.signal,
+            (pct, msg) => {
+              setItems((prev) =>
+                prev.map((x) => (x.id === item.id ? { ...x, progress: pct, statusMsg: msg } : x))
+              );
+              const overall = Math.round(((i + pct / 100) / items.length) * 100);
+              updateTask(taskId, { progress: overall, detail: `${item.file.name}: ${msg}` });
+            }
+          );
           outName = `${prefix}${getBaseName(item.file.name)}.webm`;
+        } else {
+          doneNote = 'พร้อมบีบอัดด้วย ZIP DEFLATE Level 9 ตอนดาวน์โหลด';
         }
 
-        const outUrl = item.kind === 'image' ? URL.createObjectURL(outBlob) : undefined;
+        const outUrl =
+          item.kind === 'image' || item.kind === 'video' ? URL.createObjectURL(outBlob) : undefined;
+        okCount++;
         setItems((prev) =>
           prev.map((x) =>
-            x.id === item.id ? { ...x, status: 'done', outBlob, outName, outUrl } : x
+            x.id === item.id
+              ? { ...x, status: 'done', progress: 100, statusMsg: doneNote, outBlob, outName, outUrl }
+              : x
           )
         );
-      } catch {
-        setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, status: 'error' } : x)));
+      } catch (err) {
+        errCount++;
+        const msg = (err as Error).message || 'บีบอัดไม่สำเร็จ';
+        setItems((prev) =>
+          prev.map((x) =>
+            x.id === item.id ? { ...x, status: 'error', statusMsg: msg } : x
+          )
+        );
       }
     }
 
-    finishTask(taskId, 'done', `บีบอัดเสร็จ ${items.length} ไฟล์`);
-    notify('บีบอัดไฟล์ทั้งหมดเรียบร้อย', 'success');
+    abortRef.current = null;
+    if (controller.signal.aborted) {
+      finishTask(taskId, 'error', 'ยกเลิกโดยผู้ใช้');
+    } else if (errCount > 0 && okCount === 0) {
+      finishTask(taskId, 'error', `ไม่สำเร็จ ${errCount} ไฟล์`);
+      notify('บีบอัดไม่สำเร็จ — ตรวจสอบข้อความแจ้งเตือนในรายการ', 'error');
+    } else {
+      finishTask(taskId, 'done', `สำเร็จ ${okCount} ไฟล์${errCount ? ` (พลาด ${errCount})` : ''}`);
+      notify(`บีบอัดเสร็จ ${okCount} ไฟล์`, 'success');
+    }
     setBusy(false);
   };
 
@@ -273,7 +516,7 @@ export const CompressorModule: React.FC = () => {
             </span>
           </h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            บีบอัดรูปภาพ วิดีโอ และไฟล์ทั่วไป รองรับโหมดกำหนดขนาดเป้าหมาย (KB) และสไลเดอร์เทียบชัด Before/After
+            บีบอัดรูปภาพ วิดีโอ และไฟล์ทั่วไป พร้อมสไลเดอร์เทียบชัด Before/After, โหมดกำหนดขนาด KB และตัวกันวิดีโอค้าง
           </p>
         </div>
 
@@ -339,7 +582,7 @@ export const CompressorModule: React.FC = () => {
             compact
             accentColor="#14b8a6"
             title="ลากรูปภาพ วิดีโอ หรือไฟล์ใดก็ได้"
-            subtitle="JPG, PNG, WebP, MP4, WebM, PDF, Docs"
+            subtitle="JPG, PNG, WebP, MP4 (H.264), WebM, PDF, Docs"
           />
 
           <div className="grid grid-cols-2 gap-2">
@@ -455,6 +698,9 @@ export const CompressorModule: React.FC = () => {
                   <option value={2500000}>2.5 Mbps (ชัดสูง)</option>
                 </select>
               </div>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                * บีบอัดในเบราว์เซอร์จะใช้เวลาประมาณเท่าความยาวคลิป (แสดง % สดตลอดเวลาและกดยกเลิกได้)
+              </p>
             </div>
           )}
 
@@ -469,18 +715,28 @@ export const CompressorModule: React.FC = () => {
             />
           </div>
 
-          <button
-            onClick={processAll}
-            disabled={!items.length || busy}
-            className="studio-btn studio-btn-primary w-full py-2.5 text-xs"
-          >
-            <Play size={14} /> {busy ? 'กำลังบีบอัด...' : `เริ่มบีบอัดทั้งหมด (${items.length})`}
-          </button>
+          <div className="flex gap-2">
+            <button
+              onClick={processAll}
+              disabled={!items.length || busy}
+              className="studio-btn studio-btn-primary flex-1 py-2.5 text-xs"
+            >
+              <Play size={14} /> {busy ? 'กำลังบีบอัด...' : `เริ่มบีบอัดทั้งหมด (${items.length})`}
+            </button>
+            {busy && (
+              <button
+                onClick={cancelAll}
+                className="studio-btn !border-red-500/50 !text-red-400 py-2.5 px-3 text-xs"
+              >
+                <Square size={13} /> หยุด
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Right: Split-Compare + Queue */}
         <div className="lg:col-span-8 space-y-4">
-          {compareItem?.origUrl && compareItem?.outUrl && (
+          {compareItem?.origUrl && compareItem?.outUrl && compareItem.kind === 'image' && (
             <div className="studio-panel p-4 space-y-2.5">
               <div className="flex items-center justify-between text-xs">
                 <span className="font-semibold flex items-center gap-1.5">
@@ -501,19 +757,34 @@ export const CompressorModule: React.FC = () => {
           )}
 
           <div className="studio-panel overflow-hidden min-h-[360px]">
-            <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-between">
+            <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-between gap-2">
               <span className="text-xs font-semibold">คิวไฟล์ ({items.length})</span>
-              {items.length > 0 && (
-                <button
-                  onClick={() => {
-                    setItems([]);
-                    setCompareId(null);
-                  }}
-                  className="studio-btn !py-1 !px-2.5 text-xs hover:!text-red-400"
-                >
-                  <Trash2 size={13} /> ล้าง
-                </button>
-              )}
+              <div className="flex items-center gap-2">
+                {items.length > 1 && (
+                  <select
+                    value={sortBy}
+                    onChange={(e) => applySort(e.target.value)}
+                    className="studio-input !w-auto !py-1 text-xs"
+                  >
+                    <option value="import">เรียงตามที่นำเข้า</option>
+                    <option value="name_asc">ชื่อ A → Z</option>
+                    <option value="name_desc">ชื่อ Z → A</option>
+                    <option value="size_desc">ขนาด ใหญ่ → เล็ก</option>
+                    <option value="size_asc">ขนาด เล็ก → ใหญ่</option>
+                  </select>
+                )}
+                {items.length > 0 && (
+                  <button
+                    onClick={() => {
+                      setItems([]);
+                      setCompareId(null);
+                    }}
+                    className="studio-btn !py-1 !px-2.5 text-xs hover:!text-red-400"
+                  >
+                    <Trash2 size={13} /> ล้าง
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className="p-4 space-y-2">
@@ -534,62 +805,114 @@ export const CompressorModule: React.FC = () => {
                       ? Math.round(((item.file.size - item.outBlob.size) / item.file.size) * 100)
                       : 0;
                   return (
-                    <div
-                      key={item.id}
-                      className="studio-elevated p-3 flex items-center justify-between gap-3"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        {item.origUrl ? (
-                          <img
-                            src={item.origUrl}
-                            alt=""
-                            className="w-11 h-11 rounded-lg object-cover shrink-0"
-                          />
-                        ) : (
-                          <div className="w-11 h-11 rounded-lg bg-[var(--bg-hover)] flex items-center justify-center shrink-0">
-                            <FileIcon size={18} />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium truncate">{item.file.name}</div>
-                          <div className="text-[11px] font-mono-code text-[var(--text-muted)]">
-                            {formatBytes(item.file.size)}
-                            {item.outBlob && (
-                              <>
-                                {' → '}
-                                <span className="text-teal-400 font-semibold">
-                                  {formatBytes(item.outBlob.size)} (-{pct}%)
-                                </span>
-                              </>
+                    <div key={item.id} className="studio-elevated p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {item.kind === 'image' && item.origUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightbox({
+                                  url: item.outUrl || item.origUrl!,
+                                  title: item.file.name,
+                                  kind: 'image',
+                                })
+                              }
+                              className="relative group w-11 h-11 rounded-lg overflow-hidden shrink-0 cursor-zoom-in border border-[var(--border-subtle)]"
+                            >
+                              <img src={item.origUrl} alt="" className="w-full h-full object-cover" />
+                              <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition">
+                                <ZoomIn size={14} />
+                              </span>
+                            </button>
+                          ) : item.kind === 'video' && item.origUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightbox({
+                                  url: item.outUrl || item.origUrl!,
+                                  title: item.file.name,
+                                  kind: 'video',
+                                })
+                              }
+                              title="คลิกเพื่อเล่นวิดีโอ"
+                              className="w-11 h-11 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25 flex items-center justify-center shrink-0 cursor-pointer"
+                            >
+                              <Film size={18} />
+                            </button>
+                          ) : (
+                            <div className="w-11 h-11 rounded-lg bg-[var(--bg-hover)] flex items-center justify-center shrink-0">
+                              <FileIcon size={18} />
+                            </div>
+                          )}
+
+                          <div className="min-w-0">
+                            <div className="text-xs font-medium truncate">{item.file.name}</div>
+                            <div className="text-[11px] font-mono-code text-[var(--text-muted)]">
+                              {formatBytes(item.file.size)}
+                              {item.outBlob && item.status === 'done' && (
+                                <>
+                                  {' → '}
+                                  <span className="text-teal-400 font-semibold">
+                                    {formatBytes(item.outBlob.size)} ({pct >= 0 ? `-${pct}%` : `+${Math.abs(pct)}%`})
+                                  </span>
+                                </>
+                              )}
+                            </div>
+                            {item.status === 'error' && item.statusMsg && (
+                              <div className="text-[11px] text-red-400 flex items-center gap-1 mt-0.5">
+                                <AlertCircle size={12} className="shrink-0" />
+                                <span className="truncate">{item.statusMsg}</span>
+                              </div>
+                            )}
+                            {item.status === 'done' && item.statusMsg && (
+                              <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
+                                {item.statusMsg}
+                              </div>
                             )}
                           </div>
                         </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {item.kind === 'image' && item.outUrl && (
+                            <button
+                              onClick={() => setCompareId(item.id)}
+                              className="studio-btn !py-1 !px-2 text-[11px]"
+                            >
+                              <Eye size={12} /> เทียบชัด
+                            </button>
+                          )}
+                          {item.outBlob && item.outName && (
+                            <button
+                              onClick={() => saveAs(item.outBlob!, item.outName!)}
+                              className="studio-btn !py-1 !px-2 text-[11px]"
+                            >
+                              <Download size={12} />
+                            </button>
+                          )}
+                          <button
+                            onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}
+                            className="p-1.5 rounded hover:text-red-400"
+                          >
+                            <Trash2 size={13} />
+                          </button>
+                        </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        {item.kind === 'image' && item.outUrl && (
-                          <button
-                            onClick={() => setCompareId(item.id)}
-                            className="studio-btn !py-1 !px-2 text-[11px]"
-                          >
-                            <Eye size={12} /> เทียบชัด
-                          </button>
-                        )}
-                        {item.outBlob && item.outName && (
-                          <button
-                            onClick={() => saveAs(item.outBlob!, item.outName!)}
-                            className="studio-btn !py-1 !px-2 text-[11px]"
-                          >
-                            <Download size={12} />
-                          </button>
-                        )}
-                        <button
-                          onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}
-                          className="p-1.5 rounded hover:text-red-400"
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
+                      {item.status === 'working' && (
+                        <div className="space-y-1">
+                          <div className="flex justify-between text-[11px] text-teal-400 font-mono-code">
+                            <span>{item.statusMsg || 'กำลังประมวลผล...'}</span>
+                            <span>{item.progress ?? 0}%</span>
+                          </div>
+                          <div className="h-1.5 w-full rounded-full bg-[var(--bg-input)] overflow-hidden">
+                            <div
+                              className="h-full bg-teal-400 transition-all duration-150"
+                              style={{ width: `${item.progress ?? 0}%` }}
+                            />
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })

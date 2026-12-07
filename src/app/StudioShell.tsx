@@ -20,6 +20,8 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
+  LayoutGrid,
+  X,
 } from 'lucide-react';
 import { MODULES, ModuleId, ThemeId } from '../types';
 import { useApp } from '../store/AppContext';
@@ -55,6 +57,7 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
   } = useApp();
 
   const [collapsed, setCollapsed] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [clock, setClock] = useState(() =>
     new Date().toLocaleTimeString('th-TH', { hour12: false })
   );
@@ -260,39 +263,112 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         </main>
       </div>
 
-      {/* Mobile Bottom Nav */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 h-14 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] flex items-center justify-around px-1 z-30">
-        {MODULES.map((mod) => {
+      {/* Mobile Bottom Nav (5 spacious items + More sheet) */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 h-14 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] grid grid-cols-5 items-center px-1 z-30">
+        {(['hub', 'watermark', 'converter', 'compressor'] as ModuleId[]).map((id) => {
+          const mod = MODULES.find((m) => m.id === id)!;
           const active = activeModule === mod.id;
+          const shortLabel =
+            id === 'hub'
+              ? 'หน้าหลัก'
+              : id === 'watermark'
+              ? 'ลายน้ำ'
+              : id === 'converter'
+              ? 'แปลงไฟล์'
+              : 'บีบอัด';
           return (
             <button
               key={mod.id}
-              onClick={() => setActiveModule(mod.id)}
-              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-lg transition ${
-                active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
+              onClick={() => {
+                setMobileMoreOpen(false);
+                setActiveModule(mod.id);
+              }}
+              className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
+                active ? 'text-[var(--text-primary)] font-semibold' : 'text-[var(--text-muted)]'
               }`}
               style={active ? { color: mod.accent } : undefined}
             >
               {MODULE_ICONS[mod.id]}
-              <span className="text-[10px] font-medium leading-none">
-                {mod.id === 'hub'
-                  ? 'หลัก'
-                  : mod.id === 'renamer'
-                  ? 'ชื่อ'
-                  : mod.id === 'watermark'
-                  ? 'ลายน้ำ'
-                  : mod.id === 'converter'
-                  ? 'แปลง'
-                  : mod.id === 'compressor'
-                  ? 'บีบอัด'
-                  : mod.id === 'downloader'
-                  ? 'ดูดสื่อ'
-                  : 'สูตร'}
-              </span>
+              <span className="text-[10px] leading-none">{shortLabel}</span>
             </button>
           );
         })}
+
+        <button
+          onClick={() => setMobileMoreOpen((v) => !v)}
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
+            mobileMoreOpen || ['renamer', 'downloader', 'pipeline'].includes(activeModule)
+              ? 'text-[var(--accent)] font-semibold'
+              : 'text-[var(--text-muted)]'
+          }`}
+        >
+          {mobileMoreOpen ? <X size={18} /> : <LayoutGrid size={18} />}
+          <span className="text-[10px] leading-none">เพิ่มเติม</span>
+        </button>
       </nav>
+
+      {/* Mobile More Bottom Sheet */}
+      {mobileMoreOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-xs flex items-end"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            className="w-full bg-[var(--bg-surface)] border-t border-[var(--border-strong)] rounded-t-2xl p-4 pb-20 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[var(--text-secondary)]">
+                เครื่องมือเพิ่มเติม
+              </span>
+              <button className="studio-btn !p-1.5" onClick={() => setMobileMoreOpen(false)}>
+                <X size={14} />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(['renamer', 'downloader', 'pipeline'] as ModuleId[]).map((id) => {
+                const mod = MODULES.find((m) => m.id === id)!;
+                const active = activeModule === id;
+                return (
+                  <button
+                    key={id}
+                    onClick={() => {
+                      setActiveModule(id);
+                      setMobileMoreOpen(false);
+                    }}
+                    className={`p-3 rounded-xl border text-left flex items-center gap-2.5 transition ${
+                      active
+                        ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]'
+                    }`}
+                  >
+                    <span style={{ color: mod.accent }}>{MODULE_ICONS[id]}</span>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold truncate">{mod.thaiName}</div>
+                      <div className="text-[10px] text-[var(--text-muted)] truncate">
+                        {mod.name}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+              <button
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setVaultDrawerOpen(true);
+                }}
+                className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left flex items-center gap-2.5"
+              >
+                <FolderArchive size={18} className="text-[var(--accent)]" />
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold truncate">File Vault ({vault.length})</div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">คลังไฟล์ชั่วคราว</div>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Global Task Queue Dock (Bottom Right) */}
       {tasks.length > 0 && (

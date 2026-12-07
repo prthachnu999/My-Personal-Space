@@ -107,8 +107,14 @@ export const RenamerModule: React.FC = () => {
     setSortBy(mode);
     setItems((prev) => {
       const copy = [...prev];
-      if (mode === 'name_asc') copy.sort((a, b) => a.file.name.localeCompare(b.file.name));
-      if (mode === 'name_desc') copy.sort((a, b) => b.file.name.localeCompare(a.file.name));
+      if (mode === 'name_asc')
+        copy.sort((a, b) =>
+          a.file.name.localeCompare(b.file.name, 'th', { numeric: true, sensitivity: 'base' })
+        );
+      if (mode === 'name_desc')
+        copy.sort((a, b) =>
+          b.file.name.localeCompare(a.file.name, 'th', { numeric: true, sensitivity: 'base' })
+        );
       if (mode === 'date_old') copy.sort((a, b) => a.file.lastModified - b.file.lastModified);
       if (mode === 'date_new') copy.sort((a, b) => b.file.lastModified - a.file.lastModified);
       if (mode === 'size_small') copy.sort((a, b) => a.file.size - b.file.size);

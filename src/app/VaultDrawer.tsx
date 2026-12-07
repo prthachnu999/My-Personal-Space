@@ -1,5 +1,5 @@
 import React from 'react';
-import { X, Trash2, Send, FolderArchive, Download, FileIcon } from 'lucide-react';
+import { X, Trash2, Send, FolderArchive, Download, FileIcon, Eye } from 'lucide-react';
 import { saveAs } from 'file-saver';
 import { useApp } from '../store/AppContext';
 import { formatBytes } from '../utils/format';
@@ -13,6 +13,7 @@ export const VaultDrawer: React.FC = () => {
     removeFromVault,
     clearVault,
     sendFilesToModule,
+    setLightbox,
   } = useApp();
 
   if (!vaultDrawerOpen) return null;
@@ -97,6 +98,25 @@ export const VaultDrawer: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
+                  {(item.type.startsWith('image/') ||
+                    item.type.startsWith('video/') ||
+                    item.type.startsWith('audio/')) && (
+                    <button
+                      className="studio-btn !p-1.5"
+                      title="ดูตัวอย่างไฟล์"
+                      onClick={() => {
+                        const url = URL.createObjectURL(item.blob);
+                        const kind = item.type.startsWith('video/')
+                          ? 'video'
+                          : item.type.startsWith('audio/')
+                          ? 'audio'
+                          : 'image';
+                        setLightbox({ url, title: item.name, kind });
+                      }}
+                    >
+                      <Eye size={13} />
+                    </button>
+                  )}
                   <button
                     className="studio-btn !p-1.5"
                     title="ดาวน์โหลดไฟล์นี้"
