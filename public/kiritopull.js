@@ -988,11 +988,59 @@
     // เริ่มการวาด
     requestAnimationFrame(renderLoop);
 
-    shadow.getElementById('btn-close').onclick = () => {
+    // === Back-button & ESC Guard (กดย้อนกลับ / ปัดกลับ = ปิดแค่ Lightbox หรือปิดแค่ Kirito ไม่เด้งออกทั้งหน้า) ===
+    let kiritoClosed = false;
+    let pushedHistory = false;
+    try {
+        history.pushState({ kiritoPullOpen: true }, '', location.href);
+        pushedHistory = true;
+    } catch(e) {}
+
+    const closeKiritoOverlay = (fromPopstate = false) => {
+        if (kiritoClosed) return;
+        kiritoClosed = true;
+        window.removeEventListener('popstate', onKiritoPopstate);
+        window.removeEventListener('keydown', onKiritoKeydown);
         wrapper.style.opacity = '0';
-        wrapper.style.transition = 'opacity 0.3s';
-        setTimeout(() => wrapper.remove(), 300);
+        wrapper.style.transition = 'opacity 0.25s';
+        setTimeout(() => wrapper.remove(), 250);
+        if (!fromPopstate && pushedHistory && history.state && history.state.kiritoPullOpen) {
+            try { history.back(); } catch(e) {}
+        }
     };
+
+    const onKiritoPopstate = () => {
+        if (kiritoClosed) return;
+        // ถ้ากำลังเปิด Lightbox อยู่ ให้ปิดแค่ Lightbox ก่อนแล้วดัน state กลับไว้กันเด้งออก
+        if (lightbox && lightbox.style.display === 'flex') {
+            lightbox.style.display = 'none';
+            const v = shadow.getElementById('lb-vid');
+            const a = shadow.getElementById('lb-aud');
+            if (v) v.pause();
+            if (a) a.pause();
+            try { history.pushState({ kiritoPullOpen: true }, '', location.href); } catch(e) {}
+            return;
+        }
+        closeKiritoOverlay(true);
+    };
+
+    const onKiritoKeydown = (e) => {
+        if (e.key !== 'Escape' || kiritoClosed) return;
+        if (lightbox && lightbox.style.display === 'flex') {
+            lightbox.style.display = 'none';
+            const v = shadow.getElementById('lb-vid');
+            const a = shadow.getElementById('lb-aud');
+            if (v) v.pause();
+            if (a) a.pause();
+        } else {
+            closeKiritoOverlay(false);
+        }
+    };
+
+    window.addEventListener('popstate', onKiritoPopstate);
+    window.addEventListener('keydown', onKiritoKeydown);
+
+    shadow.getElementById('btn-close').onclick = () => closeKiritoOverlay(false);
 
     let allSelected = true;
     shadow.getElementById('btn-select-all').onclick = () => {
