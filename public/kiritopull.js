@@ -402,7 +402,7 @@
             .krt-toast.ok { border-left-color: #10b981; }
 
             /* --- Scroll To Top --- */
-            #scrollTopBtn { display: none; position: fixed; bottom: 24px; right: 24px; z-index: 99; border: 1px solid rgba(6,182,212,0.4); background: #06b6d4; color: #041318; cursor: pointer; padding: 12px; border-radius: 14px; box-shadow: 0 8px 24px rgba(6, 182, 212, 0.4); transition: 0.2s; width: 44px; height: 44px; align-items: center; justify-content: center; }
+            #scrollTopBtn { display: none; position: fixed; bottom: 24px; right: 24px; z-index: 99; pointer-events: auto; border: 1px solid rgba(6,182,212,0.4); background: #06b6d4; color: #041318; cursor: pointer; padding: 0; border-radius: 14px; box-shadow: 0 8px 24px rgba(6, 182, 212, 0.4); transition: 0.2s; width: 44px; height: 44px; align-items: center; justify-content: center; }
             #scrollTopBtn:hover { background: #22d3ee; transform: translateY(-3px); }
         </style>
         
@@ -499,7 +499,7 @@
         </div>
         
         <!-- Scroll to Top Button -->
-        <button id="scrollTopBtn" title="ขึ้นบนสุด">${SVGs.rocket}</button>
+        <button id="scrollTopBtn" title="เลื่อนขึ้นบนสุด"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="M5 12l7-7 7 7"/></svg></button>
         <div id="krt-toast-box"></div>
 
         <div id="lightbox" class="lightbox">
