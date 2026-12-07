@@ -44,11 +44,15 @@ export function loadImageFromBlob(blob: Blob): Promise<HTMLImageElement> {
   });
 }
 
-export function inferBestModuleForFiles(files: File[]): 'converter' | 'compressor' | 'watermark' | 'renamer' {
+export function inferBestModuleForFiles(files: File[]): 'media' | 'watermark' | 'renamer' {
   if (!files.length) return 'renamer';
   const exts = files.map((f) => getExtension(f.name));
-  if (exts.some((e) => ['heic', 'pdf', 'zip', 'docx', 'pptx'].includes(e))) return 'converter';
-  if (files.some((f) => f.type.startsWith('video/'))) return 'compressor';
+  if (
+    exts.some((e) => ['heic', 'heif', 'pdf', 'zip', 'docx', 'pptx', 'xlsx'].includes(e)) ||
+    files.some((f) => f.type.startsWith('video/'))
+  ) {
+    return 'media';
+  }
   if (files.every((f) => f.type.startsWith('image/'))) return 'watermark';
   return 'renamer';
 }

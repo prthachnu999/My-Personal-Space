@@ -50,7 +50,7 @@ export const VaultDrawer: React.FC = () => {
         {vault.length > 0 && (
           <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-wrap gap-1.5 items-center justify-between">
             <div className="flex flex-wrap gap-1.5">
-              {(['renamer', 'watermark', 'converter', 'compressor', 'pipeline'] as ModuleId[]).map((m) => (
+              {(['media', 'watermark', 'renamer', 'pipeline'] as ModuleId[]).map((m) => (
                 <button
                   key={m}
                   onClick={() => sendAllTo(m)}

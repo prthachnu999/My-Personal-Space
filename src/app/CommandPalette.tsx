@@ -19,10 +19,9 @@ import { useApp } from '../store/AppContext';
 
 const ICONS: Record<ModuleId, React.ReactNode> = {
   hub: <Home size={16} />,
-  renamer: <Zap size={16} />,
+  media: <Layers size={16} />,
   watermark: <Copyright size={16} />,
-  converter: <Layers size={16} />,
-  compressor: <Minimize2 size={16} />,
+  renamer: <Zap size={16} />,
   downloader: <CloudDownload size={16} />,
   pipeline: <Workflow size={16} />,
 };

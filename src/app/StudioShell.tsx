@@ -32,10 +32,9 @@ import { LightboxModal } from '../components/LightboxModal';
 
 const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
   hub: <Home size={18} />,
-  renamer: <Zap size={18} />,
+  media: <Layers size={18} />,
   watermark: <Copyright size={18} />,
-  converter: <Layers size={18} />,
-  compressor: <Minimize2 size={18} />,
+  renamer: <Zap size={18} />,
   downloader: <CloudDownload size={18} />,
   pipeline: <Workflow size={18} />,
 };
@@ -263,19 +262,19 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         </main>
       </div>
 
-      {/* Mobile Bottom Nav (5 spacious items + More sheet) */}
+      {/* Mobile Bottom Nav (5 spacious items: Hub, Media Forge, Watermark, Renamer, More) */}
       <nav className="md:hidden fixed bottom-0 left-0 right-0 h-14 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] grid grid-cols-5 items-center px-1 z-30">
-        {(['hub', 'watermark', 'converter', 'compressor'] as ModuleId[]).map((id) => {
+        {(['hub', 'media', 'watermark', 'renamer'] as ModuleId[]).map((id) => {
           const mod = MODULES.find((m) => m.id === id)!;
           const active = activeModule === mod.id;
           const shortLabel =
             id === 'hub'
               ? 'หน้าหลัก'
+              : id === 'media'
+              ? 'แปลง&บีบอัด'
               : id === 'watermark'
               ? 'ลายน้ำ'
-              : id === 'converter'
-              ? 'แปลงไฟล์'
-              : 'บีบอัด';
+              : 'เปลี่ยนชื่อ';
           return (
             <button
               key={mod.id}
@@ -297,7 +296,7 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         <button
           onClick={() => setMobileMoreOpen((v) => !v)}
           className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
-            mobileMoreOpen || ['renamer', 'downloader', 'pipeline'].includes(activeModule)
+            mobileMoreOpen || ['downloader', 'pipeline'].includes(activeModule)
               ? 'text-[var(--accent)] font-semibold'
               : 'text-[var(--text-muted)]'
           }`}
@@ -326,7 +325,7 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
-              {(['renamer', 'downloader', 'pipeline'] as ModuleId[]).map((id) => {
+              {(['downloader', 'pipeline'] as ModuleId[]).map((id) => {
                 const mod = MODULES.find((m) => m.id === id)!;
                 const active = activeModule === id;
                 return (
@@ -357,12 +356,12 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                   setMobileMoreOpen(false);
                   setVaultDrawerOpen(true);
                 }}
-                className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left flex items-center gap-2.5"
+                className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left flex items-center gap-2.5 col-span-2"
               >
                 <FolderArchive size={18} className="text-[var(--accent)]" />
                 <div className="min-w-0">
                   <div className="text-xs font-semibold truncate">File Vault ({vault.length})</div>
-                  <div className="text-[10px] text-[var(--text-muted)] truncate">คลังไฟล์ชั่วคราว</div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">คลังไฟล์ชั่วคราว (IndexedDB)</div>
                 </div>
               </button>
             </div>

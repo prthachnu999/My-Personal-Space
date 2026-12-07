@@ -1,9 +1,8 @@
 export type ModuleId =
   | 'hub'
-  | 'renamer'
+  | 'media'
   | 'watermark'
-  | 'converter'
-  | 'compressor'
+  | 'renamer'
   | 'downloader'
   | 'pipeline';
 
@@ -26,7 +25,7 @@ export interface TaskItem {
   id: string;
   title: string;
   module: ModuleId;
-  progress: number; // 0-100
+  progress: number;
   status: 'running' | 'done' | 'error';
   detail?: string;
 }
@@ -64,12 +63,12 @@ export const MODULES: ModuleMeta[] = [
     shortcut: '1',
   },
   {
-    id: 'renamer',
-    name: 'Dark Repulser',
-    thaiName: 'เปลี่ยนชื่อไฟล์',
-    codeName: 'RENAMER',
-    description: 'ตั้งกฎเปลี่ยนชื่อไฟล์หลายชั้น พร้อม Diff เปรียบเทียบและกันชื่อซ้ำ',
-    accent: '#38bdf8',
+    id: 'media',
+    name: 'Media Forge',
+    thaiName: 'แปลง & บีบอัด',
+    codeName: 'MEDIA',
+    description: 'แตก ZIP/PDF/HEIC/Office แปลงสกุล และบีบอัดรูป/วิดีโอพร้อมเทียบชัด Before/After',
+    accent: '#a855f7',
     shortcut: '2',
   },
   {
@@ -82,22 +81,13 @@ export const MODULES: ModuleMeta[] = [
     shortcut: '3',
   },
   {
-    id: 'converter',
-    name: 'Elucidator',
-    thaiName: 'แปลง & แยกไฟล์',
-    codeName: 'CONVERTER',
-    description: 'แปลง JPG/PNG/WebP/AVIF/ICO/PDF/DOCX/PPTX และแตก ZIP/HEIC/PDF',
-    accent: '#a855f7',
+    id: 'renamer',
+    name: 'Dark Repulser',
+    thaiName: 'เปลี่ยนชื่อไฟล์',
+    codeName: 'RENAMER',
+    description: 'ตั้งกฎเปลี่ยนชื่อไฟล์หลายชั้น พร้อม Diff เปรียบเทียบและกันชื่อซ้ำ',
+    accent: '#38bdf8',
     shortcut: '4',
-  },
-  {
-    id: 'compressor',
-    name: 'Compressor Master',
-    thaiName: 'บีบอัดไฟล์ & วิดีโอ',
-    codeName: 'COMPRESSOR',
-    description: 'ย่อขนาดรูป/วิดีโอ/เอกสาร พร้อมสไลเดอร์เทียบชัด Before/After',
-    accent: '#14b8a6',
-    shortcut: '5',
   },
   {
     id: 'downloader',
@@ -106,15 +96,15 @@ export const MODULES: ModuleMeta[] = [
     codeName: 'DOWNLOADER',
     description: 'สแกนดึงสื่อข้ามโดเมน, Bookmarklet Pull และเชื่อมต่อ kirito_dl.py',
     accent: '#ef4444',
-    shortcut: '6',
+    shortcut: '5',
   },
   {
     id: 'pipeline',
     name: 'Workflow Pipeline',
     thaiName: 'สูตรงานอัตโนมัติ',
     codeName: 'PIPELINE',
-    description: 'ต่อเครื่องมือหลายขั้นตอนรวดเดียว เช่น แปลง → ลายน้ำ → บีบอัด → เปลี่ยนชื่อ',
+    description: 'ต่อเครื่องมือหลายขั้นตอนรวดเดียว เช่น ย่อ → ลายน้ำ → บีบอัด → เปลี่ยนชื่อ',
     accent: '#eab308',
-    shortcut: '7',
+    shortcut: '6',
   },
 ];

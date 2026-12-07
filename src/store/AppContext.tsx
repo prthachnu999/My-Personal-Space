@@ -52,14 +52,15 @@ function parseInitialModule(): ModuleId {
   const hash = window.location.hash.replace('#', '').toLowerCase();
   const map: Record<string, ModuleId> = {
     hub: 'hub',
-    dr: 'renamer',
-    renamer: 'renamer',
+    media: 'media',
+    elu: 'media',
+    converter: 'media',
+    cmp: 'media',
+    compressor: 'media',
     wm: 'watermark',
     watermark: 'watermark',
-    elu: 'converter',
-    converter: 'converter',
-    cmp: 'compressor',
-    compressor: 'compressor',
+    dr: 'renamer',
+    renamer: 'renamer',
     dl: 'downloader',
     downloader: 'downloader',
     pipe: 'pipeline',
@@ -242,10 +243,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const idx = Number(e.key) - 1;
         const order: ModuleId[] = [
           'hub',
-          'renamer',
+          'media',
           'watermark',
-          'converter',
-          'compressor',
+          'renamer',
           'downloader',
           'pipeline',
         ];
