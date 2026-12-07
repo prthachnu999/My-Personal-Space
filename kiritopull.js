@@ -406,7 +406,9 @@
                 </div>
                 <div class="btn-group">
                     <button id="btn-select-all" class="btn-select">${SVGs.checkSq} เลือกทั้งหมด</button>
-                    <button id="btn-zip" class="btn-zip">${SVGs.box} โหลด ZIP ที่เลือก</button>
+                    <button id="btn-copy-all" class="btn-select">${SVGs.link} คัดลอกลิงก์</button>
+                    <button id="btn-folder" class="btn-select" style="display:none; border-color:rgba(6,182,212,0.45); color:#22d3ee;">${SVGs.dl} ลงโฟลเดอร์</button>
+                    <button id="btn-zip" class="btn-zip">${SVGs.box} โหลด ZIP</button>
                     <button id="btn-close" class="btn-close">${SVGs.times} ปิด [ESC]</button>
                 </div>
             </div>
@@ -1434,7 +1436,76 @@
             statusText.innerText = 'กำลังโหลด JSZip...';
             let script = document.createElement('script');
             script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
-            script.onload = doZip; document.head.appendChild(script);
+            script.onload = doZip;
+            script.onerror = () => {
+                statusText.innerText = 'เว็บนี้บล็อก JSZip (CSP) — ใช้ปุ่ม "ลงโฟลเดอร์" แทนได้เลยครับ!';
+                statusText.style.color = '#f59e0b';
+                btn.disabled = false; btn.innerHTML = origBtnText;
+            };
+            document.head.appendChild(script);
         } else doZip();
     };
+
+    // === Copy All Selected Links ===
+    const btnCopyAll = shadow.getElementById('btn-copy-all');
+    if (btnCopyAll) {
+        btnCopyAll.onclick = () => {
+            const urls = Array.from(shadow.querySelectorAll('.media-card:not(.hidden-by-filter) .chk-select:checked'))
+                .map(c => c.getAttribute('data-url'))
+                .filter(Boolean);
+            if (!urls.length) return alert('กรุณาเลือกไฟล์อย่างน้อย 1 รายการครับ');
+            navigator.clipboard.writeText(urls.join('\n')).then(() => {
+                const orig = btnCopyAll.innerHTML;
+                btnCopyAll.innerHTML = `${SVGs.check} คัดลอกแล้ว (${urls.length})`;
+                setTimeout(() => { btnCopyAll.innerHTML = orig; }, 2000);
+            }).catch(() => alert('คัดลอกไม่สำเร็จ'));
+        };
+    }
+
+    // === Save Directly to Folder (No ZIP needed, 100% CSP-safe on Chrome/Edge PC!) ===
+    const btnFolder = shadow.getElementById('btn-folder');
+    if (btnFolder && typeof window.showDirectoryPicker === 'function') {
+        btnFolder.style.display = 'inline-flex';
+        btnFolder.onclick = async () => {
+            const selected = Array.from(shadow.querySelectorAll('.media-card:not(.hidden-by-filter) .chk-select:checked'));
+            if (!selected.length) return alert('กรุณาเลือกไฟล์อย่างน้อย 1 รายการครับ');
+            let dirHandle;
+            try {
+                dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+            } catch (e) {
+                return; // user cancelled
+            }
+            const origText = btnFolder.innerHTML;
+            btnFolder.disabled = true;
+            btnFolder.innerHTML = `${SVGs.spin} กำลังบันทึก...`;
+            let saved = 0;
+            for (let i = 0; i < selected.length; i++) {
+                const s = selected[i].getAttribute('data-url');
+                const type = selected[i].getAttribute('data-type') || 'img';
+                if (!s || s.startsWith('blob:')) continue;
+                try {
+                    let b = s.startsWith('data:image/') ? b64toBlob(s) : await fetchMedia(s);
+                    if (b) {
+                        let ext = s.startsWith('data:image/')
+                            ? ((s.match(/data:image\/([a-z0-9+.-]+);/i) || [])[1] || 'jpg').replace('jpeg', 'jpg')
+                            : (s.split('.').pop().split('?')[0].toLowerCase());
+                        if (!['jpg','jpeg','png','gif','webp','svg','mp4','webm','mov','mp3','wav','m4a'].includes(ext)) {
+                            ext = type === 'video' ? 'mp4' : (type === 'audio' ? 'mp3' : 'jpg');
+                        }
+                        const fname = `KIRITO_${type.toUpperCase()}_${String(i + 1).padStart(3, '0')}.${ext}`;
+                        const fh = await dirHandle.getFileHandle(fname, { create: true });
+                        const wr = await fh.createWritable();
+                        await wr.write(b);
+                        await wr.close();
+                        saved++;
+                    }
+                } catch (err) {}
+                statusText.innerText = `กำลังบันทึกลงโฟลเดอร์ ${i + 1}/${selected.length} (สำเร็จ ${saved})`;
+            }
+            statusText.innerText = `บันทึกลงโฟลเดอร์สำเร็จ ${saved}/${selected.length} ไฟล์!`;
+            statusText.style.color = '#22d3ee';
+            btnFolder.innerHTML = `${SVGs.check} สำเร็จ (${saved})`;
+            setTimeout(() => { btnFolder.disabled = false; btnFolder.innerHTML = origText; }, 2500);
+        };
+    }
 })();
