@@ -464,21 +464,32 @@ export const DownloaderModule: React.FC = () => {
                   ref={fullBookmarkRef}
                   onClick={(e) => {
                     e.preventDefault();
-                    notify('ลากปุ่มนี้ไปปล่อยบนแถบบุ๊กมาร์กด้านบนของเบราว์เซอร์ได้เลยครับ', 'info');
+                    notify(
+                      standaloneReady
+                        ? 'ลากปุ่มนี้ไปปล่อยบนแถบบุ๊กมาร์กด้านบนของเบราว์เซอร์ได้เลยครับ'
+                        : 'กำลังเตรียมโค้ด Standalone สักครู่...',
+                      'info'
+                    );
                   }}
                   title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์ก (Standalone ไม่ติด CSP)"
                   className="studio-btn text-xs !border-red-500/40 !text-red-300"
                 >
-                  <Bookmark size={13} /> Kirito Pull (FULL)
+                  <Bookmark size={13} />{' '}
+                  {standaloneReady ? 'Kirito Pull (FULL)' : 'กำลังโหลด Standalone...'}
                 </a>
                 <button
                   onClick={() => {
-                    navigator.clipboard.writeText(fallbackFullCode);
-                    notify('คัดลอกโค้ด FULL สำหรับมือถือแล้ว', 'success');
+                    navigator.clipboard.writeText(activeFullCode);
+                    notify(
+                      standaloneReady
+                        ? 'คัดลอกโค้ด FULL (Standalone รองรับ FB/IG) แล้ว'
+                        : 'คัดลอกโค้ด FULL แล้ว',
+                      'success'
+                    );
                   }}
                   className="studio-btn text-xs"
                 >
-                  <Copy size={13} /> คัดลอกโค้ดมือถือ
+                  <Copy size={13} /> คัดลอกโค้ด (Standalone)
                 </button>
               </div>
             </div>
