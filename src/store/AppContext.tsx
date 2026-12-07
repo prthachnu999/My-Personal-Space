@@ -1,0 +1,309 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { LightboxMedia, ModuleId, TaskItem, ThemeId, ToastItem, VaultItem } from '../types';
+import { uid } from '../utils/format';
+import { SFX } from '../utils/sfx';
+import { vaultClear, vaultDelete, vaultGetAll, vaultPutMany } from './vaultDb';
+
+interface IncomingHandoff {
+  target: ModuleId;
+  files: File[];
+  nonce: number;
+}
+
+interface AppContextValue {
+  activeModule: ModuleId;
+  setActiveModule: (m: ModuleId) => void;
+  theme: ThemeId;
+  setTheme: (t: ThemeId) => void;
+  soundEnabled: boolean;
+  toggleSound: () => void;
+  vault: VaultItem[];
+  addToVault: (files: File[], sourceModule?: ModuleId | 'upload') => Promise<VaultItem[]>;
+  removeFromVault: (id: string) => Promise<void>;
+  clearVault: () => Promise<void>;
+  handoff: IncomingHandoff | null;
+  sendFilesToModule: (target: ModuleId, files: File[], saveToVault?: boolean) => Promise<void>;
+  consumeHandoff: (moduleId: ModuleId) => File[] | null;
+  tasks: TaskItem[];
+  startTask: (title: string, module: ModuleId, detail?: string) => string;
+  updateTask: (id: string, patch: Partial<TaskItem>) => void;
+  finishTask: (id: string, status?: 'done' | 'error', detail?: string) => void;
+  toasts: ToastItem[];
+  notify: (message: string, type?: ToastItem['type']) => void;
+  lightbox: LightboxMedia | null;
+  setLightbox: (media: LightboxMedia | null) => void;
+  commandOpen: boolean;
+  setCommandOpen: (v: boolean) => void;
+  vaultDrawerOpen: boolean;
+  setVaultDrawerOpen: (v: boolean) => void;
+  settingsOpen: boolean;
+  setSettingsOpen: (v: boolean) => void;
+  geminiApiKey: string;
+  setGeminiApiKey: (k: string) => void;
+  geminiModel: string;
+  setGeminiModel: (m: string) => void;
+  companionUrl: string;
+  setCompanionUrl: (u: string) => void;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+function parseInitialModule(): ModuleId {
+  const hash = window.location.hash.replace('#', '').toLowerCase();
+  const map: Record<string, ModuleId> = {
+    hub: 'hub',
+    dr: 'renamer',
+    renamer: 'renamer',
+    wm: 'watermark',
+    watermark: 'watermark',
+    elu: 'converter',
+    converter: 'converter',
+    cmp: 'compressor',
+    compressor: 'compressor',
+    dl: 'downloader',
+    downloader: 'downloader',
+    pipe: 'pipeline',
+    pipeline: 'pipeline',
+  };
+  return map[hash] || 'hub';
+}
+
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [activeModule, setActiveModuleState] = useState<ModuleId>(parseInitialModule);
+  const [theme, setThemeState] = useState<ThemeId>(
+    () => (localStorage.getItem('mps_theme') as ThemeId) || 'obsidian'
+  );
+  const [soundEnabled, setSoundEnabled] = useState<boolean>(SFX.enabled);
+  const [vault, setVault] = useState<VaultItem[]>([]);
+  const [handoff, setHandoff] = useState<IncomingHandoff | null>(null);
+  const [tasks, setTasks] = useState<TaskItem[]>([]);
+  const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [vaultDrawerOpen, setVaultDrawerOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
+  const [geminiApiKey, setGeminiApiKeyState] = useState(
+    () => localStorage.getItem('gemini_api_key') || ''
+  );
+  const [geminiModel, setGeminiModelState] = useState(
+    () => localStorage.getItem('mps_gemini_model') || 'gemini-2.5-flash'
+  );
+  const [companionUrl, setCompanionUrlState] = useState(
+    () => localStorage.getItem('mps_companion_url') || 'http://127.0.0.1:8765'
+  );
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem('mps_theme', theme);
+  }, [theme]);
+
+  useEffect(() => {
+    vaultGetAll().then(setVault);
+  }, []);
+
+  useEffect(() => {
+    const onHash = () => setActiveModuleState(parseInitialModule());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const setActiveModule = useCallback((m: ModuleId) => {
+    SFX.play('click');
+    setActiveModuleState(m);
+    if (window.location.hash !== `#${m}`) {
+      window.history.replaceState(null, '', `#${m}`);
+    }
+  }, []);
+
+  const setTheme = useCallback((t: ThemeId) => {
+    SFX.play('click');
+    setThemeState(t);
+  }, []);
+
+  const notify = useCallback((message: string, type: ToastItem['type'] = 'info') => {
+    const id = uid('toast');
+    setToasts((prev) => [...prev.slice(-3), { id, message, type }]);
+    if (type === 'success') SFX.play('success');
+    if (type === 'error') SFX.play('error');
+    setTimeout(() => {
+      setToasts((prev) => prev.filter((t) => t.id !== id));
+    }, 3600);
+  }, []);
+
+  const toggleSound = useCallback(() => {
+    const next = !soundEnabled;
+    SFX.setEnabled(next);
+    setSoundEnabled(next);
+    notify(next ? 'เปิดเสียงเอฟเฟกต์แล้ว' : 'ปิดเสียงเอฟเฟกต์แล้ว', 'info');
+  }, [soundEnabled, notify]);
+
+  const addToVault = useCallback(
+    async (files: File[], sourceModule: ModuleId | 'upload' = 'upload') => {
+      const now = Date.now();
+      const items: VaultItem[] = files.map((f) => ({
+        id: uid('vf'),
+        name: f.name,
+        type: f.type || 'application/octet-stream',
+        size: f.size,
+        lastModified: f.lastModified || now,
+        blob: f,
+        sourceModule,
+        createdAt: now,
+      }));
+      await vaultPutMany(items);
+      setVault((prev) => [...items, ...prev]);
+      return items;
+    },
+    []
+  );
+
+  const removeFromVault = useCallback(async (id: string) => {
+    await vaultDelete(id);
+    setVault((prev) => prev.filter((v) => v.id !== id));
+  }, []);
+
+  const clearVault = useCallback(async () => {
+    await vaultClear();
+    setVault([]);
+    notify('ล้างคลังไฟล์ชั่วคราวเรียบร้อย', 'info');
+  }, [notify]);
+
+  const sendFilesToModule = useCallback(
+    async (target: ModuleId, files: File[], saveToVault = true) => {
+      if (!files.length) return;
+      if (saveToVault) {
+        await addToVault(files, activeModule);
+      }
+      setHandoff({ target, files, nonce: Date.now() });
+      setActiveModule(target);
+      notify(`ส่งต่อ ${files.length} ไฟล์ไปยัง ${target.toUpperCase()} แล้ว`, 'success');
+    },
+    [activeModule, addToVault, notify, setActiveModule]
+  );
+
+  const consumeHandoff = useCallback(
+    (moduleId: ModuleId): File[] | null => {
+      if (handoff && handoff.target === moduleId) {
+        const files = handoff.files;
+        setHandoff(null);
+        return files;
+      }
+      return null;
+    },
+    [handoff]
+  );
+
+  const startTask = useCallback((title: string, module: ModuleId, detail?: string) => {
+    const id = uid('task');
+    setTasks((prev) => [...prev, { id, title, module, progress: 0, status: 'running', detail }]);
+    return id;
+  }, []);
+
+  const updateTask = useCallback((id: string, patch: Partial<TaskItem>) => {
+    setTasks((prev) => prev.map((t) => (t.id === id ? { ...t, ...patch } : t)));
+  }, []);
+
+  const finishTask = useCallback((id: string, status: 'done' | 'error' = 'done', detail?: string) => {
+    setTasks((prev) =>
+      prev.map((t) => (t.id === id ? { ...t, progress: status === 'done' ? 100 : t.progress, status, detail } : t))
+    );
+    setTimeout(() => {
+      setTasks((prev) => prev.filter((t) => t.id !== id));
+    }, 4500);
+  }, []);
+
+  const setGeminiApiKey = useCallback((k: string) => {
+    setGeminiApiKeyState(k);
+    localStorage.setItem('gemini_api_key', k);
+  }, []);
+
+  const setGeminiModel = useCallback((m: string) => {
+    setGeminiModelState(m);
+    localStorage.setItem('mps_gemini_model', m);
+  }, []);
+
+  const setCompanionUrl = useCallback((u: string) => {
+    setCompanionUrlState(u);
+    localStorage.setItem('mps_companion_url', u);
+  }, []);
+
+  // Global keyboard shortcuts: Ctrl+K, Alt+1..7, Esc
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      } else if (e.key === 'Escape') {
+        setCommandOpen(false);
+        setLightbox(null);
+        setSettingsOpen(false);
+      } else if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        const idx = Number(e.key) - 1;
+        const order: ModuleId[] = [
+          'hub',
+          'renamer',
+          'watermark',
+          'converter',
+          'compressor',
+          'downloader',
+          'pipeline',
+        ];
+        if (idx >= 0 && idx < order.length) {
+          e.preventDefault();
+          setActiveModule(order[idx]);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [setActiveModule]);
+
+  return (
+    <AppContext.Provider
+      value={{
+        activeModule,
+        setActiveModule,
+        theme,
+        setTheme,
+        soundEnabled,
+        toggleSound,
+        vault,
+        addToVault,
+        removeFromVault,
+        clearVault,
+        handoff,
+        sendFilesToModule,
+        consumeHandoff,
+        tasks,
+        startTask,
+        updateTask,
+        finishTask,
+        toasts,
+        notify,
+        lightbox,
+        setLightbox,
+        commandOpen,
+        setCommandOpen,
+        vaultDrawerOpen,
+        setVaultDrawerOpen,
+        settingsOpen,
+        setSettingsOpen,
+        geminiApiKey,
+        setGeminiApiKey,
+        geminiModel,
+        setGeminiModel,
+        companionUrl,
+        setCompanionUrl,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  );
+};
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp must be used inside AppProvider');
+  return ctx;
+}

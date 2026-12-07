@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Porathat_012 - Master System Hub [Alicization]</title>
+    
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#000000">
+    <link rel="icon" type="image/jpeg" href="คิรโตะธีมดำ.jpg">
+    <link rel="shortcut icon" type="image/jpeg" href="คิรโตะธีมดำ.jpg">
+    <link rel="apple-touch-icon" href="คิรโตะธีมดำ.jpg">
+    
+    <!-- Preconnect & Fonts -->
+    <link rel="preconnect" href="https://cdn.tailwindcss.com">
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com">
+    <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;600;700&family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+
+    <style>
+        :root {
+            --bg-color: #020617;      
+            --text-color: #f8fafc;    
+            --glow-color: #00f2ff;
+            --secondary-glow: #9b72cb;    
+            --font-main: 'Sarabun', sans-serif;
+            --font-tech: 'Orbitron', sans-serif;
+            --system-green: #39ff14;
+            --alert-red: #ff3333;
+            --panel-bg: rgba(15, 23, 42, 0.85); 
+        }
+
+        body {
+            margin: 0; padding: 0;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            font-family: var(--font-main);
+            min-height: 100vh;
+            overflow-x: hidden;
+            display: flex; flex-direction: column;
+        }
+
+        /* Holographic BG Canvas */
+        #bg-canvas { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; z-index: -1; pointer-events: none; opacity: 0.25; }
+
+        .font-tech { font-family: var(--font-tech); }
+        
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(0,0,0,0.5); }
+        ::-webkit-scrollbar-thumb { background: #1e293b; border-radius: 4px; border: 1px solid var(--glow-color); }
+
+        .sao-panel {
+            background: var(--panel-bg); border: 1px solid rgba(0, 242, 255, 0.2);
+            backdrop-filter: blur(12px); box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.8); position: relative;
+        }
+
+        .hp-container { height: 8px; background: rgba(255, 255, 255, 0.05); width: 100%; overflow: hidden; border: 1px solid #334155; border-radius: 2px; }
+        #hub-ram, #hub-ssd, #hub-battery { height: 100%; transition: width 1s cubic-bezier(0.16, 1, 0.3, 1); }
+
+        /* --- Link Buttons --- */
+        .link-btn {
+            display: flex; align-items: center; justify-content: space-between;
+            text-decoration: none; color: #fff; background: rgba(0, 0, 0, 0.6);
+            padding: 15px 20px; font-weight: bold;
+            border: 1px solid rgba(0, 242, 255, 0.3); border-radius: 6px;
+            transition: all 0.3s ease; position: relative; overflow: hidden;
+        }
+
+        .link-btn::after {
+            content: ''; position: absolute; top: 0; left: -100%; width: 50%; height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(255,255,255,0.15), transparent);
+            transform: skewX(-20deg); transition: 0.5s;
+        }
+        .link-btn:hover::after { left: 150%; }
+
+        .link-btn:hover {
+            transform: translateX(10px);
+            background: rgba(0, 242, 255, 0.1);
+        }
+
+        /* Custom App Colors */
+        .btn-master { border-left: 4px solid #ffd700; border-color: rgba(255, 215, 0, 0.5); }
+        .btn-master i { color: #ffd700; }
+        .btn-master:hover { box-shadow: 0 0 15px rgba(255, 215, 0, 0.3); border-color: #ffd700; background: rgba(255, 215, 0, 0.15); }
+
+        .btn-dr { border-left: 4px solid #00f2ff; }
+        .btn-dr i { color: #00f2ff; }
+        .btn-dr:hover { box-shadow: 0 0 15px rgba(0, 242, 255, 0.3); border-color: #00f2ff; }
+
+        .btn-wm { border-left: 4px solid #f97316; }
+        .btn-wm i { color: #f97316; }
+        .btn-wm:hover { box-shadow: 0 0 15px rgba(249, 115, 22, 0.3); border-color: #f97316; }
+
+        .btn-elu { border-left: 4px solid #a855f7; }
+        .btn-elu i { color: #a855f7; }
+        .btn-elu:hover { box-shadow: 0 0 15px rgba(168, 85, 247, 0.3); border-color: #a855f7; }
+
+        .btn-cmp { border-left: 4px solid #06b6d4; }
+        .btn-cmp i { color: #06b6d4; }
+        .btn-cmp:hover { box-shadow: 0 0 15px rgba(6, 182, 212, 0.3); border-color: #06b6d4; background: rgba(6, 182, 212, 0.1); }
+
+        .btn-dl { border-left: 4px solid var(--alert-red); }
+        .btn-dl i { color: var(--alert-red); }
+        .btn-dl:hover { box-shadow: 0 0 15px rgba(239, 68, 68, 0.3); border-color: var(--alert-red); }
+
+        .btn-icon { font-size: 1.5rem; width: 40px; text-align: center; filter: drop-shadow(0 0 5px currentColor); }
+
+        .btn-text {
+            flex-grow: 1; text-align: left; padding-left: 15px;
+            font-family: var(--font-tech); letter-spacing: 1px; font-size: 0.9rem;
+            display: flex; flex-direction: column;
+        }
+
+        .btn-subtext { font-family: var(--font-main); font-size: 0.7rem; color: #94a3b8; font-weight: normal; margin-top: 4px; letter-spacing: 0; }
+
+        .status-dot { width: 10px; height: 10px; background: #333; border-radius: 50%; box-shadow: 0 0 5px #333; transition: all 0.3s; }
+        .link-btn:hover .status-dot { background: var(--system-green); box-shadow: 0 0 10px var(--system-green); }
+
+    </style>
+</head>
+<body>
+
+    <!-- Holographic BG -->
+    <canvas id="bg-canvas"></canvas>
+
+    <!-- Header -->
+    <header class="w-full bg-black/90 border-b border-cyan-800/60 flex justify-between items-center px-4 md:px-8 py-3 relative z-50 backdrop-blur-md">
+        <div class="flex items-center gap-4">
+            <div class="w-10 h-10 border border-cyan-400 rotate-45 flex items-center justify-center shadow-[0_0_15px_rgba(0,242,255,0.4)] bg-cyan-900/20 cursor-pointer" onclick="SFX.play('click')">
+                <div class="-rotate-45 text-cyan-200 text-lg"><i class="fas fa-home"></i></div>
+            </div>
+            <div>
+                <h1 class="font-tech text-xl font-bold italic text-white tracking-widest drop-shadow-[0_0_8px_cyan]">
+                    ศูนย์รวมระบบ <span class="text-cyan-400">MASTER HUB</span>
+                </h1>
+                <div class="text-[9px] text-cyan-600 font-tech tracking-[0.2em] uppercase">Porathat_012</div>
+            </div>
+        </div>
+        <div class="flex items-center gap-4">
+            <!-- Sound Toggle Button -->
+            <button id="sound-toggle-btn" class="w-8 h-8 rounded border border-gray-700 bg-black/60 flex items-center justify-center hover:border-cyan-400 transition" onclick="SFX.toggle()" title="เปิด/ปิดเสียง (Sound FX)">
+                <i class="fas fa-volume-mute text-gray-500"></i>
+            </button>
+            <div class="hidden sm:block text-right">
+                <div class="text-[9px] text-cyan-600 font-tech mb-1 uppercase tracking-widest flex items-center justify-end gap-2">
+                    <span id="hub-network-status" class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span> <span id="hub-network-text">ONLINE</span>
+                </div>
+                <div id="live-clock" class="text-xs font-tech text-cyan-300">00:00:00</div>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow w-full max-w-5xl mx-auto px-4 py-8 relative z-10">
+        
+        <!-- Top Section: Profile & Specs -->
+        <div class="text-center mb-10">
+            <div class="inline-block relative mb-6">
+                <img src="คิรโตะธีมดำ.jpg" class="w-32 h-32 rounded-full border-2 border-cyan-500 shadow-[0_0_30px_rgba(0,242,255,0.5)] object-cover" onerror="this.src='คิริโตะ.jpg'">
+                <div class="absolute bottom-1 right-1 w-6 h-6 bg-green-500 rounded-full border-2 border-black animate-pulse"></div>
+            </div>
+            <h2 class="font-tech text-4xl font-bold text-white mb-2 uppercase drop-shadow-[0_0_10px_rgba(0,242,255,0.5)]">แผงควบคุมระบบ <span class="text-cyan-400">CONTROL</span></h2>
+            <p class="font-tech text-xs text-purple-400 tracking-[0.2em] mb-8">สถานะระบบ: ออนไลน์พร้อมทำงาน (ALICIZATION ACTIVE)</p>
+
+            <!-- Hardware Gauges -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8 text-left">
+                <div class="sao-panel p-5">
+                    <div class="flex justify-between items-end mb-2">
+                        <div><i class="fas fa-memory text-green-500 mr-2"></i><span class="text-xs font-tech text-green-400">หน่วยความจำ (RAM)</span></div>
+                        <div class="text-[10px] text-gray-400 font-mono">11.7 GB USABLE</div>
+                    </div>
+                    <div class="hp-container mb-2"><div class="bg-green-500 w-[0%] shadow-[0_0_8px_#39ff14]" id="hub-ram"></div></div>
+                    <div class="text-[9px] text-gray-500 font-tech tracking-widest">12GB DDR5 4800MHz</div>
+                </div>
+                
+                <div class="sao-panel p-5">
+                    <div class="flex justify-between items-end mb-2">
+                        <div><i class="fas fa-hdd text-cyan-500 mr-2"></i><span class="text-xs font-tech text-cyan-400">พื้นที่จัดเก็บ (SSD)</span></div>
+                        <div class="text-[10px] text-gray-400 font-mono">477 GB TOTAL</div>
+                    </div>
+                    <div class="hp-container mb-2"><div class="bg-cyan-500 w-[0%] shadow-[0_0_8px_cyan]" id="hub-ssd"></div></div>
+                    <div class="text-[9px] text-gray-500 font-tech tracking-widest">Micron PCIe 4.0 SSD</div>
+                </div>
+
+                <div class="sao-panel p-5">
+                    <div class="flex justify-between items-end mb-2">
+                        <div><i class="fas fa-battery-half text-orange-500 mr-2"></i><span class="text-xs font-tech text-orange-400">แบตเตอรี่ (BATTERY)</span></div>
+                        <div class="text-[10px] text-gray-400 font-mono" id="hub-battery-text">100%</div>
+                    </div>
+                    <div class="hp-container mb-2"><div class="bg-orange-500 w-[100%] shadow-[0_0_8px_orange]" id="hub-battery"></div></div>
+                    <div class="text-[9px] text-gray-500 font-tech tracking-widest" id="hub-battery-status">60 Wh (Lenovo LOQ 15)</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Application Menu Grid -->
+        <h3 class="font-tech text-sm text-cyan-300 uppercase tracking-widest mb-4 border-b border-cyan-900/50 pb-2"><i class="fas fa-th-large mr-2"></i> เมนูเครื่องมือหลัก (MASTER MODULES)</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+
+            <!-- THE MASTER SYSTEM LINK -->
+            <a href="System_Master.html#hub" class="link-btn btn-master md:col-span-2" onclick="SFX.play('click')">
+                <i class="fas fa-crown btn-icon text-yellow-500"></i>
+                <div class="btn-text">
+                    KIRITO SYSTEM MASTER (แผงควบคุมระบบรวมศูนย์)
+                    <span class="btn-subtext">รวมทุกเครื่องมือจัดการไฟล์ไว้ในหน้าเดียว V9.0 All-in-One</span>
+                </div>
+                <span class="status-dot"></span>
+            </a>
+
+            <a href="System_Master.html#dr" class="link-btn btn-dr" onclick="SFX.play('click')">
+                <i class="fas fa-bolt btn-icon"></i>
+                <div class="btn-text">
+                    DARK REPULSER (เปลี่ยนชื่อไฟล์)
+                    <span class="btn-subtext">ระบบเปลี่ยนชื่อไฟล์จำนวนมาก พร้อมรันลำดับตัวเลขอัตโนมัติ (Batch Renamer)</span>
+                </div>
+                <span class="status-dot"></span>
+            </a>
+            
+            <a href="System_Master.html#wm" class="link-btn btn-wm" onclick="SFX.play('click')">
+                <i class="fas fa-copyright btn-icon"></i>
+                <div class="btn-text">
+                    WATERMARK TITANIUM (ใส่ลายน้ำ)
+                    <span class="btn-subtext">ระบบประทับลายน้ำภาพ ป้องกัน AI ดูด พร้อม AI ช่วยคิดแคปชั่น</span>
+                </div>
+                <span class="status-dot"></span>
+            </a>
+
+            <a href="System_Master.html#elu" class="link-btn btn-elu" onclick="SFX.play('click')">
+                <i class="fas fa-images btn-icon"></i>
+                <div class="btn-text">
+                    ELUCIDATOR (แปลง & แยกไฟล์)
+                    <span class="btn-subtext">ระบบแยกไฟล์และแปลงสกุล (PDF, HEIC, ZIP, DOCX, PPTX)</span>
+                </div>
+                <span class="status-dot"></span>
+            </a>
+
+            <!-- NEW COMPRESSOR MASTER LINK -->
+            <a href="System_Master.html#cmp" class="link-btn btn-cmp" onclick="SFX.play('click')">
+                <i class="fas fa-compress-arrows-alt btn-icon text-cyan-400"></i>
+                <div class="btn-text">
+                    COMPRESSOR MASTER (บีบอัดไฟล์ & วิดีโอ)
+                    <span class="btn-subtext">ระบบบีบอัดวิดีโอ รูปภาพ เอกสาร PDF ย่อขนาดไฟล์คุณภาพสูง</span>
+                </div>
+                <span class="status-dot"></span>
+            </a>
+
+            <a href="System_Master.html#dl" class="link-btn btn-dl" onclick="SFX.play('click')">
+                <i class="fas fa-cloud-download-alt btn-icon"></i>
+                <div class="btn-text">
+                    KIRITO DOWNLOADER (ดูด & ดาวน์โหลดมีเดีย)
+                    <span class="btn-subtext">ระบบดึงไฟล์สื่อ Media ข้ามโดเมน จากโค้ดและลิงก์เว็บไซต์</span>
+                </div>
+                <span class="status-dot"></span>
+            </a>
+        </div>
+        
+        <div class="text-center mt-12 text-[10px] text-gray-600 font-tech">
+            DEVICE: LENOVO LOQ 15IAX9 | INTEL i5-12450HX | RTX 3050 | SYSTEM_VER: 9.0
+        </div>
+    </main>
+
+    <script>
+        // ==========================================
+        // SYSTEM CORE: Hologram, Sound & Telemetry
+        // ==========================================
+        
+        // 1. Web Audio API Sound Effects (Clean, Toggleable, Non-intrusive)
+        const SFX = {
+            ctx: null,
+            enabled: localStorage.getItem('kirito_sound_enabled') === 'true',
+            toggle: () => {
+                SFX.enabled = !SFX.enabled;
+                localStorage.setItem('kirito_sound_enabled', SFX.enabled);
+                SFX.updateUI();
+                if (SFX.enabled) {
+                    SFX.play('click');
+                }
+            },
+            updateUI: () => {
+                const btn = document.getElementById('sound-toggle-btn');
+                if (btn) {
+                    btn.innerHTML = SFX.enabled ? '<i class="fas fa-volume-up text-cyan-400"></i>' : '<i class="fas fa-volume-mute text-gray-500"></i>';
+                    btn.title = SFX.enabled ? 'ปิดเสียง (Mute)' : 'เปิดเสียง (Unmute)';
+                }
+            },
+            init: () => { if(!SFX.ctx) SFX.ctx = new (window.AudioContext || window.webkitAudioContext)(); },
+            play: (type) => {
+                if(!SFX.enabled) return;
+                if(type === 'hover') return; // Silent hover
+                if(!SFX.ctx) SFX.init();
+                if(SFX.ctx.state === 'suspended') SFX.ctx.resume();
+                try {
+                    const osc = SFX.ctx.createOscillator(); const gain = SFX.ctx.createGain();
+                    osc.connect(gain); gain.connect(SFX.ctx.destination);
+                    const now = SFX.ctx.currentTime;
+                    if(type === 'click') { 
+                        osc.type = 'sine'; osc.frequency.setValueAtTime(800, now); osc.frequency.exponentialRampToValueAtTime(400, now + 0.05); 
+                        gain.gain.setValueAtTime(0.03, now); gain.gain.exponentialRampToValueAtTime(0.001, now+0.05); osc.start(now); osc.stop(now + 0.05); 
+                    }
+                } catch(e) {}
+            }
+        };
+
+        // Initialize Sound UI state
+        SFX.updateUI();
+
+        // 2. Matrix/SAO Hologram Background
+        const initBackground = () => {
+            const canvas = document.getElementById('bg-canvas'); const ctx = canvas.getContext('2d');
+            let w, h, particles = [];
+            const resize = () => { w = canvas.width = window.innerWidth; h = canvas.height = window.innerHeight; };
+            window.addEventListener('resize', resize); resize();
+            for(let i=0; i<50; i++) particles.push({ x: Math.random()*w, y: Math.random()*h, s: Math.random()*2+1, v: Math.random()*0.5+0.2 });
+            const draw = () => {
+                ctx.clearRect(0,0,w,h); ctx.fillStyle = 'rgba(0, 242, 255, 0.4)';
+                particles.forEach(p => {
+                    ctx.fillRect(p.x, p.y, p.s, p.s*3); p.y -= p.v;
+                    if(p.y < -10) { p.y = h+10; p.x = Math.random()*w; }
+                });
+                requestAnimationFrame(draw);
+            }; draw();
+        }; initBackground();
+
+        // 3. System Hooks (Clock, Battery, Network, Gauges)
+        setInterval(() => { document.getElementById('live-clock').innerText = new Date().toLocaleTimeString('th-TH', {hour12:false}); }, 1000);
+
+        if(navigator.getBattery) {
+            navigator.getBattery().then(b => {
+                const updateBat = () => { 
+                    const lvl = (b.level*100).toFixed(0);
+                    document.getElementById('hub-battery').style.width = lvl+'%'; 
+                    document.getElementById('hub-battery-text').innerText = lvl+'%'; 
+                    if(b.charging) document.getElementById('hub-battery-status').innerHTML = '<i class="fas fa-bolt text-yellow-400"></i> AC Power (Charging)';
+                    else document.getElementById('hub-battery-status').innerText = '60 Wh (Discharging)';
+                };
+                updateBat(); b.onlevelchange = updateBat; b.onchargingchange = updateBat;
+            }).catch(()=>{});
+        }
+
+        const updateNet = () => {
+            const elTxt = document.getElementById('hub-network-text'); const elDot = document.getElementById('hub-network-status');
+            if(navigator.onLine) { elTxt.innerText = "ONLINE"; elTxt.className = "text-cyan-400"; elDot.className = "w-2 h-2 rounded-full bg-green-500 animate-pulse"; }
+            else { elTxt.innerText = "OFFLINE"; elTxt.className = "text-red-500"; elDot.className = "w-2 h-2 rounded-full bg-red-500"; }
+        };
+        window.addEventListener('online', updateNet); window.addEventListener('offline', updateNet);
+
+        // Animate RAM/SSD on load
+        window.onload = () => {
+            setTimeout(() => { 
+                document.getElementById('hub-ram').style.width = '85%'; 
+                document.getElementById('hub-ssd').style.width = '45%'; 
+            }, 300);
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW registration error:', err));
+            }
+        };
+    </script>
+</body>
+</html>

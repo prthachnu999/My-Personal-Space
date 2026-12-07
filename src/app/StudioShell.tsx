@@ -1,0 +1,372 @@
+import React, { useEffect, useState } from 'react';
+import {
+  Home,
+  Zap,
+  Copyright,
+  Layers,
+  Minimize2,
+  CloudDownload,
+  Workflow,
+  Search,
+  FolderArchive,
+  Volume2,
+  VolumeX,
+  Settings,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Sun,
+  Moon,
+  Sparkles,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+} from 'lucide-react';
+import { MODULES, ModuleId, ThemeId } from '../types';
+import { useApp } from '../store/AppContext';
+import { CommandPalette } from './CommandPalette';
+import { VaultDrawer } from './VaultDrawer';
+import { SettingsModal } from './SettingsModal';
+import { LightboxModal } from '../components/LightboxModal';
+
+const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
+  hub: <Home size={18} />,
+  renamer: <Zap size={18} />,
+  watermark: <Copyright size={18} />,
+  converter: <Layers size={18} />,
+  compressor: <Minimize2 size={18} />,
+  downloader: <CloudDownload size={18} />,
+  pipeline: <Workflow size={18} />,
+};
+
+export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const {
+    activeModule,
+    setActiveModule,
+    theme,
+    setTheme,
+    soundEnabled,
+    toggleSound,
+    vault,
+    setVaultDrawerOpen,
+    setCommandOpen,
+    setSettingsOpen,
+    tasks,
+    toasts,
+  } = useApp();
+
+  const [collapsed, setCollapsed] = useState(false);
+  const [clock, setClock] = useState(() =>
+    new Date().toLocaleTimeString('th-TH', { hour12: false })
+  );
+
+  useEffect(() => {
+    const t = setInterval(
+      () => setClock(new Date().toLocaleTimeString('th-TH', { hour12: false })),
+      1000
+    );
+    return () => clearInterval(t);
+  }, []);
+
+  const currentMod = MODULES.find((m) => m.id === activeModule) || MODULES[0];
+
+  const cycleTheme = () => {
+    const order: ThemeId[] = ['obsidian', 'cyber', 'daylight'];
+    const next = order[(order.indexOf(theme) + 1) % order.length];
+    setTheme(next);
+  };
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)]">
+      {/* Top Studio Bar (48px) */}
+      <header className="h-12 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-3 md:px-4 flex items-center justify-between gap-3 z-30">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            onClick={() => setCollapsed((c) => !c)}
+            className="hidden md:inline-flex studio-btn !p-1.5 !border-transparent !bg-transparent hover:!bg-[var(--bg-hover)]"
+            title={collapsed ? 'ขยายแถบเมนู' : 'ย่อแถบเมนู'}
+          >
+            {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+          </button>
+
+          <button
+            onClick={() => setActiveModule('hub')}
+            className="flex items-center gap-2.5 text-left group"
+          >
+            <img
+              src="./assets/avatar-dark.jpg"
+              alt="Porathat_012"
+              className="w-7 h-7 rounded-lg object-cover border border-[var(--border-strong)]"
+            />
+            <div className="hidden sm:block leading-tight">
+              <div className="font-display font-bold text-xs tracking-wide flex items-center gap-1.5">
+                <span>MY PERSONAL SPACE</span>
+                <span className="text-[10px] font-mono-code px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
+                  V10
+                </span>
+              </div>
+              <div className="text-[10px] text-[var(--text-muted)]">Studio OS • Porathat_012</div>
+            </div>
+          </button>
+
+          <span className="text-[var(--border-strong)] hidden md:inline">/</span>
+          <div className="hidden md:flex items-center gap-1.5 text-xs font-medium">
+            <span
+              className="w-2 h-2 rounded-full"
+              style={{ background: currentMod.accent }}
+            />
+            <span>{currentMod.thaiName}</span>
+            <span className="text-[var(--text-muted)] font-mono-code text-[11px]">
+              ({currentMod.name})
+            </span>
+          </div>
+        </div>
+
+        {/* Center Quick Command Trigger */}
+        <button
+          onClick={() => setCommandOpen(true)}
+          className="hidden lg:flex items-center justify-between w-72 px-3 py-1.5 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs text-[var(--text-muted)] transition"
+        >
+          <span className="flex items-center gap-2">
+            <Search size={14} /> ค้นหาเครื่องมือหรือคำสั่ง...
+          </span>
+          <kbd className="font-mono-code text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+            Ctrl K
+          </kbd>
+        </button>
+
+        {/* Right Controls */}
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setCommandOpen(true)}
+            className="lg:!hidden studio-btn !p-2"
+            title="ค้นหาคำสั่ง (Ctrl+K)"
+          >
+            <Search size={15} />
+          </button>
+
+          <button
+            onClick={() => setVaultDrawerOpen(true)}
+            className="studio-btn !py-1.5 !px-2.5 text-xs relative"
+            title="คลังไฟล์ชั่วคราว (Shared File Vault)"
+          >
+            <FolderArchive size={15} className="text-[var(--accent)]" />
+            <span className="hidden sm:inline">Vault</span>
+            {vault.length > 0 && (
+              <span className="ml-0.5 px-1.5 py-0.2 rounded-full text-[10px] font-mono-code bg-[var(--accent)] text-black font-bold">
+                {vault.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            onClick={cycleTheme}
+            className="studio-btn !p-2"
+            title={`เปลี่ยนธีม (ปัจจุบัน: ${theme})`}
+          >
+            {theme === 'obsidian' && <Moon size={15} />}
+            {theme === 'cyber' && <Sparkles size={15} className="text-cyan-400" />}
+            {theme === 'daylight' && <Sun size={15} className="text-amber-500" />}
+          </button>
+
+          <button
+            onClick={toggleSound}
+            className="studio-btn !p-2"
+            title={soundEnabled ? 'ปิดเสียงเอฟเฟกต์' : 'เปิดเสียงเอฟเฟกต์'}
+          >
+            {soundEnabled ? (
+              <Volume2 size={15} className="text-[var(--accent)]" />
+            ) : (
+              <VolumeX size={15} className="text-[var(--text-muted)]" />
+            )}
+          </button>
+
+          <button
+            onClick={() => setSettingsOpen(true)}
+            className="studio-btn !p-2"
+            title="ตั้งค่าระบบ & API"
+          >
+            <Settings size={15} />
+          </button>
+
+          <div className="hidden xl:block pl-2 ml-1 border-l border-[var(--border-subtle)] text-xs font-mono-code text-[var(--text-secondary)]">
+            {clock}
+          </div>
+        </div>
+      </header>
+
+      {/* Body: Sidebar + Workspace */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* Desktop Sidebar */}
+        <aside
+          className={`hidden md:flex flex-col shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 transition-all duration-200 ${
+            collapsed ? 'w-[64px]' : 'w-[228px]'
+          }`}
+        >
+          <nav className="flex-1 p-2 space-y-1 overflow-y-auto">
+            {MODULES.map((mod) => {
+              const active = activeModule === mod.id;
+              return (
+                <button
+                  key={mod.id}
+                  onClick={() => setActiveModule(mod.id)}
+                  title={collapsed ? `${mod.thaiName} (${mod.name})` : undefined}
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition relative ${
+                    active
+                      ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold border border-[var(--border-strong)]'
+                      : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] border border-transparent'
+                  }`}
+                >
+                  {active && (
+                    <span
+                      className="absolute left-0 top-2 bottom-2 w-1 rounded-r-full"
+                      style={{ background: mod.accent }}
+                    />
+                  )}
+                  <span style={{ color: active ? mod.accent : undefined }} className="shrink-0">
+                    {MODULE_ICONS[mod.id]}
+                  </span>
+                  {!collapsed && (
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] leading-tight truncate">{mod.thaiName}</div>
+                      <div className="text-[10px] font-mono-code text-[var(--text-muted)] truncate">
+                        {mod.name}
+                      </div>
+                    </div>
+                  )}
+                  {!collapsed && (
+                    <span className="text-[10px] font-mono-code text-[var(--text-muted)] opacity-60">
+                      ⌥{mod.shortcut}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
+
+          {!collapsed && (
+            <div className="p-3 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
+              <div className="flex items-center justify-between">
+                <span>100% Local Privacy</span>
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+              </div>
+              <div className="text-[10px] mt-0.5 opacity-75">ไฟล์ประมวลผลในเบราว์เซอร์</div>
+            </div>
+          )}
+        </aside>
+
+        {/* Main Workspace Canvas */}
+        <main className="flex-1 min-w-0 overflow-y-auto pb-20 md:pb-6">
+          <div className="max-w-[1440px] mx-auto px-4 md:px-6 py-5">{children}</div>
+        </main>
+      </div>
+
+      {/* Mobile Bottom Nav */}
+      <nav className="md:hidden fixed bottom-0 left-0 right-0 h-14 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] flex items-center justify-around px-1 z-30">
+        {MODULES.map((mod) => {
+          const active = activeModule === mod.id;
+          return (
+            <button
+              key={mod.id}
+              onClick={() => setActiveModule(mod.id)}
+              className={`flex flex-col items-center justify-center gap-0.5 px-2 py-1 rounded-lg transition ${
+                active ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]'
+              }`}
+              style={active ? { color: mod.accent } : undefined}
+            >
+              {MODULE_ICONS[mod.id]}
+              <span className="text-[10px] font-medium leading-none">
+                {mod.id === 'hub'
+                  ? 'หลัก'
+                  : mod.id === 'renamer'
+                  ? 'ชื่อ'
+                  : mod.id === 'watermark'
+                  ? 'ลายน้ำ'
+                  : mod.id === 'converter'
+                  ? 'แปลง'
+                  : mod.id === 'compressor'
+                  ? 'บีบอัด'
+                  : mod.id === 'downloader'
+                  ? 'ดูดสื่อ'
+                  : 'สูตร'}
+              </span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Global Task Queue Dock (Bottom Right) */}
+      {tasks.length > 0 && (
+        <div className="fixed bottom-16 md:bottom-4 right-4 z-50 w-80 space-y-2">
+          {tasks.map((task) => (
+            <div key={task.id} className="studio-panel p-3 text-xs">
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <div className="flex items-center gap-2 font-medium truncate">
+                  {task.status === 'running' && (
+                    <Loader2 size={14} className="animate-spin text-[var(--accent)] shrink-0" />
+                  )}
+                  {task.status === 'done' && (
+                    <CheckCircle2 size={14} className="text-emerald-400 shrink-0" />
+                  )}
+                  {task.status === 'error' && (
+                    <AlertCircle size={14} className="text-red-400 shrink-0" />
+                  )}
+                  <span className="truncate">{task.title}</span>
+                </div>
+                <span className="font-mono-code text-[11px] text-[var(--text-secondary)]">
+                  {task.progress}%
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
+                <div
+                  className="h-full transition-all duration-200 rounded-full"
+                  style={{
+                    width: `${task.progress}%`,
+                    background:
+                      task.status === 'error'
+                        ? '#ef4444'
+                        : task.status === 'done'
+                        ? '#10b981'
+                        : 'var(--accent)',
+                  }}
+                />
+              </div>
+              {task.detail && (
+                <div className="text-[11px] text-[var(--text-muted)] mt-1 truncate">
+                  {task.detail}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Toasts (Top Right) */}
+      <div className="fixed top-14 right-4 z-[95] flex flex-col gap-2 pointer-events-none">
+        {toasts.map((t) => (
+          <div
+            key={t.id}
+            className="studio-panel px-3.5 py-2.5 text-xs font-medium flex items-center gap-2 pointer-events-auto border-l-4"
+            style={{
+              borderLeftColor:
+                t.type === 'success'
+                  ? '#10b981'
+                  : t.type === 'error'
+                  ? '#ef4444'
+                  : t.type === 'warning'
+                  ? '#f59e0b'
+                  : 'var(--accent)',
+            }}
+          >
+            <span>{t.message}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Overlays */}
+      <CommandPalette />
+      <VaultDrawer />
+      <SettingsModal />
+      <LightboxModal />
+    </div>
+  );
+};

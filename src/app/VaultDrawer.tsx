@@ -1,0 +1,122 @@
+import React from 'react';
+import { X, Trash2, Send, FolderArchive, Download, FileIcon } from 'lucide-react';
+import { saveAs } from 'file-saver';
+import { useApp } from '../store/AppContext';
+import { formatBytes } from '../utils/format';
+import { ModuleId } from '../types';
+
+export const VaultDrawer: React.FC = () => {
+  const {
+    vaultDrawerOpen,
+    setVaultDrawerOpen,
+    vault,
+    removeFromVault,
+    clearVault,
+    sendFilesToModule,
+  } = useApp();
+
+  if (!vaultDrawerOpen) return null;
+
+  const totalSize = vault.reduce((acc, v) => acc + v.size, 0);
+
+  const sendAllTo = async (target: ModuleId) => {
+    const files = vault.map((v) => new File([v.blob], v.name, { type: v.type, lastModified: v.lastModified }));
+    setVaultDrawerOpen(false);
+    await sendFilesToModule(target, files, false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-xs flex justify-end" onClick={() => setVaultDrawerOpen(false)}>
+      <aside
+        className="w-full max-w-md h-full bg-[var(--bg-surface)] border-l border-[var(--border-subtle)] flex flex-col shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)]">
+          <div className="flex items-center gap-2.5">
+            <FolderArchive size={18} className="text-[var(--accent)]" />
+            <div>
+              <h3 className="font-semibold text-sm">Shared File Vault</h3>
+              <p className="text-xs text-[var(--text-muted)]">
+                {vault.length} ไฟล์ • {formatBytes(totalSize)} (เก็บใน IndexedDB)
+              </p>
+            </div>
+          </div>
+          <button className="studio-btn !p-2" onClick={() => setVaultDrawerOpen(false)}>
+            <X size={16} />
+          </button>
+        </div>
+
+        {vault.length > 0 && (
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-wrap gap-1.5 items-center justify-between">
+            <div className="flex flex-wrap gap-1.5">
+              {(['renamer', 'watermark', 'converter', 'compressor', 'pipeline'] as ModuleId[]).map((m) => (
+                <button
+                  key={m}
+                  onClick={() => sendAllTo(m)}
+                  className="studio-btn !py-1 !px-2 text-[11px]"
+                >
+                  <Send size={11} /> {m.toUpperCase()}
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={clearVault}
+              className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 px-2 py-1"
+            >
+              <Trash2 size={13} /> ล้างคลัง
+            </button>
+          </div>
+        )}
+
+        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+          {vault.length === 0 ? (
+            <div className="h-full flex flex-col items-center justify-center text-center text-[var(--text-muted)] px-6">
+              <FolderArchive size={36} className="mb-3 opacity-40" />
+              <p className="text-sm font-medium text-[var(--text-secondary)]">คลังไฟล์ยังว่างอยู่</p>
+              <p className="text-xs mt-1">
+                เมื่อส่งต่อไฟล์ระหว่างเครื่องมือ หรือกดเก็บลง Vault ไฟล์จะมาแสดงที่นี่เพื่อให้เรียกใช้ซ้ำได้ทันที
+              </p>
+            </div>
+          ) : (
+            vault.map((item) => (
+              <div
+                key={item.id}
+                className="studio-elevated p-3 flex items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                    <FileIcon size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium truncate text-[var(--text-primary)]">
+                      {item.name}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] font-mono-code">
+                      {formatBytes(item.size)} • จาก {item.sourceModule}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    className="studio-btn !p-1.5"
+                    title="ดาวน์โหลดไฟล์นี้"
+                    onClick={() => saveAs(item.blob, item.name)}
+                  >
+                    <Download size={13} />
+                  </button>
+                  <button
+                    className="studio-btn !p-1.5 hover:!text-red-400"
+                    title="ลบออกจากคลัง"
+                    onClick={() => removeFromVault(item.id)}
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+};
