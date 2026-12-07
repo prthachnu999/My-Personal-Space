@@ -28,6 +28,7 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
   return (
     <div
       ref={containerRef}
+      style={{ touchAction: 'none' }}
       className="relative w-full h-[360px] rounded-xl overflow-hidden select-none bg-checkerboard border border-[var(--border-subtle)] cursor-ew-resize"
       onPointerDown={(e) => {
         (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);

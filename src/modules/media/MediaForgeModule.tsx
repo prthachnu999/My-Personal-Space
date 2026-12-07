@@ -96,8 +96,20 @@ async function compressImageBlob(
   c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
 
   const mime =
-    outMime === 'original' ? file.type || 'image/jpeg' : outMime === 'auto' ? 'image/webp' : outMime;
-  const ext = mime.includes('webp') ? 'webp' : mime.includes('png') ? 'png' : 'jpg';
+    outMime === 'original'
+      ? file.type || 'image/jpeg'
+      : outMime === 'auto'
+      ? 'image/webp'
+      : outMime === 'pdf' || outMime === 'docx' || outMime === 'pptx'
+      ? 'image/jpeg'
+      : outMime;
+  const ext = mime.includes('webp')
+    ? 'webp'
+    : mime.includes('png')
+    ? 'png'
+    : mime.includes('avif')
+    ? 'avif'
+    : 'jpg';
 
   const encode = (q: number) =>
     new Promise<Blob>((res) => c.toBlob((b) => res(b || file), mime, q));
@@ -324,6 +336,7 @@ export const MediaForgeModule: React.FC = () => {
   const [cmpQuality, setCmpQuality] = useState(75);
   const [cmpResize, setCmpResize] = useState('1');
   const [cmpFormat, setCmpFormat] = useState('auto');
+  const [cmpBundleOutput, setCmpBundleOutput] = useState<OutEntry | null>(null);
   const [targetKb, setTargetKb] = useState(500);
   const [vidHeight, setVidHeight] = useState(720);
   const [vidBitrate, setVidBitrate] = useState(1200000);
@@ -660,11 +673,13 @@ export const MediaForgeModule: React.FC = () => {
   const runCompress = async () => {
     if (!items.length) return;
     setBusy(true);
+    setCmpBundleOutput(null);
     const controller = new AbortController();
     abortRef.current = controller;
     const taskId = startTask('กำลังบีบอัดไฟล์ทั้งหมด', 'media');
     let okCount = 0;
     let errCount = 0;
+    const compressedImgBlobs: { blob: Blob; name: string }[] = [];
 
     for (let i = 0; i < items.length; i++) {
       if (controller.signal.aborted) break;
@@ -682,7 +697,7 @@ export const MediaForgeModule: React.FC = () => {
         )
       );
       updateTask(taskId, {
-        progress: Math.round((i / items.length) * 100),
+        progress: Math.round((i / items.length) * 90),
         detail: `${i + 1}/${items.length}: ${item.name}`,
       });
 
@@ -701,6 +716,7 @@ export const MediaForgeModule: React.FC = () => {
           );
           outBlob = res.blob;
           outName = `${prefix || 'min_'}${getBaseName(item.name)}.${res.ext}`;
+          compressedImgBlobs.push({ blob: outBlob, name: outName });
         } else if (item.kind === 'video') {
           outBlob = await compressVideoBlob(
             item.file,
@@ -712,7 +728,7 @@ export const MediaForgeModule: React.FC = () => {
                 prev.map((x) => (x.id === item.id ? { ...x, progress: pct, statusMsg: msg } : x))
               );
               updateTask(taskId, {
-                progress: Math.round(((i + pct / 100) / items.length) * 100),
+                progress: Math.round(((i + pct / 100) / items.length) * 90),
                 detail: `${item.name}: ${msg}`,
               });
             }
@@ -744,6 +760,81 @@ export const MediaForgeModule: React.FC = () => {
       }
     }
 
+    // If user chose PDF / DOCX / PPTX as compressed output, bundle all compressed images into 1 file
+    if (!controller.signal.aborted && compressedImgBlobs.length > 0) {
+      try {
+        if (cmpFormat === 'pdf') {
+          updateTask(taskId, { progress: 94, detail: 'กำลังรวมหน้าเป็นไฟล์ PDF ที่บีบอัดแล้ว...' });
+          const pdf = new jsPDF({ unit: 'px', compress: true });
+          for (let i = 0; i < compressedImgBlobs.length; i++) {
+            const img = await loadImageFromBlob(compressedImgBlobs[i].blob);
+            const dataUrl = await new Promise<string>((res) => {
+              const r = new FileReader();
+              r.onload = () => res(String(r.result));
+              r.readAsDataURL(compressedImgBlobs[i].blob);
+            });
+            if (i === 0) pdf.deletePage(1);
+            pdf.addPage([img.naturalWidth, img.naturalHeight], img.naturalWidth > img.naturalHeight ? 'l' : 'p');
+            pdf.addImage(dataUrl, 'JPEG', 0, 0, img.naturalWidth, img.naturalHeight);
+          }
+          setCmpBundleOutput({
+            name: `${prefix || 'min_'}${todayStamp()}.pdf`,
+            blob: pdf.output('blob'),
+          });
+        } else if (cmpFormat === 'pptx') {
+          updateTask(taskId, { progress: 94, detail: 'กำลังรวมเป็นไฟล์ PPTX ที่บีบอัดแล้ว...' });
+          const pptx = new PptxGenJS();
+          pptx.layout = 'LAYOUT_16x9';
+          for (const entry of compressedImgBlobs) {
+            const dataUrl = await new Promise<string>((res) => {
+              const r = new FileReader();
+              r.onload = () => res(String(r.result));
+              r.readAsDataURL(entry.blob);
+            });
+            pptx.addSlide().addImage({
+              data: dataUrl,
+              x: 0.2,
+              y: 0.2,
+              w: 9.6,
+              h: 5.2,
+              sizing: { type: 'contain', w: 9.6, h: 5.2 },
+            });
+          }
+          setCmpBundleOutput({
+            name: `${prefix || 'min_'}${todayStamp()}.pptx`,
+            blob: (await pptx.write({ outputType: 'blob' })) as Blob,
+          });
+        } else if (cmpFormat === 'docx') {
+          updateTask(taskId, { progress: 94, detail: 'กำลังรวมเป็นไฟล์ DOCX ที่บีบอัดแล้ว...' });
+          const children: Paragraph[] = [];
+          for (const entry of compressedImgBlobs) {
+            const img = await loadImageFromBlob(entry.blob);
+            const buf = new Uint8Array(await entry.blob.arrayBuffer());
+            const maxW = 560;
+            children.push(
+              new Paragraph({
+                children: [
+                  new ImageRun({
+                    data: buf,
+                    transformation: {
+                      width: maxW,
+                      height: Math.round(maxW * (img.naturalHeight / (img.naturalWidth || 1))),
+                    },
+                  }),
+                ],
+              })
+            );
+          }
+          setCmpBundleOutput({
+            name: `${prefix || 'min_'}${todayStamp()}.docx`,
+            blob: await Packer.toBlob(new Document({ sections: [{ children }] })),
+          });
+        }
+      } catch {
+        notify('รวมไฟล์เอกสารไม่สำเร็จ (ยังดาวน์โหลดไฟล์แยกรายการได้)', 'warning');
+      }
+    }
+
     abortRef.current = null;
     if (controller.signal.aborted) {
       finishTask(taskId, 'error', 'ยกเลิกโดยผู้ใช้');
@@ -761,6 +852,8 @@ export const MediaForgeModule: React.FC = () => {
   const activeOutputs: OutEntry[] =
     tab === 'convert'
       ? convOutputs
+      : cmpBundleOutput
+      ? [cmpBundleOutput]
       : doneCompressed.map((i) => ({ name: i.outName!, blob: i.outBlob! }));
 
   const cmpStats = useMemo(() => {
@@ -819,16 +912,24 @@ export const MediaForgeModule: React.FC = () => {
           )}
           {activeOutputs.length > 0 && (
             <button
-              onClick={() =>
-                exportAsZip(
-                  activeOutputs,
-                  `MediaForge_${tab}_${todayStamp()}.zip`,
-                  tab === 'compress' ? 9 : 4
-                )
-              }
+              onClick={() => {
+                if (activeOutputs.length === 1) {
+                  saveAs(activeOutputs[0].blob, activeOutputs[0].name);
+                  notify(`ดาวน์โหลด ${activeOutputs[0].name} แล้ว`, 'success');
+                } else {
+                  exportAsZip(
+                    activeOutputs,
+                    `MediaForge_${tab}_${todayStamp()}.zip`,
+                    tab === 'compress' ? 9 : 4
+                  );
+                }
+              }}
               className="studio-btn studio-btn-primary text-xs"
             >
-              <Download size={14} /> ดาวน์โหลดผลลัพธ์ ({activeOutputs.length})
+              <Download size={14} />{' '}
+              {activeOutputs.length === 1
+                ? `ดาวน์โหลด ${activeOutputs[0].name.split('.').pop()?.toUpperCase()}`
+                : `ดาวน์โหลด ZIP (${activeOutputs.length})`}
             </button>
           )}
         </div>
@@ -1071,12 +1172,20 @@ export const MediaForgeModule: React.FC = () => {
                     </select>
                     <select
                       value={cmpFormat}
-                      onChange={(e) => setCmpFormat(e.target.value)}
+                      onChange={(e) => {
+                        setCmpFormat(e.target.value);
+                        setCmpBundleOutput(null);
+                      }}
                       className="studio-input text-xs"
                     >
-                      <option value="auto">Auto (WebP)</option>
+                      <option value="auto">Auto (WebP เล็กสุด)</option>
+                      <option value="pdf">PDF (รวมเป็น PDF บีบอัดแล้ว)</option>
                       <option value="image/webp">WebP</option>
-                      <option value="image/jpeg">JPEG</option>
+                      <option value="image/jpeg">JPEG / JPG</option>
+                      <option value="image/png">PNG</option>
+                      <option value="image/avif">AVIF</option>
+                      <option value="docx">Word (.docx บีบอัดภาพ)</option>
+                      <option value="pptx">PowerPoint (.pptx บีบอัดภาพ)</option>
                       <option value="original">คงสกุลเดิม</option>
                     </select>
                   </div>
