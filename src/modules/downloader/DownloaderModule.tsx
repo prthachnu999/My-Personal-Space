@@ -135,6 +135,45 @@ export const DownloaderModule: React.FC = () => {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [standaloneReady, setStandaloneReady] = useState(false);
   const [standaloneFullCode, setStandaloneFullCode] = useState<string | null>(null);
+  const [compOnline, setCompOnline] = useState(false);
+  const [compStatus, setCompStatus] = useState<{
+    running: boolean;
+    pct: number;
+    detail: string;
+    completed: number;
+    failed: number;
+    total: number;
+    logs: string[];
+  } | null>(null);
+
+  const pollCompanion = async (silent = true) => {
+    try {
+      const r = await fetch(`${companionUrl.replace(/\/$/, '')}/status`, {
+        signal: AbortSignal.timeout(2000),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        setCompOnline(true);
+        setCompStatus(data);
+        return true;
+      }
+    } catch {
+      setCompOnline(false);
+      if (!silent) {
+        notify('ยังไม่พบ Local Companion — ดับเบิลคลิกไฟล์ เปิด_Local_Downloader.bat ก่อนครับ', 'warning');
+      }
+    }
+    return false;
+  };
+
+  useEffect(() => {
+    pollCompanion(true);
+    const iv = window.setInterval(() => {
+      if (compStatus?.running) pollCompanion(true);
+    }, 1200);
+    return () => window.clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [companionUrl, compStatus?.running]);
 
   // Listen for Kirito Pull LITE postMessage handoff from external tabs
   useEffect(() => {
@@ -230,18 +269,23 @@ export const DownloaderModule: React.FC = () => {
     );
   };
 
-  const sendToCompanion = async (url: string) => {
+  const sendToCompanion = async (urlOrList: string | string[]) => {
+    const urls = Array.isArray(urlOrList) ? urlOrList : [urlOrList];
+    if (!urls.length) return;
     try {
       const res = await fetch(`${companionUrl.replace(/\/$/, '')}/download`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, referer: scanUrl || manualBase || url }),
+        body: JSON.stringify({ urls, referer: scanUrl || manualBase || urls[0] }),
       });
       if (!res.ok) throw new Error('Companion error');
-      notify('ส่งงานให้ Local Companion (yt-dlp) ดาวน์โหลดแล้ว!', 'success');
+      notify(`ส่ง ${urls.length} รายการให้ Local Engine (DoH + yt-dlp) แล้ว!`, 'success');
+      pollCompanion(true);
     } catch {
-      window.location.href = `kirito://download?url=${encodeURIComponent(url)}`;
-      notify('เรียกโปรโตคอล kirito:// (หรือเปิด python companion/kirito_dl.py --server)', 'info');
+      if (urls.length === 1) {
+        window.location.href = `kirito://download?url=${encodeURIComponent(urls[0])}`;
+      }
+      notify('เปิดไฟล์ เปิด_Local_Downloader.bat เพื่อใช้งาน Local Engine (DoH + yt-dlp)', 'info');
     }
   };
 
@@ -343,14 +387,60 @@ export const DownloaderModule: React.FC = () => {
             <CloudDownload size={20} className="text-red-400" />
             Kirito Downloader
             <span className="text-xs font-normal text-[var(--text-muted)]">
-              Media Puller & Companion Bridge
+              Media Puller & Local Engine V10.5
             </span>
           </h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            สแกนดึงสื่อจาก URL / โค้ด HTML / Bookmarklet และส่งวิดีโอ .m3u8 ลง Local Companion (yt-dlp)
+            สแกนดึงสื่อจาก URL / โค้ด HTML / Bookmarklet และส่งคิวให้ Local Engine (DoH + 8-Thread + yt-dlp)
           </p>
         </div>
+
+        <button
+          onClick={() => pollCompanion(false)}
+          className={`studio-btn text-xs ${
+            compOnline
+              ? '!border-emerald-500/40 !text-emerald-400 !bg-emerald-500/10'
+              : '!text-[var(--text-muted)]'
+          }`}
+          title="ตรวจสถานะเปิด_Local_Downloader.bat"
+        >
+          <span
+            className={`w-2 h-2 rounded-full ${
+              compOnline ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
+            }`}
+          />
+          <Terminal size={13} />
+          {compOnline ? 'Local Engine: ONLINE' : 'Local Engine: OFFLINE'}
+        </button>
       </div>
+
+      {/* Live Companion Status Banner */}
+      {compOnline && compStatus && (compStatus.running || compStatus.total > 0) && (
+        <div className="studio-panel p-4 space-y-2 border-l-4 border-l-emerald-400">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-emerald-400 flex items-center gap-2">
+              <Terminal size={14} />
+              Local Engine (DoH + yt-dlp): {compStatus.detail}
+            </span>
+            <span className="font-mono-code text-emerald-300">{compStatus.pct}%</span>
+          </div>
+          <div className="h-1.5 w-full rounded-full bg-[var(--bg-input)] overflow-hidden">
+            <div
+              className="h-full bg-emerald-400 transition-all duration-200"
+              style={{ width: `${compStatus.pct}%` }}
+            />
+          </div>
+          {compStatus.logs?.length > 0 && (
+            <div className="font-mono-code text-[11px] text-[var(--text-muted)] bg-[var(--bg-input)] rounded-lg p-2 max-h-24 overflow-y-auto space-y-0.5">
+              {compStatus.logs.slice(-4).map((ln, idx) => (
+                <div key={idx} className="truncate">
+                  {ln}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Source Bar */}
       <div className="studio-panel p-4 space-y-4">
@@ -568,6 +658,18 @@ export const DownloaderModule: React.FC = () => {
                 className="studio-btn !py-1.5 text-xs"
               >
                 <FileText size={13} /> TXT
+              </button>
+              <button
+                onClick={() =>
+                  sendToCompanion(
+                    selectedItems.filter((i) => !i.isBase64).map((i) => i.url)
+                  )
+                }
+                disabled={!selectedItems.some((i) => !i.isBase64)}
+                className="studio-btn !py-1.5 text-xs !border-emerald-500/40 !text-emerald-300"
+                title="ส่งทุกลิงก์ที่เลือกให้ Local Engine (DoH + 8-Thread + yt-dlp) โหลดลงเครื่องตรงๆ ไม่ติด CORS"
+              >
+                <Terminal size={13} /> ส่ง Local Engine
               </button>
               <button
                 onClick={downloadSelectedZip}
