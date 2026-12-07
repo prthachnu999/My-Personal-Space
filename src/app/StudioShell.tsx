@@ -20,7 +20,6 @@ import {
   CheckCircle2,
   AlertCircle,
   Loader2,
-  LayoutGrid,
   X,
 } from 'lucide-react';
 import { MODULES, ModuleId, ThemeId } from '../types';
@@ -29,7 +28,7 @@ import { CommandPalette } from './CommandPalette';
 import { VaultDrawer } from './VaultDrawer';
 import { SettingsModal } from './SettingsModal';
 import { LightboxModal } from '../components/LightboxModal';
-import { AmbientWaves } from '../components/AmbientWaves';
+import { FluidNotchNav } from '../components/FluidNotchNav';
 
 const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
   hub: <Home size={18} />,
@@ -80,7 +79,6 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
 
   return (
     <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] relative">
-      <AmbientWaves theme={theme} />
       {/* Top Studio Bar (48px) */}
       <header className="h-12 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-3 md:px-4 flex items-center justify-between gap-3 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -259,63 +257,30 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         </aside>
 
         {/* Main Workspace Canvas */}
-        <main className="flex-1 min-w-0 overflow-y-auto pb-20 md:pb-6">
+        <main className="flex-1 min-w-0 overflow-y-auto pb-28">
           <div className="max-w-[1440px] mx-auto px-4 md:px-6 py-5">{children}</div>
         </main>
       </div>
 
-      {/* Mobile Bottom Nav (5 spacious items: Hub, Media Forge, Watermark, Renamer, More) */}
-      <nav className="md:hidden fixed bottom-0 left-0 right-0 h-14 bg-[var(--bg-surface)]/95 backdrop-blur-md border-t border-[var(--border-subtle)] grid grid-cols-5 items-center px-1 z-30">
-        {(['hub', 'media', 'watermark', 'renamer'] as ModuleId[]).map((id) => {
-          const mod = MODULES.find((m) => m.id === id)!;
-          const active = activeModule === mod.id;
-          const shortLabel =
-            id === 'hub'
-              ? 'หน้าหลัก'
-              : id === 'media'
-              ? 'แปลง&บีบอัด'
-              : id === 'watermark'
-              ? 'ลายน้ำ'
-              : 'เปลี่ยนชื่อ';
-          return (
-            <button
-              key={mod.id}
-              onClick={() => {
-                setMobileMoreOpen(false);
-                setActiveModule(mod.id);
-              }}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
-                active ? 'text-[var(--text-primary)] font-semibold' : 'text-[var(--text-muted)]'
-              }`}
-              style={active ? { color: mod.accent } : undefined}
-            >
-              {MODULE_ICONS[mod.id]}
-              <span className="text-[10px] leading-none">{shortLabel}</span>
-            </button>
-          );
-        })}
+      {/* Floating Concave-Notch Navigation Dock (PC + Mobile, Hover & Click Fluid Orb) */}
+      <FluidNotchNav
+        activeModule={activeModule}
+        moreOpen={mobileMoreOpen}
+        onSelectModule={(id) => {
+          setMobileMoreOpen(false);
+          setActiveModule(id);
+        }}
+        onToggleMore={() => setMobileMoreOpen((v) => !v)}
+      />
 
-        <button
-          onClick={() => setMobileMoreOpen((v) => !v)}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-lg transition ${
-            mobileMoreOpen || ['downloader', 'pipeline'].includes(activeModule)
-              ? 'text-[var(--accent)] font-semibold'
-              : 'text-[var(--text-muted)]'
-          }`}
-        >
-          {mobileMoreOpen ? <X size={18} /> : <LayoutGrid size={18} />}
-          <span className="text-[10px] leading-none">เพิ่มเติม</span>
-        </button>
-      </nav>
-
-      {/* Mobile More Bottom Sheet */}
+      {/* More Tools Popover Sheet (PC + Mobile) */}
       {mobileMoreOpen && (
         <div
-          className="md:hidden fixed inset-0 z-40 bg-black/60 backdrop-blur-xs flex items-end"
+          className="fixed inset-0 z-30 bg-black/55 backdrop-blur-xs flex items-end justify-center"
           onClick={() => setMobileMoreOpen(false)}
         >
           <div
-            className="w-full bg-[var(--bg-surface)] border-t border-[var(--border-strong)] rounded-t-2xl p-4 pb-20 space-y-3 animate-slide-up"
+            className="w-[min(94vw,430px)] bg-[var(--bg-surface)] border border-[var(--border-strong)] rounded-2xl p-4 mb-24 space-y-3 shadow-2xl animate-slide-up"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -340,7 +305,7 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                     className={`p-3 rounded-xl border text-left flex items-center gap-2.5 transition ${
                       active
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)]'
                     }`}
                   >
                     <span style={{ color: mod.accent }}>{MODULE_ICONS[id]}</span>
@@ -358,12 +323,14 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                   setMobileMoreOpen(false);
                   setVaultDrawerOpen(true);
                 }}
-                className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] text-left flex items-center gap-2.5 col-span-2"
+                className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] text-left flex items-center gap-2.5 col-span-2 transition"
               >
                 <FolderArchive size={18} className="text-[var(--accent)]" />
                 <div className="min-w-0">
                   <div className="text-xs font-semibold truncate">File Vault ({vault.length})</div>
-                  <div className="text-[10px] text-[var(--text-muted)] truncate">คลังไฟล์ชั่วคราว (IndexedDB)</div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    คลังไฟล์ชั่วคราว (IndexedDB)
+                  </div>
                 </div>
               </button>
             </div>
