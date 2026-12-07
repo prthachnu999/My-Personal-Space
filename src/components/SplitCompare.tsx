@@ -6,6 +6,10 @@ interface SplitCompareProps {
   afterUrl: string;
   beforeLabel?: string;
   afterLabel?: string;
+  /** Optional controlled divider position (0-100) for synchronized multi-page compare */
+  pos?: number;
+  onPosChange?: (pct: number) => void;
+  heightClass?: string;
 }
 
 export const SplitCompare: React.FC<SplitCompareProps> = ({
@@ -13,23 +17,34 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
   afterUrl,
   beforeLabel = 'ต้นฉบับ (Before)',
   afterLabel = 'ผลลัพธ์ (After)',
+  pos: controlledPos,
+  onPosChange,
+  heightClass = 'h-[360px]',
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState(50);
+  const [internalPos, setInternalPos] = useState(50);
+
+  const pos = controlledPos !== undefined ? controlledPos : internalPos;
+
+  const setPos = (next: number) => {
+    const clamped = Math.max(2, Math.min(98, next));
+    if (onPosChange) onPosChange(clamped);
+    else setInternalPos(clamped);
+  };
 
   const updatePos = (clientX: number) => {
     const el = containerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const pct = ((clientX - rect.left) / rect.width) * 100;
-    setPos(Math.max(2, Math.min(98, pct)));
+    setPos(pct);
   };
 
   return (
     <div
       ref={containerRef}
       style={{ touchAction: 'none' }}
-      className="relative w-full h-[360px] rounded-xl overflow-hidden select-none bg-checkerboard border border-[var(--border-subtle)] cursor-ew-resize"
+      className={`relative w-full ${heightClass} rounded-xl overflow-hidden select-none bg-checkerboard border border-[var(--border-subtle)] cursor-ew-resize`}
       onPointerDown={(e) => {
         (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
         updatePos(e.clientX);

@@ -17,6 +17,8 @@ import {
   AlertCircle,
   ArrowUp,
   ArrowDown,
+  ChevronLeft,
+  ChevronRight,
   Eye,
   ZoomIn,
   Film,
@@ -341,6 +343,8 @@ export const MediaForgeModule: React.FC = () => {
   const [vidHeight, setVidHeight] = useState(720);
   const [vidBitrate, setVidBitrate] = useState(1200000);
   const [compareId, setCompareId] = useState<string | null>(null);
+  const [compareMode, setCompareMode] = useState<'single' | 'all'>('single');
+  const [syncPos, setSyncPos] = useState(50);
   const abortRef = useRef<AbortController | null>(null);
 
   const pushImageFile = async (file: File, sourceTag: string): Promise<MediaQueueItem | null> => {
@@ -760,10 +764,22 @@ export const MediaForgeModule: React.FC = () => {
       }
     }
 
-    // If user chose PDF / DOCX / PPTX as compressed output, bundle all compressed images into 1 file
-    if (!controller.signal.aborted && compressedImgBlobs.length > 0) {
+    // If user chose PDF / DOCX / PPTX — OR chose "original" when all images came from PDF — bundle back into 1 file
+    const allFromPdf =
+      compressedImgBlobs.length > 0 &&
+      items.filter((x) => x.kind === 'image').every((x) => x.sourceTag === 'PDF');
+    const effectiveBundle =
+      cmpFormat === 'pdf' || (cmpFormat === 'original' && allFromPdf)
+        ? 'pdf'
+        : cmpFormat === 'docx' || cmpFormat === 'pptx'
+        ? cmpFormat
+        : null;
+
+    if (!controller.signal.aborted && compressedImgBlobs.length > 0 && effectiveBundle) {
       try {
-        if (cmpFormat === 'pdf') {
+        const firstPdfBase =
+          items[0]?.name.replace(/_p\d+\.[^.]+$/i, '') || todayStamp();
+        if (effectiveBundle === 'pdf') {
           updateTask(taskId, { progress: 94, detail: 'กำลังรวมหน้าเป็นไฟล์ PDF ที่บีบอัดแล้ว...' });
           const pdf = new jsPDF({ unit: 'px', compress: true });
           for (let i = 0; i < compressedImgBlobs.length; i++) {
@@ -778,10 +794,10 @@ export const MediaForgeModule: React.FC = () => {
             pdf.addImage(dataUrl, 'JPEG', 0, 0, img.naturalWidth, img.naturalHeight);
           }
           setCmpBundleOutput({
-            name: `${prefix || 'min_'}${todayStamp()}.pdf`,
+            name: `${prefix || 'min_'}${firstPdfBase}.pdf`,
             blob: pdf.output('blob'),
           });
-        } else if (cmpFormat === 'pptx') {
+        } else if (effectiveBundle === 'pptx') {
           updateTask(taskId, { progress: 94, detail: 'กำลังรวมเป็นไฟล์ PPTX ที่บีบอัดแล้ว...' });
           const pptx = new PptxGenJS();
           pptx.layout = 'LAYOUT_16x9';
@@ -801,10 +817,10 @@ export const MediaForgeModule: React.FC = () => {
             });
           }
           setCmpBundleOutput({
-            name: `${prefix || 'min_'}${todayStamp()}.pptx`,
+            name: `${prefix || 'min_'}${firstPdfBase}.pptx`,
             blob: (await pptx.write({ outputType: 'blob' })) as Blob,
           });
-        } else if (cmpFormat === 'docx') {
+        } else if (effectiveBundle === 'docx') {
           updateTask(taskId, { progress: 94, detail: 'กำลังรวมเป็นไฟล์ DOCX ที่บีบอัดแล้ว...' });
           const children: Paragraph[] = [];
           for (const entry of compressedImgBlobs) {
@@ -826,7 +842,7 @@ export const MediaForgeModule: React.FC = () => {
             );
           }
           setCmpBundleOutput({
-            name: `${prefix || 'min_'}${todayStamp()}.docx`,
+            name: `${prefix || 'min_'}${firstPdfBase}.docx`,
             blob: await Packer.toBlob(new Document({ sections: [{ children }] })),
           });
         }
@@ -864,8 +880,12 @@ export const MediaForgeModule: React.FC = () => {
     return { orig, out, saved, pct };
   }, [doneCompressed]);
 
-  const compareItem =
-    items.find((i) => i.id === compareId) || doneCompressed.find((i) => i.kind === 'image') || null;
+  const doneImageItems = doneCompressed.filter((i) => i.kind === 'image' && i.origUrl && i.outUrl);
+  const compareIdx = Math.max(
+    0,
+    doneImageItems.findIndex((i) => i.id === compareId)
+  );
+  const compareItem = doneImageItems[compareIdx] || doneImageItems[0] || null;
   const hasVideo = items.some((i) => i.kind === 'video');
 
   return (
@@ -1245,23 +1265,128 @@ export const MediaForgeModule: React.FC = () => {
 
         {/* Right: Split-Compare + Shared Queue */}
         <div className="lg:col-span-8 space-y-4">
-          {tab === 'compress' && compareItem?.origUrl && compareItem?.outUrl && compareItem.kind === 'image' && (
-            <div className="studio-panel p-4 space-y-2.5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-semibold flex items-center gap-1.5">
-                  <Eye size={14} className="text-teal-400" />
-                  เปรียบเทียบความคมชัด: {compareItem.name}
+          {tab === 'compress' && compareItem && (
+            <div className="studio-panel p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold flex items-center gap-1.5 min-w-0">
+                  <Eye size={14} className="text-teal-400 shrink-0" />
+                  <span className="truncate">
+                    {compareMode === 'all'
+                      ? `เทียบความคมชัดทั้งไฟล์ (${doneImageItems.length} หน้า)`
+                      : compareItem.name}
+                  </span>
                 </span>
-                <span className="font-mono-code text-teal-400">
-                  {formatBytes(compareItem.file.size)} → {formatBytes(compareItem.outBlob?.size || 0)}
-                </span>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {doneImageItems.length > 1 && (
+                    <>
+                      <div className="inline-flex rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-0.5">
+                        <button
+                          onClick={() => setCompareMode('single')}
+                          className={`px-2 py-0.5 rounded-md text-[11px] transition ${
+                            compareMode === 'single'
+                              ? 'bg-teal-500/20 text-teal-300 font-semibold'
+                              : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          ทีละหน้า
+                        </button>
+                        <button
+                          onClick={() => setCompareMode('all')}
+                          className={`px-2 py-0.5 rounded-md text-[11px] transition ${
+                            compareMode === 'all'
+                              ? 'bg-teal-500/20 text-teal-300 font-semibold'
+                              : 'text-[var(--text-muted)]'
+                          }`}
+                        >
+                          ทั้งไฟล์ ({doneImageItems.length})
+                        </button>
+                      </div>
+
+                      {compareMode === 'single' && (
+                        <div className="inline-flex items-center gap-1">
+                          <button
+                            onClick={() => {
+                              const prevIdx =
+                                (compareIdx - 1 + doneImageItems.length) % doneImageItems.length;
+                              setCompareId(doneImageItems[prevIdx].id);
+                            }}
+                            className="studio-btn !p-1"
+                            title="หน้าก่อนหน้า"
+                          >
+                            <ChevronLeft size={14} />
+                          </button>
+                          <span className="font-mono-code text-[11px] text-[var(--text-secondary)] px-1">
+                            {compareIdx + 1}/{doneImageItems.length}
+                          </span>
+                          <button
+                            onClick={() => {
+                              const nextIdx = (compareIdx + 1) % doneImageItems.length;
+                              setCompareId(doneImageItems[nextIdx].id);
+                            }}
+                            className="studio-btn !p-1"
+                            title="หน้าถัดไป"
+                          >
+                            <ChevronRight size={14} />
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
-              <SplitCompare
-                beforeUrl={compareItem.origUrl}
-                afterUrl={compareItem.outUrl}
-                beforeLabel={`ต้นฉบับ (${formatBytes(compareItem.file.size)})`}
-                afterLabel={`บีบอัดแล้ว (${formatBytes(compareItem.outBlob?.size || 0)})`}
-              />
+
+              {compareMode === 'single' ? (
+                <SplitCompare
+                  beforeUrl={compareItem.origUrl!}
+                  afterUrl={compareItem.outUrl!}
+                  beforeLabel={`ต้นฉบับ (${formatBytes(compareItem.file.size)})`}
+                  afterLabel={`บีบอัดแล้ว (${formatBytes(compareItem.outBlob?.size || 0)})`}
+                  pos={syncPos}
+                  onPosChange={setSyncPos}
+                />
+              ) : (
+                <div className="space-y-3">
+                  <div className="studio-elevated px-3 py-2 flex items-center gap-3 text-xs">
+                    <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                      เลื่อนเทียบทุกหน้าพร้อมกัน:
+                    </span>
+                    <input
+                      type="range"
+                      min={2}
+                      max={98}
+                      value={Math.round(syncPos)}
+                      onChange={(e) => setSyncPos(Number(e.target.value))}
+                    />
+                    <span className="font-mono-code text-[11px] text-teal-400 w-9 text-right">
+                      {Math.round(syncPos)}%
+                    </span>
+                  </div>
+                  <div className="max-h-[540px] overflow-y-auto space-y-3 pr-1">
+                    {doneImageItems.map((page, pIdx) => (
+                      <div key={page.id} className="space-y-1">
+                        <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)] px-1">
+                          <span className="truncate">
+                            หน้า {pIdx + 1}: {page.name}
+                          </span>
+                          <span className="font-mono-code text-teal-400 shrink-0">
+                            {formatBytes(page.file.size)} → {formatBytes(page.outBlob?.size || 0)}
+                          </span>
+                        </div>
+                        <SplitCompare
+                          beforeUrl={page.origUrl!}
+                          afterUrl={page.outUrl!}
+                          beforeLabel={`หน้า ${pIdx + 1} ต้นฉบับ`}
+                          afterLabel={`บีบอัดแล้ว (${formatBytes(page.outBlob?.size || 0)})`}
+                          pos={syncPos}
+                          onPosChange={setSyncPos}
+                          heightClass="h-[280px]"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
