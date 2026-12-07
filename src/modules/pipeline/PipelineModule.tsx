@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import { DropZone } from '../../components/DropZone';
+import { StudioSelect } from '../../components/StudioSelect';
 import { formatBytes, getBaseName, loadImageFromBlob, todayStamp } from '../../utils/format';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 import { DEFAULT_WM_SETTINGS, renderWatermarkCanvas } from '../watermark/watermarkEngine';
@@ -277,16 +278,17 @@ export const PipelineModule: React.FC = () => {
           {/* Step 3: Compress */}
           <div className="studio-elevated p-3.5 space-y-2">
             <div className="text-xs font-semibold">3. บีบอัด (Compress)</div>
-            <select
+            <StudioSelect
               value={cfg.compressFormat}
-              onChange={(e) =>
-                setCfg({ ...cfg, compressFormat: e.target.value as PipeConfig['compressFormat'] })
+              onChange={(v) =>
+                setCfg({ ...cfg, compressFormat: v as PipeConfig['compressFormat'] })
               }
-              className="studio-input text-xs"
-            >
-              <option value="image/webp">WebP (แนะนำ)</option>
-              <option value="image/jpeg">JPEG</option>
-            </select>
+              compact
+              options={[
+                { value: 'image/webp', label: 'WebP (แนะนำ)' },
+                { value: 'image/jpeg', label: 'JPEG' },
+              ]}
+            />
             <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
               <span>คุณภาพ {cfg.quality}%</span>
               <input

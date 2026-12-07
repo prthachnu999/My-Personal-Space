@@ -16,6 +16,7 @@ import {
 import { useApp } from '../../store/AppContext';
 import { DropZone } from '../../components/DropZone';
 import { SendToMenu } from '../../components/SendToMenu';
+import { StudioSelect } from '../../components/StudioSelect';
 import { loadImageFromBlob, todayStamp, uid } from '../../utils/format';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 import {
@@ -459,23 +460,23 @@ export const WatermarkModule: React.FC = () => {
                   <label className="text-xs font-semibold text-[var(--text-secondary)] block mb-1">
                     ตำแหน่งวางลายน้ำ
                   </label>
-                  <select
+                  <StudioSelect
                     value={settings.position}
-                    onChange={(e) =>
+                    onChange={(v) =>
                       setSettings({
                         ...settings,
-                        position: e.target.value as WatermarkSettings['position'],
+                        position: v as WatermarkSettings['position'],
                       })
                     }
-                    className="studio-input"
-                  >
-                    <option value="br">ขวาล่าง</option>
-                    <option value="bl">ซ้ายล่าง</option>
-                    <option value="tr">ขวาบน</option>
-                    <option value="tl">ซ้ายบน</option>
-                    <option value="center">ตรงกลางภาพ</option>
-                    <option value="tiled">โหมดตารางป้องกัน AI (Anti-AI Tiled)</option>
-                  </select>
+                    options={[
+                      { value: 'br', label: 'ขวาล่าง' },
+                      { value: 'bl', label: 'ซ้ายล่าง' },
+                      { value: 'tr', label: 'ขวาบน' },
+                      { value: 'tl', label: 'ซ้ายบน' },
+                      { value: 'center', label: 'ตรงกลางภาพ' },
+                      { value: 'tiled', label: 'โหมดตารางป้องกัน AI (Anti-AI Tiled)' },
+                    ]}
+                  />
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
@@ -559,16 +560,16 @@ export const WatermarkModule: React.FC = () => {
                         ขอบดำ
                       </label>
                     </label>
-                    <select
+                    <StudioSelect
                       value={settings.font}
-                      onChange={(e) => setSettings({ ...settings, font: e.target.value })}
-                      className="studio-input"
-                    >
-                      <option value="IBM Plex Sans Thai">IBM Plex Thai</option>
-                      <option value="Orbitron">Orbitron (Tech)</option>
-                      <option value="Space Grotesk">Space Grotesk</option>
-                      <option value="JetBrains Mono">JetBrains Mono</option>
-                    </select>
+                      onChange={(v) => setSettings({ ...settings, font: v })}
+                      options={[
+                        { value: 'IBM Plex Sans Thai', label: 'IBM Plex Thai' },
+                        { value: 'Orbitron', label: 'Orbitron (Tech)' },
+                        { value: 'Space Grotesk', label: 'Space Grotesk' },
+                        { value: 'JetBrains Mono', label: 'JetBrains Mono' },
+                      ]}
+                    />
                   </div>
                 </div>
 
@@ -644,22 +645,23 @@ export const WatermarkModule: React.FC = () => {
                           />
                         </div>
                       </div>
-                      <select
+                      <StudioSelect
                         value={settings.logoPosition}
-                        onChange={(e) =>
+                        onChange={(v) =>
                           setSettings({
                             ...settings,
-                            logoPosition: e.target.value as WatermarkSettings['logoPosition'],
+                            logoPosition: v as WatermarkSettings['logoPosition'],
                           })
                         }
-                        className="studio-input !py-1 text-xs"
-                      >
-                        <option value="tr">ขวาบน</option>
-                        <option value="tl">ซ้ายบน</option>
-                        <option value="br">ขวาล่าง</option>
-                        <option value="bl">ซ้ายล่าง</option>
-                        <option value="center">ตรงกลาง</option>
-                      </select>
+                        compact
+                        options={[
+                          { value: 'tr', label: 'ขวาบน' },
+                          { value: 'tl', label: 'ซ้ายบน' },
+                          { value: 'br', label: 'ขวาล่าง' },
+                          { value: 'bl', label: 'ซ้ายล่าง' },
+                          { value: 'center', label: 'ตรงกลาง' },
+                        ]}
+                      />
                     </div>
                   )}
                 </div>

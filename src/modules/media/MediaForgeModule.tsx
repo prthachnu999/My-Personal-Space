@@ -28,6 +28,7 @@ import { useApp } from '../../store/AppContext';
 import { DropZone } from '../../components/DropZone';
 import { SplitCompare } from '../../components/SplitCompare';
 import { SendToMenu } from '../../components/SendToMenu';
+import { StudioSelect } from '../../components/StudioSelect';
 import { formatBytes, getBaseName, loadImageFromBlob, todayStamp, uid } from '../../utils/format';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 
@@ -1013,21 +1014,21 @@ export const MediaForgeModule: React.FC = () => {
                 <label className="text-xs font-semibold text-[var(--text-secondary)] block mb-1">
                   สกุลไฟล์เป้าหมาย (Output Format)
                 </label>
-                <select
+                <StudioSelect
                   value={convFormat}
-                  onChange={(e) => setConvFormat(e.target.value as typeof convFormat)}
-                  className="studio-input"
-                >
-                  <option value="webp">WebP (แนะนำ — เล็กและชัด)</option>
-                  <option value="jpeg">JPG / JPEG</option>
-                  <option value="png">PNG (โปร่งใส)</option>
-                  <option value="avif">AVIF (Next-Gen ขนาดเล็กสุด)</option>
-                  <option value="favicon">Favicon (.ico 64×64)</option>
-                  <option value="pdf">PDF Document</option>
-                  <option value="docx">Word Document (.docx)</option>
-                  <option value="pptx">PowerPoint (.pptx)</option>
-                  <option value="base64">Base64 Text (.txt)</option>
-                </select>
+                  onChange={(v) => setConvFormat(v as typeof convFormat)}
+                  options={[
+                    { value: 'webp', label: 'WebP (แนะนำ — เล็กและชัด)' },
+                    { value: 'jpeg', label: 'JPG / JPEG' },
+                    { value: 'png', label: 'PNG (โปร่งใส)' },
+                    { value: 'avif', label: 'AVIF (Next-Gen ขนาดเล็กสุด)' },
+                    { value: 'favicon', label: 'Favicon (.ico 64×64)' },
+                    { value: 'pdf', label: 'PDF Document' },
+                    { value: 'docx', label: 'Word Document (.docx)' },
+                    { value: 'pptx', label: 'PowerPoint (.pptx)' },
+                    { value: 'base64', label: 'Base64 Text (.txt)' },
+                  ]}
+                />
               </div>
 
               {convFormat === 'pdf' && (
@@ -1084,16 +1085,16 @@ export const MediaForgeModule: React.FC = () => {
                   <label className="text-[11px] text-[var(--text-muted)] block mb-1">
                     ปรับขนาด (Resize)
                   </label>
-                  <select
+                  <StudioSelect
                     value={convResize}
-                    onChange={(e) => setConvResize(e.target.value as typeof convResize)}
-                    className="studio-input"
-                  >
-                    <option value="none">ขนาดเดิม</option>
-                    <option value="fhd">Full HD (1920px)</option>
-                    <option value="hd">HD (1280px)</option>
-                    <option value="scale50">ย่อลง 50%</option>
-                  </select>
+                    onChange={(v) => setConvResize(v as typeof convResize)}
+                    options={[
+                      { value: 'none', label: 'ขนาดเดิม' },
+                      { value: 'fhd', label: 'Full HD (1920px)' },
+                      { value: 'hd', label: 'HD (1280px)' },
+                      { value: 'scale50', label: 'ย่อลง 50%' },
+                    ]}
+                  />
                 </div>
               </div>
 
@@ -1101,17 +1102,17 @@ export const MediaForgeModule: React.FC = () => {
                 <label className="text-[11px] text-[var(--text-muted)] block mb-1">
                   ฟิลเตอร์ภาพ (Visual FX)
                 </label>
-                <select
+                <StudioSelect
                   value={convFilter}
-                  onChange={(e) => setConvFilter(e.target.value as typeof convFilter)}
-                  className="studio-input"
-                >
-                  <option value="none">ปกติ</option>
-                  <option value="grayscale">ขาวดำ (Noir)</option>
-                  <option value="sepia">ย้อนยุค (Sepia)</option>
-                  <option value="invert">กลับสี (Invert)</option>
-                  <option value="contrast">เร่งความสดใส (Vivid)</option>
-                </select>
+                  onChange={(v) => setConvFilter(v as typeof convFilter)}
+                  options={[
+                    { value: 'none', label: 'ปกติ' },
+                    { value: 'grayscale', label: 'ขาวดำ (Noir)' },
+                    { value: 'sepia', label: 'ย้อนยุค (Sepia)' },
+                    { value: 'invert', label: 'กลับสี (Invert)' },
+                    { value: 'contrast', label: 'เร่งความสดใส (Vivid)' },
+                  ]}
+                />
               </div>
 
               <button
@@ -1178,36 +1179,38 @@ export const MediaForgeModule: React.FC = () => {
                     />
                   </div>
                   <div className="grid grid-cols-2 gap-2">
-                    <select
+                    <StudioSelect
                       value={cmpResize}
-                      onChange={(e) => setCmpResize(e.target.value)}
-                      className="studio-input text-xs"
-                    >
-                      <option value="1">100% (เดิม)</option>
-                      <option value="0.75">75%</option>
-                      <option value="0.5">50%</option>
-                      <option value="fhd">Full HD (1920px)</option>
-                      <option value="hd">HD (1280px)</option>
-                      <option value="web">Web (800px)</option>
-                    </select>
-                    <select
+                      onChange={setCmpResize}
+                      compact
+                      options={[
+                        { value: '1', label: '100% (เดิม)' },
+                        { value: '0.75', label: '75%' },
+                        { value: '0.5', label: '50%' },
+                        { value: 'fhd', label: 'Full HD (1920px)' },
+                        { value: 'hd', label: 'HD (1280px)' },
+                        { value: 'web', label: 'Web (800px)' },
+                      ]}
+                    />
+                    <StudioSelect
                       value={cmpFormat}
-                      onChange={(e) => {
-                        setCmpFormat(e.target.value);
+                      onChange={(v) => {
+                        setCmpFormat(v);
                         setCmpBundleOutput(null);
                       }}
-                      className="studio-input text-xs"
-                    >
-                      <option value="auto">Auto (WebP เล็กสุด)</option>
-                      <option value="pdf">PDF (รวมเป็น PDF บีบอัดแล้ว)</option>
-                      <option value="image/webp">WebP</option>
-                      <option value="image/jpeg">JPEG / JPG</option>
-                      <option value="image/png">PNG</option>
-                      <option value="image/avif">AVIF</option>
-                      <option value="docx">Word (.docx บีบอัดภาพ)</option>
-                      <option value="pptx">PowerPoint (.pptx บีบอัดภาพ)</option>
-                      <option value="original">คงสกุลเดิม</option>
-                    </select>
+                      compact
+                      options={[
+                        { value: 'auto', label: 'Auto (WebP เล็กสุด)' },
+                        { value: 'pdf', label: 'PDF (รวมเป็น PDF บีบอัดแล้ว)' },
+                        { value: 'image/webp', label: 'WebP' },
+                        { value: 'image/jpeg', label: 'JPEG / JPG' },
+                        { value: 'image/png', label: 'PNG' },
+                        { value: 'image/avif', label: 'AVIF' },
+                        { value: 'docx', label: 'Word (.docx บีบอัดภาพ)' },
+                        { value: 'pptx', label: 'PowerPoint (.pptx บีบอัดภาพ)' },
+                        { value: 'original', label: 'คงสกุลเดิม' },
+                      ]}
+                    />
                   </div>
                 </>
               )}
@@ -1216,25 +1219,27 @@ export const MediaForgeModule: React.FC = () => {
                 <div className="studio-elevated p-3 space-y-2 border-l-2 border-l-red-400">
                   <div className="text-xs font-semibold text-red-400">ตั้งค่าบีบอัดวิดีโอ</div>
                   <div className="grid grid-cols-2 gap-2">
-                    <select
-                      value={vidHeight}
-                      onChange={(e) => setVidHeight(Number(e.target.value))}
-                      className="studio-input text-xs"
-                    >
-                      <option value={0}>ความละเอียดเดิม</option>
-                      <option value={1080}>1080p</option>
-                      <option value={720}>720p (แนะนำ)</option>
-                      <option value={480}>480p</option>
-                    </select>
-                    <select
-                      value={vidBitrate}
-                      onChange={(e) => setVidBitrate(Number(e.target.value))}
-                      className="studio-input text-xs"
-                    >
-                      <option value={600000}>600 Kbps</option>
-                      <option value={1200000}>1.2 Mbps</option>
-                      <option value={2500000}>2.5 Mbps</option>
-                    </select>
+                    <StudioSelect
+                      value={String(vidHeight)}
+                      onChange={(v) => setVidHeight(Number(v))}
+                      compact
+                      options={[
+                        { value: '0', label: 'ความละเอียดเดิม' },
+                        { value: '1080', label: '1080p' },
+                        { value: '720', label: '720p (แนะนำ)' },
+                        { value: '480', label: '480p' },
+                      ]}
+                    />
+                    <StudioSelect
+                      value={String(vidBitrate)}
+                      onChange={(v) => setVidBitrate(Number(v))}
+                      compact
+                      options={[
+                        { value: '600000', label: '600 Kbps' },
+                        { value: '1200000', label: '1.2 Mbps' },
+                        { value: '2500000', label: '2.5 Mbps' },
+                      ]}
+                    />
                   </div>
                 </div>
               )}
@@ -1400,18 +1405,20 @@ export const MediaForgeModule: React.FC = () => {
               </div>
               <div className="flex items-center gap-2">
                 {items.length > 1 && (
-                  <select
+                  <StudioSelect
                     value={sortBy}
-                    onChange={(e) => applySort(e.target.value)}
-                    className="studio-input !w-auto !py-1 text-xs"
-                  >
-                    <option value="import">เรียงตามที่นำเข้า</option>
-                    <option value="name_asc">ชื่อ A → Z (1, 2, 10)</option>
-                    <option value="name_desc">ชื่อ Z → A</option>
-                    <option value="size_asc">ขนาด เล็ก → ใหญ่</option>
-                    <option value="size_desc">ขนาด ใหญ่ → เล็ก</option>
-                    <option value="reverse">กลับลำดับ (Reverse)</option>
-                  </select>
+                    onChange={applySort}
+                    compact
+                    className="w-44"
+                    options={[
+                      { value: 'import', label: 'เรียงตามที่นำเข้า' },
+                      { value: 'name_asc', label: 'ชื่อ A → Z (1, 2, 10)' },
+                      { value: 'name_desc', label: 'ชื่อ Z → A' },
+                      { value: 'size_asc', label: 'ขนาด เล็ก → ใหญ่' },
+                      { value: 'size_desc', label: 'ขนาด ใหญ่ → เล็ก' },
+                      { value: 'reverse', label: 'กลับลำดับ (Reverse)' },
+                    ]}
+                  />
                 )}
                 {items.length > 0 && (
                   <button

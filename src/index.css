@@ -160,6 +160,11 @@ body,
 .studio-btn:hover:not(:disabled) {
   background: var(--bg-hover);
   border-color: var(--border-strong);
+  transform: translateY(-0.5px);
+}
+
+.studio-btn:active:not(:disabled) {
+  transform: scale(0.97);
 }
 
 .studio-btn:disabled {
@@ -235,6 +240,44 @@ input[type="range"]::-webkit-slider-thumb {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
+}
+
+/* Smooth Studio Animations */
+@keyframes studioPop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes studioSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-pop {
+  animation: studioPop 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-slide-up {
+  animation: studioSlideUp 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pop,
+  .animate-slide-up {
+    animation: none !important;
+  }
 }
 
 /* Checkerboard for transparent image preview */

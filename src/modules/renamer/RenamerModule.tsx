@@ -13,6 +13,7 @@ import {
 import { useApp } from '../../store/AppContext';
 import { DropZone } from '../../components/DropZone';
 import { SendToMenu } from '../../components/SendToMenu';
+import { StudioSelect } from '../../components/StudioSelect';
 import { formatBytes, getBaseName, getExtension, todayStamp, uid } from '../../utils/format';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 
@@ -377,38 +378,35 @@ export const RenamerModule: React.FC = () => {
                 <label className="text-xs font-semibold text-[var(--text-secondary)] block mb-1">
                   4. รูปแบบตัวอักษร
                 </label>
-                <select
+                <StudioSelect
                   value={cfg.caseMode}
-                  onChange={(e) =>
-                    setCfg({ ...cfg, caseMode: e.target.value as RenameConfig['caseMode'] })
-                  }
-                  className="studio-input"
-                >
-                  <option value="none">คงเดิม</option>
-                  <option value="lower">ตัวเล็ก (abc)</option>
-                  <option value="upper">ตัวใหญ่ (ABC)</option>
-                  <option value="title">Title Case</option>
-                  <option value="kebab">kebab-case</option>
-                  <option value="snake">snake_case</option>
-                </select>
+                  onChange={(v) => setCfg({ ...cfg, caseMode: v as RenameConfig['caseMode'] })}
+                  options={[
+                    { value: 'none', label: 'คงเดิม' },
+                    { value: 'lower', label: 'ตัวเล็ก (abc)' },
+                    { value: 'upper', label: 'ตัวใหญ่ (ABC)' },
+                    { value: 'title', label: 'Title Case' },
+                    { value: 'kebab', label: 'kebab-case' },
+                    { value: 'snake', label: 'snake_case' },
+                  ]}
+                />
               </div>
               <div>
                 <label className="text-xs font-semibold text-[var(--text-secondary)] block mb-1">
                   นามสกุลไฟล์
                 </label>
                 <div className="flex gap-1.5">
-                  <select
+                  <StudioSelect
                     value={cfg.extMode}
-                    onChange={(e) =>
-                      setCfg({ ...cfg, extMode: e.target.value as RenameConfig['extMode'] })
-                    }
-                    className="studio-input"
-                  >
-                    <option value="keep">คงเดิม</option>
-                    <option value="lower">ตัวเล็ก</option>
-                    <option value="upper">ตัวใหญ่</option>
-                    <option value="change">เปลี่ยน</option>
-                  </select>
+                    onChange={(v) => setCfg({ ...cfg, extMode: v as RenameConfig['extMode'] })}
+                    className="flex-1"
+                    options={[
+                      { value: 'keep', label: 'คงเดิม' },
+                      { value: 'lower', label: 'ตัวเล็ก' },
+                      { value: 'upper', label: 'ตัวใหญ่' },
+                      { value: 'change', label: 'เปลี่ยน' },
+                    ]}
+                  />
                   {cfg.extMode === 'change' && (
                     <input
                       type="text"
@@ -456,16 +454,15 @@ export const RenamerModule: React.FC = () => {
                   </div>
                   <div>
                     <span className="text-[11px] text-[var(--text-muted)]">ตำแหน่ง</span>
-                    <select
+                    <StudioSelect
                       value={cfg.numPos}
-                      onChange={(e) =>
-                        setCfg({ ...cfg, numPos: e.target.value as 'start' | 'end' })
-                      }
-                      className="studio-input mt-0.5"
-                    >
-                      <option value="end">ต่อท้าย</option>
-                      <option value="start">นำหน้า</option>
-                    </select>
+                      onChange={(v) => setCfg({ ...cfg, numPos: v as 'start' | 'end' })}
+                      className="mt-0.5"
+                      options={[
+                        { value: 'end', label: 'ต่อท้าย' },
+                        { value: 'start', label: 'นำหน้า' },
+                      ]}
+                    />
                   </div>
                 </div>
               )}
@@ -490,19 +487,21 @@ export const RenamerModule: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2">
-              <select
+              <StudioSelect
                 value={sortBy}
-                onChange={(e) => applySort(e.target.value)}
-                className="studio-input !w-auto !py-1.5 text-xs"
-              >
-                <option value="custom">เรียงตามที่จัดเอง</option>
-                <option value="name_asc">ชื่อ A → Z</option>
-                <option value="name_desc">ชื่อ Z → A</option>
-                <option value="date_old">วันที่ เก่า → ใหม่</option>
-                <option value="date_new">วันที่ ใหม่ → เก่า</option>
-                <option value="size_small">ขนาด เล็ก → ใหญ่</option>
-                <option value="size_large">ขนาด ใหญ่ → เล็ก</option>
-              </select>
+                onChange={applySort}
+                compact
+                className="w-44"
+                options={[
+                  { value: 'custom', label: 'เรียงตามที่จัดเอง' },
+                  { value: 'name_asc', label: 'ชื่อ A → Z' },
+                  { value: 'name_desc', label: 'ชื่อ Z → A' },
+                  { value: 'date_old', label: 'วันที่ เก่า → ใหม่' },
+                  { value: 'date_new', label: 'วันที่ ใหม่ → เก่า' },
+                  { value: 'size_small', label: 'ขนาด เล็ก → ใหญ่' },
+                  { value: 'size_large', label: 'ขนาด ใหญ่ → เล็ก' },
+                ]}
+              />
 
               {items.length > 0 && (
                 <button

@@ -29,6 +29,7 @@ import { CommandPalette } from './CommandPalette';
 import { VaultDrawer } from './VaultDrawer';
 import { SettingsModal } from './SettingsModal';
 import { LightboxModal } from '../components/LightboxModal';
+import { AmbientWaves } from '../components/AmbientWaves';
 
 const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
   hub: <Home size={18} />,
@@ -78,7 +79,8 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)]">
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[var(--bg-app)] text-[var(--text-primary)] relative">
+      <AmbientWaves theme={theme} />
       {/* Top Studio Bar (48px) */}
       <header className="h-12 shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 backdrop-blur-md px-3 md:px-4 flex items-center justify-between gap-3 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -197,7 +199,7 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
       </header>
 
       {/* Body: Sidebar + Workspace */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      <div className="flex-1 flex min-h-0 overflow-hidden relative z-10">
         {/* Desktop Sidebar */}
         <aside
           className={`hidden md:flex flex-col shrink-0 border-r border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 transition-all duration-200 ${
@@ -313,7 +315,7 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
           onClick={() => setMobileMoreOpen(false)}
         >
           <div
-            className="w-full bg-[var(--bg-surface)] border-t border-[var(--border-strong)] rounded-t-2xl p-4 pb-20 space-y-3"
+            className="w-full bg-[var(--bg-surface)] border-t border-[var(--border-strong)] rounded-t-2xl p-4 pb-20 space-y-3 animate-slide-up"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">

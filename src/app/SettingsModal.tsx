@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, Key, Server, CheckCircle2, Palette } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { ThemeId } from '../types';
+import { StudioSelect } from '../components/StudioSelect';
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -110,15 +111,15 @@ export const SettingsModal: React.FC = () => {
           />
           <div>
             <label className="text-[11px] text-[var(--text-muted)] block mb-1">รุ่นโมเดล Gemini</label>
-            <select
+            <StudioSelect
               value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="studio-input text-xs"
-            >
-              <option value="gemini-2.5-flash">gemini-2.5-flash (แนะนำ — เร็วและเสถียร)</option>
-              <option value="gemini-2.5-pro">gemini-2.5-pro (ละเอียดสูง)</option>
-              <option value="gemini-2.0-flash">gemini-2.0-flash</option>
-            </select>
+              onChange={setModel}
+              options={[
+                { value: 'gemini-2.5-flash', label: 'gemini-2.5-flash (แนะนำ — เร็วและเสถียร)' },
+                { value: 'gemini-2.5-pro', label: 'gemini-2.5-pro (ละเอียดสูง)' },
+                { value: 'gemini-2.0-flash', label: 'gemini-2.0-flash' },
+              ]}
+            />
           </div>
         </div>
 

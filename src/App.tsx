@@ -24,7 +24,10 @@ const ActiveWorkspace: React.FC = () => {
   return (
     <>
       {MODULE_VIEWS.map(({ id, Component }) => (
-        <div key={id} className={activeModule === id ? 'block' : 'hidden'}>
+        <div
+          key={id}
+          className={activeModule === id ? 'block animate-slide-up' : 'hidden'}
+        >
           <Component />
         </div>
       ))}
