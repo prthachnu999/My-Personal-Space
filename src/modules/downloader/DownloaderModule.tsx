@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { saveAs } from 'file-saver';
 import {
   CloudDownload,
@@ -207,6 +207,16 @@ export const DownloaderModule: React.FC = () => {
   const bookmarkletLiteCode = `javascript:(()=>{const u=new Set();document.querySelectorAll('img,video,source,audio').forEach(e=>{const s=e.currentSrc||e.src||e.getAttribute('data-src');if(s&&s.startsWith('http'))u.add(s)});navigator.clipboard.writeText([...u].join('\\n')).then(()=>alert('Kirito Pull LITE: คัดลอก '+u.size+' ลิงก์แล้ว! นำไปวางในแท็บ Manual Code'));})();`;
   const bookmarkletFullCode = `javascript:(()=>{const s=document.createElement('script');s.src='${window.location.origin}${window.location.pathname.replace(/\/[^/]*$/, '/')}kiritopull.js?t='+Date.now();document.body.appendChild(s);})();`;
 
+  const liteBookmarkRef = useRef<HTMLAnchorElement>(null);
+  const fullBookmarkRef = useRef<HTMLAnchorElement>(null);
+
+  // Set javascript: href via DOM ref so React 19 does not block bookmarklet URLs
+  useEffect(() => {
+    if (tab !== 'bookmarklet') return;
+    liteBookmarkRef.current?.setAttribute('href', bookmarkletLiteCode);
+    fullBookmarkRef.current?.setAttribute('href', bookmarkletFullCode);
+  }, [tab, bookmarkletLiteCode, bookmarkletFullCode]);
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -296,8 +306,16 @@ export const DownloaderModule: React.FC = () => {
                 เหมาะกับเว็บที่เข้มงวด (Facebook/Pinterest) คัดลอกทุกลิงก์สื่อบนหน้าเข้า Clipboard เพื่อนำมาวางในแท็บ Manual
               </p>
               <div className="flex flex-wrap gap-2">
-                <a href={bookmarkletLiteCode} className="studio-btn studio-btn-primary text-xs">
-                  <Bookmark size={13} /> ลากใส่บุ๊กมาร์ก (LITE)
+                <a
+                  ref={liteBookmarkRef}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    notify('ลากปุ่มนี้ไปปล่อยบนแถบบุ๊กมาร์กด้านบนของเบราว์เซอร์ได้เลยครับ', 'info');
+                  }}
+                  title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์ก"
+                  className="studio-btn studio-btn-primary text-xs"
+                >
+                  <Bookmark size={13} /> Kirito Pull (LITE)
                 </a>
                 <button
                   onClick={() => {
@@ -317,8 +335,16 @@ export const DownloaderModule: React.FC = () => {
                 เปิดหน้าต่างแกลเลอรี Shadow DOM ครอบบนเว็บเป้าหมาย (โหลดจาก <code className="font-mono-code">kiritopull.js</code>) เลือกดูและโหลด ZIP ได้ทันที
               </p>
               <div className="flex flex-wrap gap-2">
-                <a href={bookmarkletFullCode} className="studio-btn text-xs !border-red-500/40 !text-red-300">
-                  <Bookmark size={13} /> ลากใส่บุ๊กมาร์ก (FULL)
+                <a
+                  ref={fullBookmarkRef}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    notify('ลากปุ่มนี้ไปปล่อยบนแถบบุ๊กมาร์กด้านบนของเบราว์เซอร์ได้เลยครับ', 'info');
+                  }}
+                  title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์ก"
+                  className="studio-btn text-xs !border-red-500/40 !text-red-300"
+                >
+                  <Bookmark size={13} /> Kirito Pull (FULL)
                 </a>
                 <button
                   onClick={() => {
