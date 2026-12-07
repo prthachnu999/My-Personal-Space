@@ -335,7 +335,7 @@
             .filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
             .filter-label { font-size: 11px; color: #a1a1aa; font-weight: 600; min-width: 68px; }
             .filter-group { display: flex; gap: 6px; flex-wrap: wrap; margin: 0; }
-            .filter-btn { padding: 5px 11px; font-size: 11.5px; background: #18181c; border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; color: #a1a1aa; cursor: pointer; transition: all 0.16s ease; font-weight: 500; }
+            .filter-btn { padding: 5px 11px; font-size: 11.5px; background: #18181c; border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; color: #a1a1aa; cursor: pointer; transition: all 0.16s ease; font-weight: 500; outline: none; }
             .filter-btn:hover { background: #222228; color: #f4f4f5; border-color: rgba(255,255,255,0.18); }
             .filter-btn.active { background: rgba(6, 182, 212, 0.16); color: #22d3ee; border-color: rgba(6, 182, 212, 0.5); box-shadow: 0 0 12px rgba(6, 182, 212, 0.18); font-weight: 600; }
 
@@ -444,7 +444,7 @@
                     </div>
                 </div>
 
-                <div class="filter-row">
+                <div class="filter-row" id="row-size-filter">
                     <span class="filter-label">ขนาดภาพ</span>
                     <div class="filter-group" id="sizeFilters">
                         <button class="filter-btn active" data-size="all">ทุกขนาด</button>
@@ -454,7 +454,7 @@
                     </div>
                 </div>
 
-                <div class="filter-row">
+                <div class="filter-row" id="row-duration-filter">
                     <span class="filter-label">ความยาว</span>
                     <div class="filter-group" id="durationFilters">
                         <button class="filter-btn active" data-duration="all">ทุกความยาว</button>
@@ -687,6 +687,13 @@
                     subGrp.querySelector('.filter-btn').classList.add('active');
                 }
             }
+            const rowSize = shadow.getElementById('row-size-filter');
+            const rowDur = shadow.getElementById('row-duration-filter');
+            if (rowSize) rowSize.style.display = currentMainType === 'audio' ? 'none' : 'flex';
+            if (rowDur) rowDur.style.display = currentMainType === 'image' ? 'none' : 'flex';
+            if (currentMainType === 'image') currentDurationFilter = 'all';
+            if (currentMainType === 'audio') currentSizeFilter = 'all';
+
             applyVisualFilters();
         };
     });
@@ -696,6 +703,13 @@
             currentSubType = btn.getAttribute('data-subtype');
             btn.parentElement.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
+            const rowSize = shadow.getElementById('row-size-filter');
+            const rowDur = shadow.getElementById('row-duration-filter');
+            if (rowSize) rowSize.style.display = currentMainType === 'audio' ? 'none' : 'flex';
+            if (rowDur) rowDur.style.display = currentMainType === 'image' ? 'none' : 'flex';
+            if (currentMainType === 'image') currentDurationFilter = 'all';
+            if (currentMainType === 'audio') currentSizeFilter = 'all';
+
             applyVisualFilters();
         };
     });
@@ -705,6 +719,13 @@
             currentSizeFilter = btn.getAttribute('data-size');
             shadow.querySelectorAll('#sizeFilters .filter-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
+            const rowSize = shadow.getElementById('row-size-filter');
+            const rowDur = shadow.getElementById('row-duration-filter');
+            if (rowSize) rowSize.style.display = currentMainType === 'audio' ? 'none' : 'flex';
+            if (rowDur) rowDur.style.display = currentMainType === 'image' ? 'none' : 'flex';
+            if (currentMainType === 'image') currentDurationFilter = 'all';
+            if (currentMainType === 'audio') currentSizeFilter = 'all';
+
             applyVisualFilters();
         };
     });
@@ -714,6 +735,13 @@
             currentDurationFilter = btn.getAttribute('data-duration');
             shadow.querySelectorAll('#durationFilters .filter-btn').forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
+            const rowSize = shadow.getElementById('row-size-filter');
+            const rowDur = shadow.getElementById('row-duration-filter');
+            if (rowSize) rowSize.style.display = currentMainType === 'audio' ? 'none' : 'flex';
+            if (rowDur) rowDur.style.display = currentMainType === 'image' ? 'none' : 'flex';
+            if (currentMainType === 'image') currentDurationFilter = 'all';
+            if (currentMainType === 'audio') currentSizeFilter = 'all';
+
             applyVisualFilters();
         };
     });
@@ -1001,7 +1029,14 @@
         } else {
             // เมื่อสร้างเสร็จหมดแล้ว ให้รันฟังก์ชันกรองข้อมูล และหลุดลูปทันที
             setTimeout(() => {
-                applyVisualFilters(); 
+                const rowSize = shadow.getElementById('row-size-filter');
+            const rowDur = shadow.getElementById('row-duration-filter');
+            if (rowSize) rowSize.style.display = currentMainType === 'audio' ? 'none' : 'flex';
+            if (rowDur) rowDur.style.display = currentMainType === 'image' ? 'none' : 'flex';
+            if (currentMainType === 'image') currentDurationFilter = 'all';
+            if (currentMainType === 'audio') currentSizeFilter = 'all';
+
+            applyVisualFilters(); 
             }, 300);
         }
     }
