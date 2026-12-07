@@ -1,10 +1,10 @@
-const CACHE_NAME = 'personal-space-v10-studio';
+const CACHE_NAME = 'personal-space-v10-pwa';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) =>
-      cache.addAll(['./', './manifest.json', './kiritopull.js', './assets/avatar-dark.jpg']).catch(() => {})
+      cache.addAll(['./', './manifest.json', './kiritopull.js', './icons/icon-192.png']).catch(() => {})
     )
   );
 });
