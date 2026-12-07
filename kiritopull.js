@@ -307,108 +307,115 @@
             svg { display: block; }
             .icon-spin { animation: krtSpin 1s linear infinite; }
             
-            .container { position: absolute; top:0; left:0; width: 100%; height: 100%; background: rgba(10, 10, 10, 0.85); overflow-y: auto; padding: 25px; color: #fff; pointer-events: auto; backdrop-filter: blur(15px); -webkit-backdrop-filter: blur(15px); animation: krtFadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
-            .container::-webkit-scrollbar { width: 8px; }
-            .container::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.1); }
-            .container::-webkit-scrollbar-thumb { background: rgba(255, 0, 51, 0.6); border-radius: 10px; }
-            .container::-webkit-scrollbar-thumb:hover { background: rgba(255, 0, 51, 0.9); }
+            .container { position: absolute; top:0; left:0; width: 100%; height: 100%; background: rgba(9, 9, 11, 0.92); overflow-y: auto; padding: 18px 22px; color: #f4f4f5; pointer-events: auto; backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); animation: krtFadeIn 0.25s cubic-bezier(0.16, 1, 0.3, 1); font-family: 'IBM Plex Sans Thai', system-ui, -apple-system, sans-serif; }
+            .container::-webkit-scrollbar { width: 7px; }
+            .container::-webkit-scrollbar-track { background: transparent; }
+            .container::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 999px; }
+            .container::-webkit-scrollbar-thumb:hover { background: rgba(6, 182, 212, 0.65); }
 
-            .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255, 255, 255, 0.15); padding-bottom: 15px; margin-bottom: 25px; flex-wrap: wrap; gap: 15px; }
-            h1 { color: #ff3333; margin: 0; text-shadow: 0 2px 15px rgba(255, 51, 51, 0.4); font-size: 28px; font-weight: 900; letter-spacing: 1px; text-transform: uppercase; }
-            .btn-group { display: flex; gap: 10px; flex-wrap: wrap; }
+            .header { position: sticky; top: -18px; z-index: 30; display: flex; justify-content: space-between; align-items: center; background: rgba(17, 17, 20, 0.88); backdrop-filter: blur(16px); border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 16px; padding: 12px 16px; margin-bottom: 14px; flex-wrap: wrap; gap: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
+            .brand { display: flex; align-items: center; gap: 10px; }
+            h1 { color: #f4f4f5; margin: 0; font-size: 17px; font-weight: 800; letter-spacing: 0.6px; display: flex; align-items: center; gap: 8px; }
+            .v10-pill { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 6px; background: rgba(6, 182, 212, 0.16); color: #22d3ee; border: 1px solid rgba(6, 182, 212, 0.35); letter-spacing: 0.5px; }
+            .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
             
-            button { border: none; padding: 10px 20px; cursor: pointer; border-radius: 8px; font-weight: 600; color: #fff; transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1); font-size: 13px; display: flex; align-items: center; justify-content: center; gap: 6px; }
-            button:active { transform: scale(0.95); }
-            button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; filter: grayscale(100%); }
+            button { border: 1px solid rgba(255, 255, 255, 0.1); padding: 8px 14px; cursor: pointer; border-radius: 10px; font-weight: 600; color: #f4f4f5; background: #18181c; transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1); font-size: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+            button:hover:not(:disabled) { background: #222228; border-color: rgba(255, 255, 255, 0.2); transform: translateY(-1px); }
+            button:active { transform: scale(0.96); }
+            button:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
             
-            .btn-zip { background: linear-gradient(135deg, #28a745, #208838); box-shadow: 0 4px 15px rgba(40, 167, 69, 0.3); }
-            .btn-zip:hover:not(:disabled) { background: linear-gradient(135deg, #218838, #1e7e34); box-shadow: 0 6px 20px rgba(40, 167, 69, 0.5); transform: translateY(-2px); }
-            .btn-select { background: rgba(255, 255, 255, 0.15); border: 1px solid rgba(255, 255, 255, 0.2); }
-            .btn-select:hover { background: rgba(255, 255, 255, 0.25); }
-            .btn-close { background: rgba(255, 51, 51, 0.15); color: #ff3333; border: 1px solid rgba(255, 51, 51, 0.3); }
-            .btn-close:hover { background: #ff3333; color: #fff; }
+            .btn-zip { background: #06b6d4; color: #041318; border-color: transparent; font-weight: 700; box-shadow: 0 4px 18px rgba(6, 182, 212, 0.32); }
+            .btn-zip:hover:not(:disabled) { background: #22d3ee; border-color: transparent; box-shadow: 0 6px 24px rgba(6, 182, 212, 0.48); }
+            .btn-select { background: rgba(255, 255, 255, 0.06); }
+            .btn-close { background: rgba(239, 68, 68, 0.12); color: #fca5a5; border-color: rgba(239, 68, 68, 0.3); }
+            .btn-close:hover { background: #ef4444; color: #fff; border-color: #ef4444; }
             
-            /* --- Filters UI --- */
-            .filter-section { margin-bottom: 25px; padding: 15px; background: rgba(0,0,0,0.3); border-radius: 10px; border: 1px solid rgba(255,255,255,0.05); }
-            .filter-label { font-size: 0.85rem; color: #ddd; margin-bottom: 10px; font-weight: bold; }
-            .filter-group { display: flex; gap: 8px; margin-bottom: 15px; flex-wrap: wrap; }
-            .filter-btn { padding: 6px 14px; font-size: 0.85rem; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.15); border-radius: 20px; color: #ccc; cursor: pointer; transition: 0.2s; }
-            .filter-btn:hover { background: rgba(255, 255, 255, 0.2); color: white; }
-            .filter-btn.active { background: #ff3333; color: white; border-color: #ff3333; box-shadow: 0 0 12px rgba(255, 51, 51, 0.4); }
+            /* --- Compact Studio Filter Bar --- */
+            .filter-section { margin-bottom: 14px; padding: 12px 14px; background: #111114; border-radius: 14px; border: 1px solid rgba(255,255,255,0.08); display: flex; flex-direction: column; gap: 10px; }
+            .filter-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+            .filter-label { font-size: 11px; color: #a1a1aa; font-weight: 600; min-width: 68px; }
+            .filter-group { display: flex; gap: 6px; flex-wrap: wrap; margin: 0; }
+            .filter-btn { padding: 5px 11px; font-size: 11.5px; background: #18181c; border: 1px solid rgba(255,255,255,0.08); border-radius: 9px; color: #a1a1aa; cursor: pointer; transition: all 0.16s ease; font-weight: 500; }
+            .filter-btn:hover { background: #222228; color: #f4f4f5; border-color: rgba(255,255,255,0.18); }
+            .filter-btn.active { background: rgba(6, 182, 212, 0.16); color: #22d3ee; border-color: rgba(6, 182, 212, 0.5); box-shadow: 0 0 12px rgba(6, 182, 212, 0.18); font-weight: 600; }
 
-            .sub-filter-container { display: none; padding: 10px 15px; background: rgba(255,255,255,0.05); border-left: 3px solid #ff3333; border-radius: 0 8px 8px 0; margin-bottom: 15px; animation: fadeInDown 0.2s ease-out; }
-            .sub-group { display: none; gap: 8px; flex-wrap: wrap; margin: 0; }
+            .sub-filter-container { display: none; padding: 8px 12px; background: rgba(6, 182, 212, 0.05); border-left: 2px solid #06b6d4; border-radius: 0 10px 10px 0; animation: fadeInDown 0.18s ease-out; }
+            .sub-group { display: none; gap: 6px; flex-wrap: wrap; margin: 0; }
 
-            .info-text { color: #eee; font-size: 14px; margin-bottom: 20px; display: flex; justify-content: space-between; align-items: center; }
-            .status-badge { background: rgba(255, 51, 51, 0.2); color: #ffbbbb; padding: 5px 14px; border-radius: 20px; font-size: 13px; font-weight: 600; border: 1px solid rgba(255, 51, 51, 0.3); }
+            .info-text { color: #d4d4d8; font-size: 12.5px; margin-bottom: 14px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; padding: 0 2px; }
+            .status-badge { background: rgba(6, 182, 212, 0.14); color: #22d3ee; padding: 4px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid rgba(6, 182, 212, 0.3); }
             
-            /* --- Grid & Cards --- */
-            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 20px; padding-bottom: 60px; }
-            .media-card { position: relative; background: rgba(30, 30, 30, 0.7); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; display: flex; flex-direction: column; box-shadow: 0 8px 25px rgba(0,0,0,0.25); transition: all 0.3s ease; overflow: hidden; }
+            /* --- Obsidian Grid & Cards --- */
+            .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 14px; padding-bottom: 64px; }
+            .media-card { position: relative; background: #141418; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px; display: flex; flex-direction: column; box-shadow: 0 6px 20px rgba(0,0,0,0.3); transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1); overflow: hidden; }
             .media-card.hidden-by-filter { display: none !important; }
-            .media-card:hover { transform: translateY(-6px); box-shadow: 0 12px 30px rgba(0,0,0,0.4); border-color: rgba(255, 51, 51, 0.4); background: rgba(40,40,40,0.8); }
+            .media-card:hover { transform: translateY(-3px); box-shadow: 0 12px 28px rgba(0,0,0,0.45); border-color: rgba(6, 182, 212, 0.48); background: #18181d; }
             
-            .card-checkbox { position: absolute; top: 12px; left: 12px; z-index: 5; width: 22px; height: 22px; cursor: pointer; accent-color: #ff3333; filter: drop-shadow(0 0 5px rgba(0,0,0,0.5)); }
-            .type-badge { position: absolute; top: 12px; right: 12px; z-index: 5; background: rgba(0,0,0,0.7); color: white; padding: 3px 8px; border-radius: 4px; font-size: 0.7rem; border: 1px solid rgba(255,255,255,0.2); pointer-events: none; font-weight: bold; }
+            .card-checkbox { position: absolute; top: 10px; left: 10px; z-index: 5; width: 18px; height: 18px; cursor: pointer; accent-color: #06b6d4; }
+            .type-badge { position: absolute; top: 10px; right: 10px; z-index: 5; background: rgba(9, 9, 11, 0.78); backdrop-filter: blur(6px); color: #e4e4e7; padding: 2px 7px; border-radius: 6px; font-size: 10px; border: 1px solid rgba(255,255,255,0.12); pointer-events: none; font-weight: 700; letter-spacing: 0.4px; }
 
-            .media-container { width: 100%; height: 160px; background: rgba(0,0,0,0.5); display: flex; align-items: center; justify-content: center; cursor: pointer; overflow: hidden; position: relative; }
-            .media-card img, .media-card video { max-width: 100%; max-height: 100%; object-fit: contain; transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1); }
-            .media-card:hover .media-container img, .media-card:hover .media-container video { transform: scale(1.08); }
+            .media-container { width: 100%; height: 156px; background: #0c0c0f; display: flex; align-items: center; justify-content: center; cursor: zoom-in; overflow: hidden; position: relative; padding: 6px; }
+            .media-card img, .media-card video { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 6px; transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1); }
+            .media-card:hover .media-container img, .media-card:hover .media-container video { transform: scale(1.04); }
             
-            .play-overlay { position: absolute; font-size: 2.5rem; color: rgba(255,255,255,0.7); pointer-events: none; text-shadow: 0 0 10px rgba(0,0,0,0.8); transition: 0.3s; opacity: 1; }
-            .media-card:hover .play-overlay { color: #ff3333; transform: scale(1.1); }
+            .play-overlay { position: absolute; font-size: 2.2rem; color: rgba(255,255,255,0.8); pointer-events: none; text-shadow: 0 2px 14px rgba(0,0,0,0.85); transition: 0.2s; opacity: 1; }
+            .media-card:hover .play-overlay { color: #22d3ee; transform: scale(1.1); }
             
-            .media-info { width: 100%; padding: 12px 10px; background: rgba(0,0,0,0.5); color: #ccc; font-size: 0.75rem; border-top: 1px solid rgba(255,255,255,0.05); display: flex; justify-content: space-between; align-items: center; }
-            .filename { color: #fff; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; flex: 1; margin-right: 5px;}
-            .dimensions { color: #ffbbbb; font-size: 10px; font-weight: bold; background: rgba(255,51,51,0.1); padding: 3px 6px; border-radius: 4px; white-space: nowrap; }
+            .media-info { width: 100%; padding: 8px 10px; background: #141418; color: #a1a1aa; font-size: 11px; border-top: 1px solid rgba(255,255,255,0.06); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+            .filename { color: #e4e4e7; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; flex: 1; }
+            .dimensions { color: #22d3ee; font-size: 10px; font-weight: 600; background: rgba(6, 182, 212, 0.12); padding: 2px 6px; border-radius: 5px; white-space: nowrap; font-family: ui-monospace, monospace; }
             
-            .media-actions { padding: 10px; background: rgba(10,10,10,0.8); display: flex; justify-content: center; gap: 8px; border-top: 1px solid rgba(255,51,51,0.2); }
-            .btn-icon { flex: 1; height: 36px; border-radius: 6px; border: none; cursor: pointer; color: white; font-size: 0.95rem; transition: 0.2s; display: flex; align-items: center; justify-content: center; background: rgba(255,255,255,0.1); }
-            .btn-icon:hover { transform: translateY(-3px); }
-            .btn-dl { background: rgba(255,51,51,0.7); } .btn-dl:hover { background: #ff3333; box-shadow: 0 0 10px rgba(255,51,51,0.5); }
-            .btn-copy-link { background: rgba(0,123,255,0.7); } .btn-copy-link:hover { background: #007bff; box-shadow: 0 0 10px rgba(0,123,255,0.5); }
-            .btn-copy-img { background: rgba(40,167,69,0.7); } .btn-copy-img:hover { background: #28a745; box-shadow: 0 0 10px rgba(40,167,69,0.5); }
+            .media-actions { padding: 8px; background: #111114; display: flex; justify-content: center; gap: 6px; border-top: 1px solid rgba(255,255,255,0.06); }
+            .btn-icon { flex: 1; height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.09); cursor: pointer; color: #e4e4e7; font-size: 13px; transition: all 0.16s ease; display: flex; align-items: center; justify-content: center; background: #1c1c21; }
+            .btn-icon:hover { transform: translateY(-1px); background: #27272e; border-color: rgba(255,255,255,0.2); }
+            .btn-dl { flex: 1.5; background: #06b6d4; color: #041318; border-color: transparent; font-weight: 700; } .btn-dl:hover { background: #22d3ee; box-shadow: 0 0 14px rgba(6, 182, 212, 0.45); border-color: transparent; }
+            .btn-copy-link { color: #93c5fd; } .btn-copy-link:hover { border-color: rgba(59, 130, 246, 0.45); color: #bfdbfe; }
+            .btn-copy-img { color: #6ee7b7; } .btn-copy-img:hover { border-color: rgba(16, 185, 129, 0.45); color: #a7f3d0; }
             
             /* --- Lightbox --- */
-            .lightbox { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.92); z-index: 2000; flex-direction: column; justify-content: center; align-items: center; overflow: hidden; touch-action: none; pointer-events: auto; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); opacity: 0; transition: opacity 0.3s; }
+            .lightbox { display: none; position: fixed; inset: 0; background: rgba(5, 5, 8, 0.94); z-index: 2000; flex-direction: column; justify-content: center; align-items: center; overflow: hidden; touch-action: none; pointer-events: auto; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); opacity: 0; transition: opacity 0.25s; }
             .lightbox.active { opacity: 1; display: flex; }
             .lb-content-wrapper { position: relative; width: 100%; height: 100%; display: flex; justify-content: center; align-items: center; }
             
-            .lb-media { max-width: 90%; max-height: 85%; transition: transform 0.15s ease-out; filter: drop-shadow(0 10px 30px rgba(0,0,0,0.8)); outline: none; }
+            .lb-media { max-width: 90%; max-height: 85%; transition: transform 0.15s ease-out; filter: drop-shadow(0 12px 36px rgba(0,0,0,0.85)); outline: none; border-radius: 10px; }
             .lb-media.grabbing { cursor: grabbing; transition: none; }
             img.lb-media { cursor: grab; user-select: none; -webkit-user-drag: none; }
             
-            .lb-close { position: absolute; top: 20px; right: 20px; color: #fff; font-size: 32px; cursor: pointer; z-index: 2005; width: 48px; height: 48px; display:flex; align-items:center; justify-content:center; background: rgba(255,255,255,0.1); border-radius: 50%; transition: all 0.2s; }
-            .lb-close:hover { background: #ff3333; transform: rotate(90deg); }
-            .lb-nav { position: absolute; top: 50%; transform: translateY(-50%); color: rgba(255,255,255,0.5); font-size: 40px; cursor: pointer; z-index: 2002; width: 50px; height: 80px; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,0.3); transition: 0.2s; }
-            .lb-nav:hover { background: rgba(255,51,51,0.6); color: white; }
-            .lb-prev { left: 0; border-radius: 0 10px 10px 0; }
-            .lb-next { right: 0; border-radius: 10px 0 0 10px; }
-            .lb-hint { position: absolute; bottom: 25px; background: rgba(0,0,0,0.7); padding: 10px 25px; border-radius: 30px; display: flex; gap: 20px; color: #eee; font-size: 13px; z-index: 2003; pointer-events: none; border: 1px solid rgba(255,255,255,0.15); backdrop-filter: blur(5px); }
+            .lb-close { position: absolute; top: 18px; right: 18px; color: #fff; font-size: 26px; cursor: pointer; z-index: 2005; width: 42px; height: 42px; display:flex; align-items:center; justify-content:center; background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.15); border-radius: 12px; transition: all 0.2s; }
+            .lb-close:hover { background: #ef4444; border-color: #ef4444; }
+            .lb-nav { position: absolute; top: 50%; transform: translateY(-50%); color: rgba(255,255,255,0.7); font-size: 32px; cursor: pointer; z-index: 2002; width: 46px; height: 72px; display: flex; align-items: center; justify-content: center; background: rgba(20,20,24,0.7); border: 1px solid rgba(255,255,255,0.12); transition: 0.2s; }
+            .lb-nav:hover { background: #06b6d4; color: #041318; border-color: #06b6d4; }
+            .lb-prev { left: 12px; border-radius: 12px; }
+            .lb-next { right: 12px; border-radius: 12px; }
+            .lb-hint { position: absolute; bottom: 20px; background: rgba(17, 17, 20, 0.85); padding: 8px 18px; border-radius: 999px; display: flex; gap: 16px; color: #d4d4d8; font-size: 12px; z-index: 2003; pointer-events: none; border: 1px solid rgba(255,255,255,0.12); backdrop-filter: blur(8px); }
 
             /* --- Scroll To Top --- */
-            #scrollTopBtn { display: none; position: fixed; bottom: 30px; right: 30px; z-index: 99; border: none; background-color: #ff3333; color: white; cursor: pointer; padding: 15px; border-radius: 50%; box-shadow: 0 4px 15px rgba(255,51,51,0.5); transition: 0.3s; width: 50px; height: 50px; align-items: center; justify-content: center; }
-            #scrollTopBtn:hover { background-color: #ff4d4d; transform: translateY(-5px); box-shadow: 0 6px 20px rgba(255,51,51,0.7); }
+            #scrollTopBtn { display: none; position: fixed; bottom: 24px; right: 24px; z-index: 99; border: 1px solid rgba(6,182,212,0.4); background: #06b6d4; color: #041318; cursor: pointer; padding: 12px; border-radius: 14px; box-shadow: 0 8px 24px rgba(6, 182, 212, 0.4); transition: 0.2s; width: 44px; height: 44px; align-items: center; justify-content: center; }
+            #scrollTopBtn:hover { background: #22d3ee; transform: translateY(-3px); }
         </style>
         
         <div class="container" id="scroll-container">
             <div class="header">
-                <h1>KIRITO SYSTEM</h1>
+                <div class="brand">
+                    <h1>KIRITO PULL <span class="v10-pill">STUDIO V10</span></h1>
+                </div>
                 <div class="btn-group">
-                    <button id="btn-select-all" class="btn-select">${SVGs.checkSq} เลือกทั้งหมดบนจอ</button>
+                    <button id="btn-select-all" class="btn-select">${SVGs.checkSq} เลือกทั้งหมด</button>
                     <button id="btn-zip" class="btn-zip">${SVGs.box} โหลด ZIP ที่เลือก</button>
-                    <button id="btn-close" class="btn-close">${SVGs.times} ปิดระบบ</button>
+                    <button id="btn-close" class="btn-close">${SVGs.times} ปิด [ESC]</button>
                 </div>
             </div>
 
-            <!-- Filters Section -->
+            <!-- Compact Studio Filters -->
             <div class="filter-section">
-                <div class="filter-label">🗂 หมวดหมู่หลัก (Category):</div>
-                <div class="filter-group" id="mainTypeFilters">
-                    <button class="filter-btn active" data-type="all">📦 ทั้งหมด (All)</button>
-                    <button class="filter-btn" data-type="image">🖼️ รูปภาพ (Image)</button>
-                    <button class="filter-btn" data-type="video">🎥 วิดีโอ/โซเชียล (Video)</button>
-                    <button class="filter-btn" data-type="audio">🎵 เสียง (Audio)</button>
+                <div class="filter-row">
+                    <span class="filter-label">หมวดหมู่</span>
+                    <div class="filter-group" id="mainTypeFilters">
+                        <button class="filter-btn active" data-type="all">ทั้งหมด</button>
+                        <button class="filter-btn" data-type="image">รูปภาพ</button>
+                        <button class="filter-btn" data-type="video">วิดีโอ</button>
+                        <button class="filter-btn" data-type="audio">เสียง</button>
+                    </div>
                 </div>
 
                 <div id="subFiltersContainer" class="sub-filter-container">
@@ -427,38 +434,45 @@
                         <button class="filter-btn" data-subtype="social_video">Social อื่นๆ</button>
                         <button class="filter-btn" data-subtype="mp4">MP4</button>
                         <button class="filter-btn" data-subtype="webm">WebM</button>
-                        <button class="filter-btn" data-subtype="other_vid">อื่นๆ (MOV, OGG...)</button>
+                        <button class="filter-btn" data-subtype="other_vid">อื่นๆ</button>
                     </div>
                     <div class="sub-group" id="subType_audio">
                         <button class="filter-btn active" data-subtype="all">เสียงทั้งหมด</button>
                         <button class="filter-btn" data-subtype="mp3">MP3</button>
                         <button class="filter-btn" data-subtype="wav">WAV</button>
-                        <button class="filter-btn" data-subtype="other_aud">อื่นๆ (M4A, AAC...)</button>
+                        <button class="filter-btn" data-subtype="other_aud">อื่นๆ</button>
                     </div>
                 </div>
 
-                <div class="filter-label">📏 ขนาดไฟล์ (Size) *เฉพาะรูป/คลิปปกติ:</div>
-                <div class="filter-group" id="sizeFilters">
-                    <button class="filter-btn active" data-size="all">ทั้งหมด</button>
-                    <button class="filter-btn" data-size="small">เล็ก (&lt;500px)</button>
-                    <button class="filter-btn" data-size="medium">กลาง (500-1200px)</button>
-                    <button class="filter-btn" data-size="large">ใหญ่ (&gt;1200px)</button>
+                <div class="filter-row">
+                    <span class="filter-label">ขนาดภาพ</span>
+                    <div class="filter-group" id="sizeFilters">
+                        <button class="filter-btn active" data-size="all">ทุกขนาด</button>
+                        <button class="filter-btn" data-size="small">เล็ก (&lt;500px)</button>
+                        <button class="filter-btn" data-size="medium">กลาง (500–1200)</button>
+                        <button class="filter-btn" data-size="large">ใหญ่ (&gt;1200px)</button>
+                    </div>
                 </div>
 
-                <div class="filter-label">⏱ ระยะเวลา (Duration) *เฉพาะคลิป/เสียง:</div>
-                <div class="filter-group" id="durationFilters">
-                    <button class="filter-btn active" data-duration="all">ทั้งหมด</button>
-                    <button class="filter-btn" data-duration="short">สั้น (&lt; 30 วิ)</button>
-                    <button class="filter-btn" data-duration="medium">กลาง (30 วิ - 3 นาที)</button>
-                    <button class="filter-btn" data-duration="long">ยาว (&gt; 3 นาที)</button>
+                <div class="filter-row">
+                    <span class="filter-label">ความยาว</span>
+                    <div class="filter-group" id="durationFilters">
+                        <button class="filter-btn active" data-duration="all">ทุกความยาว</button>
+                        <button class="filter-btn" data-duration="short">สั้น (&lt;30 วิ)</button>
+                        <button class="filter-btn" data-duration="medium">กลาง (30วิ–3น.)</button>
+                        <button class="filter-btn" data-duration="long">ยาว (&gt;3 นาที)</button>
+                    </div>
                 </div>
             </div>
 
             <div class="info-text">
                 <span id="status-text">กำลังรวบรวมข้อมูล...</span>
-                <div style="display:flex; align-items:center; gap:10px;">
-                    <label style="font-size:12px; color:#aaa; cursor:pointer; display:flex; align-items:center; gap:5px;" title="เปิดเพื่อกรองไฟล์ซ้ำ (รูปขนาดต่างๆ) ออก">
-                        <input type="checkbox" id="krt-filter-duplicates" checked> กรองไฟล์ซ้ำ
+                <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+                    <label style="font-size:12px; color:#a1a1aa; cursor:pointer; display:flex; align-items:center; gap:6px;" title="ซ่อนไอคอนเล็กกว่า 100px (เช่น ไอคอนปุ่มบน Facebook)">
+                        <input type="checkbox" id="krt-hide-tiny" checked style="accent-color:#06b6d4;"> ซ่อนไอคอนเล็ก (&lt;100px)
+                    </label>
+                    <label style="font-size:12px; color:#a1a1aa; cursor:pointer; display:flex; align-items:center; gap:6px;" title="เปิดเพื่อกรองไฟล์ซ้ำออก">
+                        <input type="checkbox" id="krt-filter-duplicates" checked style="accent-color:#06b6d4;"> กรองไฟล์ซ้ำ
                     </label>
                     <span class="status-badge" id="count-badge">ดึงมาได้ ${mediaArray.length} ไฟล์</span>
                 </div>
