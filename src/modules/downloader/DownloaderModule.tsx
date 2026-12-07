@@ -85,6 +85,28 @@ export const DownloaderModule: React.FC = () => {
   const [filterKind, setFilterKind] = useState<'all' | 'image' | 'video' | 'audio'>('all');
   const [dedupe, setDedupe] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [standaloneReady, setStandaloneReady] = useState(false);
+  const [standaloneFullCode, setStandaloneFullCode] = useState<string | null>(null);
+
+  // Listen for Kirito Pull LITE postMessage handoff from external tabs
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      if (e.data && e.data.type === 'kirito_data' && typeof e.data.data === 'string') {
+        const extracted = extractMediaFromText(e.data.data, '');
+        setManualCode(e.data.data);
+        setItems(extracted);
+        setTab('manual');
+        notify(`รับข้อมูลจาก Kirito Pull LITE สำเร็จ (${extracted.length} รายการ)`, 'success');
+        try {
+          (e.source as Window | null)?.postMessage('kirito_received', '*');
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [notify]);
 
   const visibleItems = useMemo(() => {
     const seen = new Set<string>();
@@ -204,8 +226,45 @@ export const DownloaderModule: React.FC = () => {
     }
   };
 
-  const bookmarkletLiteCode = `javascript:(()=>{const u=new Set();document.querySelectorAll('img,video,source,audio').forEach(e=>{const s=e.currentSrc||e.src||e.getAttribute('data-src');if(s&&s.startsWith('http'))u.add(s)});navigator.clipboard.writeText([...u].join('\\n')).then(()=>alert('Kirito Pull LITE: คัดลอก '+u.size+' ลิงก์แล้ว! นำไปวางในแท็บ Manual Code'));})();`;
-  const bookmarkletFullCode = `javascript:(()=>{const s=document.createElement('script');s.src='${window.location.origin}${window.location.pathname.replace(/\/[^/]*$/, '/')}kiritopull.js?t='+Date.now();document.body.appendChild(s);})();`;
+  const baseFolder = `${window.location.origin}${window.location.pathname.replace(/\/[^/]*$/, '/')}`;
+  const targetDlUrl = `${window.location.origin}${window.location.pathname}#downloader`;
+
+  const bookmarkletLiteCode = useMemo(
+    () =>
+      `javascript:${encodeURIComponent(
+        `(function(){var f=new Set();function a(u){if(!u||typeof u!=='string')return;if(u.startsWith('data:')&&!u.startsWith('data:image/'))return;if(u.startsWith('//'))u='https:'+u;else if(u.startsWith('/'))u=location.origin+u;else if(!u.startsWith('http')&&!u.startsWith('blob:'))try{u=new URL(u,location.href).href;}catch(e){return;}var e=u.split(/[?#]/)[0].split('.').pop().toLowerCase();if(['jpg','jpeg','png','webp','gif','svg','mp4','webm','mov','mp3','wav','m4a','m3u8'].includes(e)||u.startsWith('data:image/'))f.add(u);}document.querySelectorAll('img,video,audio,source').forEach(function(el){a(el.currentSrc||el.src||el.getAttribute('data-src')||el.getAttribute('data-original')||el.poster);});document.querySelectorAll('*').forEach(function(el){var bg=getComputedStyle(el).backgroundImage;if(bg&&bg.startsWith('url(')){var m=bg.match(/url\\(['"]?([^'"]+)['"]?\\)/);if(m)a(m[1]);}});var r=/(https?:)?\\/\\/[^\\s"'<>;&\\\\]+\\.(jpg|jpeg|png|gif|webp|svg|mp4|webm|mp3|wav|m4a|m3u8)/gi,m,h=document.documentElement.innerHTML;while((m=r.exec(h))!==null)a(m[0]);if(f.size===0){alert('ไม่พบมีเดียบนหน้านี้ครับ');return;}var l=Array.from(f).join('\\n');try{navigator.clipboard.writeText(l);}catch(e){}var w=window.open('${targetDlUrl}','_blank');if(w){var n=0,iv=setInterval(function(){w.postMessage({type:'kirito_data',data:l},'*');if(++n>30)clearInterval(iv);},500);window.addEventListener('message',function(ev){if(ev.data==='kirito_received')clearInterval(iv);});}else{alert('คัดลอก '+f.size+' ลิงก์เข้า Clipboard แล้ว! นำไปวางในแท็บ Manual Code ได้เลย');}})();`
+      )}`,
+    [targetDlUrl]
+  );
+
+  const fallbackFullCode = useMemo(
+    () =>
+      `javascript:${encodeURIComponent(
+        `(function(){var s=document.createElement('script');s.src='${baseFolder}kiritopull.js?v='+Date.now();s.onerror=function(){alert('เว็บนี้ติด CSP บล็อกสคริปต์ภายนอก แนะนำลากปุ่ม FULL ใหม่หลังโหลด Standalone เสร็จ หรือใช้ LITE แทนครับ');};document.body.appendChild(s);})();`
+      )}`,
+    [baseFolder]
+  );
+
+  // Fetch kiritopull.js and compile 100% Standalone FULL bookmarklet (bypasses Facebook/IG CSP!)
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${baseFolder}kiritopull.js?v=${Date.now()}`)
+      .then((r) => (r.ok ? r.text() : ''))
+      .then((jsContent) => {
+        if (!cancelled && jsContent && jsContent.length > 500) {
+          const standalone =
+            'javascript:' + encodeURIComponent('(function(){' + jsContent + '})();');
+          setStandaloneFullCode(standalone);
+          setStandaloneReady(true);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [baseFolder]);
+
+  const activeFullCode = standaloneFullCode || fallbackFullCode;
 
   const liteBookmarkRef = useRef<HTMLAnchorElement>(null);
   const fullBookmarkRef = useRef<HTMLAnchorElement>(null);
@@ -214,8 +273,8 @@ export const DownloaderModule: React.FC = () => {
   useEffect(() => {
     if (tab !== 'bookmarklet') return;
     liteBookmarkRef.current?.setAttribute('href', bookmarkletLiteCode);
-    fullBookmarkRef.current?.setAttribute('href', bookmarkletFullCode);
-  }, [tab, bookmarkletLiteCode, bookmarkletFullCode]);
+    fullBookmarkRef.current?.setAttribute('href', activeFullCode);
+  }, [tab, bookmarkletLiteCode, activeFullCode]);
 
   return (
     <div className="space-y-5">
@@ -330,9 +389,16 @@ export const DownloaderModule: React.FC = () => {
             </div>
 
             <div className="studio-elevated p-4 space-y-2.5">
-              <div className="text-sm font-semibold text-red-400">Kirito Pull (FULL Overlay)</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-sm font-semibold text-red-400">Kirito Pull (FULL Overlay)</div>
+                {standaloneReady && (
+                  <span className="text-[10px] font-mono-code px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                    Standalone • รองรับ FB/IG
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-[var(--text-secondary)]">
-                เปิดหน้าต่างแกลเลอรี Shadow DOM ครอบบนเว็บเป้าหมาย (โหลดจาก <code className="font-mono-code">kiritopull.js</code>) เลือกดูและโหลด ZIP ได้ทันที
+                ฝังโค้ด <code className="font-mono-code">kiritopull.js</code> แบบ Standalone ไม่ติด CSP (รันครอบบน Facebook / IG / Pinterest ได้เลย) เลือกดูและโหลด ZIP ได้ทันที
               </p>
               <div className="flex flex-wrap gap-2">
                 <a
@@ -341,15 +407,15 @@ export const DownloaderModule: React.FC = () => {
                     e.preventDefault();
                     notify('ลากปุ่มนี้ไปปล่อยบนแถบบุ๊กมาร์กด้านบนของเบราว์เซอร์ได้เลยครับ', 'info');
                   }}
-                  title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์ก"
+                  title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์ก (Standalone ไม่ติด CSP)"
                   className="studio-btn text-xs !border-red-500/40 !text-red-300"
                 >
                   <Bookmark size={13} /> Kirito Pull (FULL)
                 </a>
                 <button
                   onClick={() => {
-                    navigator.clipboard.writeText(bookmarkletFullCode);
-                    notify('คัดลอกโค้ด FULL แล้ว', 'success');
+                    navigator.clipboard.writeText(fallbackFullCode);
+                    notify('คัดลอกโค้ด FULL สำหรับมือถือแล้ว', 'success');
                   }}
                   className="studio-btn text-xs"
                 >
