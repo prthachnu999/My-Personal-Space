@@ -14,6 +14,7 @@ import {
   Play,
   CheckSquare,
   Square,
+  Loader2,
 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import { exportAsZip } from '../../utils/export';
@@ -25,25 +26,35 @@ interface MediaItem {
   url: string;
   kind: 'image' | 'video' | 'audio';
   ext: string;
+  isBase64?: boolean;
   selected: boolean;
+  width?: number;
+  height?: number;
 }
 
 const IMG_EXT = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'avif'];
 const VID_EXT = ['mp4', 'webm', 'mov', 'm4v', 'm3u8', 'ogg'];
 const AUD_EXT = ['mp3', 'wav', 'm4a', 'flac', 'aac'];
 
-function guessMediaKind(url: string): { kind: 'image' | 'video' | 'audio'; ext: string } | null {
+function guessMediaKind(
+  url: string
+): { kind: 'image' | 'video' | 'audio'; ext: string; isBase64?: boolean } | null {
+  if (url.startsWith('data:image/')) {
+    const m = url.match(/^data:image\/([a-z0-9+.-]+);/i);
+    const raw = (m?.[1] || 'png').toLowerCase();
+    const ext = raw === 'jpeg' ? 'jpg' : raw === 'svg+xml' ? 'svg' : raw;
+    return { kind: 'image', ext, isBase64: true };
+  }
   const clean = url.split('?')[0].split('#')[0];
   const ext = clean.split('.').pop()?.toLowerCase() || '';
-  if (IMG_EXT.includes(ext) || url.startsWith('data:image/')) return { kind: 'image', ext: ext || 'png' };
+  if (IMG_EXT.includes(ext)) return { kind: 'image', ext };
   if (VID_EXT.includes(ext) || url.includes('.m3u8')) return { kind: 'video', ext: ext || 'mp4' };
   if (AUD_EXT.includes(ext)) return { kind: 'audio', ext };
   return null;
 }
 
 function extractMediaFromText(raw: string, baseUrl: string): MediaItem[] {
-  const regex =
-    /(?:https?:\/\/|\/\/|data:image\/[a-z]+;base64,)[^\s"'<>`\\)]+/gi;
+  const regex = /(?:https?:\/\/|\/\/|data:image\/[a-z0-9+.-]+;base64,)[^\s"'<>`\\)]+/gi;
   const srcRegex = /(?:src|href|data-src|poster)=["']([^"']+)["']/gi;
   const found = new Set<string>();
 
@@ -70,9 +81,44 @@ function extractMediaFromText(raw: string, baseUrl: string): MediaItem[] {
   for (const url of found) {
     const g = guessMediaKind(url);
     if (!g) continue;
-    list.push({ id: uid('dl'), url, kind: g.kind, ext: g.ext, selected: true });
+    list.push({
+      id: uid('dl'),
+      url,
+      kind: g.kind,
+      ext: g.ext,
+      isBase64: g.isBase64,
+      selected: true,
+    });
   }
   return list;
+}
+
+async function fetchMediaBlob(item: MediaItem): Promise<Blob | null> {
+  if (item.isBase64 && item.url.startsWith('data:')) {
+    const res = await fetch(item.url);
+    return res.blob();
+  }
+  const candidates = [item.url];
+  if (item.kind === 'image') {
+    candidates.push(`https://images.weserv.nl/?url=${encodeURIComponent(item.url)}`);
+  }
+  candidates.push(
+    `https://corsproxy.io/?${encodeURIComponent(item.url)}`,
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(item.url)}`
+  );
+
+  for (const target of candidates) {
+    try {
+      const res = await fetch(target, { signal: AbortSignal.timeout(9000) });
+      if (res.ok) {
+        const blob = await res.blob();
+        if (blob.size > 0) return blob;
+      }
+    } catch {
+      // try next proxy
+    }
+  }
+  return null;
 }
 
 export const DownloaderModule: React.FC = () => {
@@ -83,8 +129,10 @@ export const DownloaderModule: React.FC = () => {
   const [manualCode, setManualCode] = useState('');
   const [items, setItems] = useState<MediaItem[]>([]);
   const [filterKind, setFilterKind] = useState<'all' | 'image' | 'video' | 'audio'>('all');
+  const [sizeFilter, setSizeFilter] = useState<'all' | 'no_tiny' | 'medium' | 'large'>('all');
   const [dedupe, setDedupe] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [standaloneReady, setStandaloneReady] = useState(false);
   const [standaloneFullCode, setStandaloneFullCode] = useState<string | null>(null);
 
@@ -113,13 +161,19 @@ export const DownloaderModule: React.FC = () => {
     return items.filter((item) => {
       if (filterKind !== 'all' && item.kind !== filterKind) return false;
       if (dedupe) {
-        const key = item.url.split('?')[0];
+        const key = item.isBase64 ? item.url.slice(0, 120) : item.url.split('?')[0];
         if (seen.has(key)) return false;
         seen.add(key);
       }
+      if (item.kind === 'image' && sizeFilter !== 'all' && item.width && item.height) {
+        const maxSide = Math.max(item.width, item.height);
+        if (sizeFilter === 'no_tiny' && maxSide < 120) return false;
+        if (sizeFilter === 'medium' && maxSide < 500) return false;
+        if (sizeFilter === 'large' && maxSide < 1000) return false;
+      }
       return true;
     });
-  }, [items, filterKind, dedupe]);
+  }, [items, filterKind, sizeFilter, dedupe]);
 
   const selectedItems = visibleItems.filter((i) => i.selected);
 
@@ -191,6 +245,22 @@ export const DownloaderModule: React.FC = () => {
     }
   };
 
+  const downloadSingleItem = async (item: MediaItem, idx: number) => {
+    setDownloadingId(item.id);
+    try {
+      const blob = await fetchMediaBlob(item);
+      if (blob) {
+        saveAs(blob, `kirito_${String(idx + 1).padStart(3, '0')}.${item.ext}`);
+        notify('ดาวน์โหลดไฟล์เรียบร้อย', 'success');
+      } else {
+        window.open(item.url, '_blank', 'noopener,noreferrer');
+        notify('เว็บต้นทางบล็อก CORS จึงเปิดไฟล์ในแท็บใหม่ให้บันทึกแทนครับ', 'warning');
+      }
+    } finally {
+      setDownloadingId(null);
+    }
+  };
+
   const downloadSelectedZip = async () => {
     if (!selectedItems.length) return;
     const taskId = startTask('กำลังดึงไฟล์สื่อเพื่อแพ็ค ZIP', 'downloader');
@@ -202,17 +272,9 @@ export const DownloaderModule: React.FC = () => {
         progress: Math.round((i / selectedItems.length) * 90),
         detail: `${i + 1}/${selectedItems.length}`,
       });
-      try {
-        let res = await fetch(item.url).catch(() => null);
-        if (!res || !res.ok) {
-          res = await fetch(`https://corsproxy.io/?${encodeURIComponent(item.url)}`).catch(() => null);
-        }
-        if (res && res.ok) {
-          const blob = await res.blob();
-          entries.push({ name: `media_${String(i + 1).padStart(3, '0')}.${item.ext}`, blob });
-        }
-      } catch {
-        // skip blocked file
+      const blob = await fetchMediaBlob(item);
+      if (blob) {
+        entries.push({ name: `media_${String(i + 1).padStart(3, '0')}.${item.ext}`, blob });
       }
     }
 
@@ -221,8 +283,8 @@ export const DownloaderModule: React.FC = () => {
       finishTask(taskId, 'done', `โหลดสำเร็จ ${entries.length}/${selectedItems.length}`);
       notify(`ดาวน์โหลดสำเร็จ ${entries.length} ไฟล์`, 'success');
     } else {
-      finishTask(taskId, 'error', 'โดเมนต้นทางบล็อก CORS (แนะนำใช้ Kirito Pull / Companion)');
-      notify('เว็บต้นทางบล็อกการโหลดตรง แนะนำใช้ Bookmarklet หรือ Local Companion', 'warning');
+      finishTask(taskId, 'error', 'โดเมนต้นทางบล็อก CORS (แนะนำใช้ Kirito Pull FULL)');
+      notify('เว็บต้นทางบล็อกการโหลดตรง แนะนำใช้ Bookmarklet FULL หรือ Local Companion', 'warning');
     }
   };
 
@@ -245,7 +307,6 @@ export const DownloaderModule: React.FC = () => {
     [baseFolder]
   );
 
-  // Fetch kiritopull.js and compile 100% Standalone FULL bookmarklet (bypasses Facebook/IG CSP!)
   useEffect(() => {
     let cancelled = false;
     fetch(`${baseFolder}kiritopull.js?v=${Date.now()}`)
@@ -265,11 +326,9 @@ export const DownloaderModule: React.FC = () => {
   }, [baseFolder]);
 
   const activeFullCode = standaloneFullCode || fallbackFullCode;
-
   const liteBookmarkRef = useRef<HTMLAnchorElement>(null);
   const fullBookmarkRef = useRef<HTMLAnchorElement>(null);
 
-  // Set javascript: href via DOM ref so React 19 does not block bookmarklet URLs
   useEffect(() => {
     if (tab !== 'bookmarklet') return;
     liteBookmarkRef.current?.setAttribute('href', bookmarkletLiteCode);
@@ -300,9 +359,9 @@ export const DownloaderModule: React.FC = () => {
             value={tab}
             onChange={setTab}
             options={[
-              { id: 'auto', label: 'สแกนอัตโนมัติ (URL)', icon: <Radar size={14} />, accent: '#ef4444' },
-              { id: 'manual', label: 'วางโค้ด / ลิงก์ (Manual)', icon: <Code2 size={14} />, accent: '#ef4444' },
-              { id: 'bookmarklet', label: 'Bookmarklet (Kirito Pull)', icon: <Bookmark size={14} />, accent: '#ef4444' },
+              { id: 'auto', label: 'สแกน URL', icon: <Radar size={14} />, accent: '#ef4444' },
+              { id: 'manual', label: 'วางโค้ด / ลิงก์', icon: <Code2 size={14} />, accent: '#ef4444' },
+              { id: 'bookmarklet', label: 'Bookmarklet', icon: <Bookmark size={14} />, accent: '#ef4444' },
             ]}
           />
         </div>
@@ -342,7 +401,7 @@ export const DownloaderModule: React.FC = () => {
               type="text"
               value={manualBase}
               onChange={(e) => setManualBase(e.target.value)}
-              placeholder="ลิงก์โดเมนต้นทาง (ไม่บังคับ — ใช้แปลง relative path เช่น https://example.com)"
+              placeholder="ลิงก์โดเมนต้นทาง (ไม่บังคับ — เช่น https://example.com)"
               className="studio-input text-xs"
             />
             <textarea
@@ -362,7 +421,7 @@ export const DownloaderModule: React.FC = () => {
             <div className="studio-elevated p-4 space-y-2.5">
               <div className="text-sm font-semibold text-cyan-400">Kirito Pull (LITE)</div>
               <p className="text-xs text-[var(--text-secondary)]">
-                เหมาะกับเว็บที่เข้มงวด (Facebook/Pinterest) คัดลอกทุกลิงก์สื่อบนหน้าเข้า Clipboard เพื่อนำมาวางในแท็บ Manual
+                สแกนสื่อบนหน้าเว็บแล้วส่งลิงก์กลับมาเปิดในหน้านี้โดยอัตโนมัติ (เหมาะสำหรับดึงลิงก์รวม)
               </p>
               <div className="flex flex-wrap gap-2">
                 <a
@@ -398,7 +457,7 @@ export const DownloaderModule: React.FC = () => {
                 )}
               </div>
               <p className="text-xs text-[var(--text-secondary)]">
-                ฝังโค้ด <code className="font-mono-code">kiritopull.js</code> แบบ Standalone ไม่ติด CSP (รันครอบบน Facebook / IG / Pinterest ได้เลย) เลือกดูและโหลด ZIP ได้ทันที
+                ฝังโค้ด <code className="font-mono-code">kiritopull.js</code> แบบ Standalone ไม่ติด CSP รันแกลเลอรีครอบบน Facebook / IG / Pinterest ได้เลย
               </p>
               <div className="flex flex-wrap gap-2">
                 <a
@@ -426,86 +485,95 @@ export const DownloaderModule: React.FC = () => {
           </div>
         )}
 
-        {/* Filter Chip Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[var(--border-subtle)]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ['all', 'ทั้งหมด'],
-                ['image', 'รูปภาพ'],
-                ['video', 'วิดีโอ'],
-                ['audio', 'เสียง'],
-              ] as const
-            ).map(([k, lbl]) => (
-              <button
-                key={k}
-                onClick={() => setFilterKind(k)}
-                className={`px-2.5 py-1 rounded-lg text-xs border transition ${
-                  filterKind === k
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)] font-semibold'
-                    : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                {lbl}
-              </button>
-            ))}
-
-            <label className="ml-2 flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={dedupe}
-                onChange={(e) => setDedupe(e.target.checked)}
+        {/* Filter & Bulk Action Bar */}
+        <div className="space-y-3 pt-3 border-t border-[var(--border-subtle)]">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <SlidingTabs
+                value={filterKind}
+                onChange={setFilterKind}
+                compact
+                options={[
+                  { id: 'all', label: 'ทั้งหมด', accent: '#ef4444' },
+                  { id: 'image', label: 'รูปภาพ', accent: '#06b6d4' },
+                  { id: 'video', label: 'วิดีโอ', accent: '#f97316' },
+                  { id: 'audio', label: 'เสียง', accent: '#a855f7' },
+                ]}
               />
-              ซ่อนลิงก์ซ้ำ
-            </label>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button onClick={toggleSelectAll} disabled={!visibleItems.length} className="studio-btn !py-1.5 text-xs">
-              {visibleItems.length > 0 && visibleItems.every((i) => i.selected) ? (
-                <CheckSquare size={13} />
-              ) : (
-                <Square size={13} />
-              )}
-              เลือก ({selectedItems.length}/{visibleItems.length})
-            </button>
-            <button
-              onClick={() => {
-                navigator.clipboard.writeText(selectedItems.map((i) => i.url).join('\n'));
-                notify(`คัดลอก ${selectedItems.length} ลิงก์แล้ว`, 'success');
-              }}
-              disabled={!selectedItems.length}
-              className="studio-btn !py-1.5 text-xs"
-            >
-              <Copy size={13} /> คัดลอกลิงก์
-            </button>
-            <button
-              onClick={() => {
-                const blob = new Blob([selectedItems.map((i) => i.url).join('\n')], {
-                  type: 'text/plain;charset=utf-8',
-                });
-                saveAs(blob, `links_${todayStamp()}.txt`);
-              }}
-              disabled={!selectedItems.length}
-              className="studio-btn !py-1.5 text-xs"
-            >
-              <FileText size={13} /> TXT
-            </button>
-            <button
-              onClick={downloadSelectedZip}
-              disabled={!selectedItems.length}
-              className="studio-btn studio-btn-primary !py-1.5 text-xs"
-            >
-              <Download size={13} /> โหลด ZIP
-            </button>
-            {items.length > 0 && (
+              <SlidingTabs
+                value={sizeFilter}
+                onChange={setSizeFilter}
+                compact
+                options={[
+                  { id: 'all', label: 'ทุกขนาด', accent: '#14b8a6' },
+                  { id: 'no_tiny', label: 'ซ่อนไอคอนเล็ก', accent: '#14b8a6' },
+                  { id: 'medium', label: '> 500px', accent: '#14b8a6' },
+                  { id: 'large', label: '> 1000px', accent: '#14b8a6' },
+                ]}
+              />
+
+              <label className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer pl-1">
+                <input
+                  type="checkbox"
+                  checked={dedupe}
+                  onChange={(e) => setDedupe(e.target.checked)}
+                />
+                ซ่อนซ้ำ
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
-                onClick={() => setItems([])}
-                className="studio-btn !py-1.5 text-xs hover:!text-red-400"
+                onClick={toggleSelectAll}
+                disabled={!visibleItems.length}
+                className="studio-btn !py-1.5 text-xs"
               >
-                <Trash2 size={13} />
+                {visibleItems.length > 0 && visibleItems.every((i) => i.selected) ? (
+                  <CheckSquare size={13} />
+                ) : (
+                  <Square size={13} />
+                )}
+                เลือก ({selectedItems.length}/{visibleItems.length})
               </button>
-            )}
+              <button
+                onClick={() => {
+                  navigator.clipboard.writeText(selectedItems.map((i) => i.url).join('\n'));
+                  notify(`คัดลอก ${selectedItems.length} ลิงก์แล้ว`, 'success');
+                }}
+                disabled={!selectedItems.length}
+                className="studio-btn !py-1.5 text-xs"
+              >
+                <Copy size={13} /> คัดลอกลิงก์
+              </button>
+              <button
+                onClick={() => {
+                  const blob = new Blob([selectedItems.map((i) => i.url).join('\n')], {
+                    type: 'text/plain;charset=utf-8',
+                  });
+                  saveAs(blob, `links_${todayStamp()}.txt`);
+                }}
+                disabled={!selectedItems.length}
+                className="studio-btn !py-1.5 text-xs"
+              >
+                <FileText size={13} /> TXT
+              </button>
+              <button
+                onClick={downloadSelectedZip}
+                disabled={!selectedItems.length}
+                className="studio-btn studio-btn-primary !py-1.5 text-xs"
+              >
+                <Download size={13} /> โหลด ZIP
+              </button>
+              {items.length > 0 && (
+                <button
+                  onClick={() => setItems([])}
+                  className="studio-btn !py-1.5 text-xs hover:!text-red-400"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -516,22 +584,22 @@ export const DownloaderModule: React.FC = () => {
           <div className="h-[280px] flex flex-col items-center justify-center text-[var(--text-muted)] text-center">
             <CloudDownload size={38} className="mb-3 opacity-30" />
             <p className="text-sm font-medium text-[var(--text-secondary)]">ยังไม่มีรายการสื่อ</p>
-            <p className="text-xs mt-1">วาง URL หรือโค้ด HTML ด้านบนเพื่อเริ่มสแกน</p>
+            <p className="text-xs mt-1">วาง URL, โค้ด HTML หรือใช้ Kirito Pull ด้านบนเพื่อเริ่มสแกน</p>
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3">
-            {visibleItems.map((item) => (
+            {visibleItems.map((item, idx) => (
               <div
                 key={item.id}
                 className={`studio-elevated overflow-hidden flex flex-col border transition ${
-                  item.selected ? 'border-[var(--accent)]' : 'border-[var(--border-subtle)] opacity-60'
+                  item.selected
+                    ? 'border-[var(--accent)]'
+                    : 'border-[var(--border-subtle)] opacity-60'
                 }`}
               >
                 <div
-                  className="relative h-36 bg-black/40 flex items-center justify-center cursor-pointer overflow-hidden"
-                  onClick={() =>
-                    setLightbox({ url: item.url, title: item.url, kind: item.kind })
-                  }
+                  className="relative h-36 bg-black/50 flex items-center justify-center cursor-zoom-in overflow-hidden p-1.5"
+                  onClick={() => setLightbox({ url: item.url, title: item.url, kind: item.kind })}
                 >
                   {item.kind === 'image' ? (
                     <img
@@ -539,7 +607,19 @@ export const DownloaderModule: React.FC = () => {
                       alt=""
                       referrerPolicy="no-referrer"
                       loading="lazy"
-                      className="w-full h-full object-cover"
+                      onLoad={(e) => {
+                        const img = e.currentTarget;
+                        if (img.naturalWidth && (!item.width || item.width !== img.naturalWidth)) {
+                          setItems((prev) =>
+                            prev.map((x) =>
+                              x.id === item.id
+                                ? { ...x, width: img.naturalWidth, height: img.naturalHeight }
+                                : x
+                            )
+                          );
+                        }
+                      }}
+                      className="max-w-full max-h-full object-contain rounded"
                     />
                   ) : (
                     <div className="flex flex-col items-center gap-1 text-red-400">
@@ -559,38 +639,65 @@ export const DownloaderModule: React.FC = () => {
                     }
                     className="absolute top-2 left-2 w-4 h-4 accent-cyan-400 cursor-pointer"
                   />
-                  <span className="absolute bottom-1.5 right-1.5 text-[10px] font-mono-code uppercase px-1.5 py-0.5 rounded bg-black/75 text-white">
-                    {item.ext}
+
+                  <span className="absolute top-2 right-2 text-[10px] font-mono-code uppercase px-1.5 py-0.5 rounded bg-black/75 text-white">
+                    {item.isBase64 ? `B64 ${item.ext}` : item.ext}
                   </span>
+
+                  {item.width && item.height && (
+                    <span className="absolute bottom-1.5 right-1.5 text-[10px] font-mono-code px-1.5 py-0.5 rounded bg-black/75 text-cyan-300">
+                      {item.width}×{item.height}
+                    </span>
+                  )}
                 </div>
 
-                <div className="p-2 flex items-center justify-between gap-1 text-[11px]">
+                {/* Per-item Action Bar: Download, Copy Link, Open / yt-dlp */}
+                <div className="p-2 flex items-center gap-1.5 text-[11px]">
+                  <button
+                    onClick={() => downloadSingleItem(item, idx)}
+                    disabled={downloadingId === item.id}
+                    className="studio-btn studio-btn-primary !py-1 !px-2 text-[10px] flex-1"
+                    title="ดาวน์โหลดไฟล์นี้ทันที"
+                  >
+                    {downloadingId === item.id ? (
+                      <Loader2 size={11} className="animate-spin" />
+                    ) : (
+                      <Download size={11} />
+                    )}
+                    โหลด
+                  </button>
+
                   <button
                     onClick={() => {
                       navigator.clipboard.writeText(item.url);
                       notify('คัดลอกลิงก์แล้ว', 'info');
                     }}
-                    className="studio-btn !py-1 !px-2 text-[10px] flex-1"
+                    className="studio-btn !py-1 !px-2 text-[10px]"
+                    title="คัดลอกลิงก์"
                   >
-                    <Copy size={11} /> ลิงก์
+                    <Copy size={11} />
                   </button>
+
                   {item.kind === 'video' ? (
                     <button
                       onClick={() => sendToCompanion(item.url)}
                       className="studio-btn !py-1 !px-2 text-[10px] !text-red-300"
                       title="ส่งให้ kirito_dl.py (yt-dlp)"
                     >
-                      <Terminal size={11} /> yt-dlp
+                      <Terminal size={11} />
                     </button>
                   ) : (
-                    <a
-                      href={item.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="studio-btn !py-1 !px-2 text-[10px]"
-                    >
-                      <ExternalLink size={11} />
-                    </a>
+                    !item.isBase64 && (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="studio-btn !py-1 !px-2 text-[10px]"
+                        title="เปิดแท็บใหม่"
+                      >
+                        <ExternalLink size={11} />
+                      </a>
+                    )
                   )}
                 </div>
               </div>

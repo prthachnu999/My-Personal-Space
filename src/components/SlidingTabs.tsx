@@ -26,7 +26,7 @@ export function SlidingTabs<T extends string>({
 }: SlidingTabsProps<T>) {
   const containerRef = useRef<HTMLDivElement>(null);
   const btnRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const [pill, setPill] = useState({ left: 0, width: 0, ready: false });
+  const [pill, setPill] = useState({ left: 0, top: 0, width: 0, height: 0, ready: false });
 
   const activeIdx = Math.max(
     0,
@@ -40,7 +40,9 @@ export function SlidingTabs<T extends string>({
     if (!btn || !container) return;
     setPill({
       left: btn.offsetLeft,
+      top: btn.offsetTop,
       width: btn.offsetWidth,
+      height: btn.offsetHeight,
       ready: true,
     });
   };
@@ -66,20 +68,21 @@ export function SlidingTabs<T extends string>({
       ref={containerRef}
       className={`relative ${fullWidth ? 'flex w-full' : 'inline-flex flex-wrap'} p-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] gap-1 ${className}`}
     >
-      {/* Smooth Spring Sliding Pill */}
+      {/* 2D Spring Sliding Pill — tracks exact (left, top, width, height) even when wrapped */}
       {pill.ready && (
         <div
           aria-hidden="true"
           style={{
-            transform: `translate3d(${pill.left}px, 0, 0)`,
+            transform: `translate3d(${pill.left}px, ${pill.top}px, 0)`,
             width: `${pill.width}px`,
+            height: `${pill.height}px`,
             transition:
-              'transform 340ms cubic-bezier(0.34, 1.32, 0.64, 1), width 340ms cubic-bezier(0.34, 1.32, 0.64, 1)',
+              'transform 340ms cubic-bezier(0.34, 1.32, 0.64, 1), width 340ms cubic-bezier(0.34, 1.32, 0.64, 1), height 240ms ease',
             background: `${accent}24`,
             borderColor: `${accent}66`,
             boxShadow: `0 0 16px -4px ${accent}55`,
           }}
-          className="pointer-events-none absolute top-1 bottom-1 left-0 rounded-lg border z-0"
+          className="pointer-events-none absolute top-0 left-0 rounded-lg border z-0"
         />
       )}
 
@@ -96,7 +99,7 @@ export function SlidingTabs<T extends string>({
             style={active ? { color: opt.accent || 'var(--accent)' } : undefined}
             className={`relative z-10 flex items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors duration-150 cursor-pointer ${
               fullWidth ? 'flex-1' : ''
-            } ${compact ? 'px-2.5 py-1 text-[11px]' : 'px-3.5 py-2 text-xs'} ${
+            } ${compact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'} ${
               active
                 ? ''
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
