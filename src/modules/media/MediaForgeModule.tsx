@@ -32,6 +32,7 @@ import { StudioSelect } from '../../components/StudioSelect';
 import { SlidingTabs } from '../../components/SlidingTabs';
 import { formatBytes, getBaseName, loadImageFromBlob, todayStamp, uid } from '../../utils/format';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
+import { compressVideoBlob, isVideoFile } from '../../utils/videoCompress';
 
 interface MediaQueueItem {
   id: string;
@@ -58,13 +59,6 @@ interface OutEntry {
 
 type ForgeTab = 'convert' | 'compress';
 type PresetId = 'max' | 'balanced' | 'high' | 'target';
-
-function fmtSec(sec: number): string {
-  if (!isFinite(sec) || sec < 0) return '00:00';
-  const m = Math.floor(sec / 60);
-  const s = Math.floor(sec % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
 
 async function compressImageBlob(
   file: File,
@@ -138,183 +132,6 @@ async function compressImageBlob(
   return { blob: await encode(qualityPct / 100), ext };
 }
 
-async function compressVideoBlob(
-  file: File,
-  maxH: number,
-  bitrate: number,
-  signal: AbortSignal,
-  onProgress: (pct: number, msg: string) => void
-): Promise<Blob> {
-  if (typeof MediaRecorder === 'undefined') {
-    throw new Error('เบราว์เซอร์นี้ไม่รองรับ MediaRecorder สำหรับบีบอัดวิดีโอ');
-  }
-
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(file);
-    const video = document.createElement('video');
-    video.src = url;
-    video.playsInline = true;
-    video.preload = 'auto';
-    video.muted = true;
-    video.style.cssText =
-      'position:fixed;top:-9999px;left:-9999px;width:2px;height:2px;opacity:0.001;pointer-events:none;';
-    document.body.appendChild(video);
-
-    let drawTimer: number | null = null;
-    let stallTimer: number | null = null;
-    let metaTimer: number | null = null;
-    let rec: MediaRecorder | null = null;
-    let settled = false;
-
-    const cleanup = () => {
-      if (drawTimer !== null) window.clearInterval(drawTimer);
-      if (stallTimer !== null) window.clearInterval(stallTimer);
-      if (metaTimer !== null) window.clearTimeout(metaTimer);
-      try {
-        video.pause();
-        video.removeAttribute('src');
-        video.load();
-        video.remove();
-      } catch {
-        // ignore
-      }
-      URL.revokeObjectURL(url);
-    };
-
-    const fail = (reason: string) => {
-      if (settled) return;
-      settled = true;
-      try {
-        if (rec && rec.state !== 'inactive') rec.stop();
-      } catch {
-        // ignore
-      }
-      cleanup();
-      reject(new Error(reason));
-    };
-
-    const onAbort = () => fail('ยกเลิกการบีบอัดโดยผู้ใช้');
-    signal.addEventListener('abort', onAbort, { once: true });
-
-    metaTimer = window.setTimeout(() => {
-      fail('โหลดข้อมูลวิดีโอไม่สำเร็จ (เบราว์เซอร์อาจไม่รองรับโคเดก เช่น H.265/HEVC หรือ MKV)');
-    }, 12000);
-
-    video.onerror = () =>
-      fail('ไม่สามารถเล่นไฟล์วิดีโอนี้ได้ (โคเดกไม่รองรับในเบราว์เซอร์ เช่น H.265/HEVC)');
-
-    video.onloadedmetadata = async () => {
-      if (metaTimer !== null) {
-        window.clearTimeout(metaTimer);
-        metaTimer = null;
-      }
-      const duration = video.duration;
-      let w = video.videoWidth;
-      let h = video.videoHeight;
-      if (!w || !h) {
-        fail('ไม่พบภาพวิดีโอในไฟล์นี้');
-        return;
-      }
-      if (maxH > 0 && h > maxH) {
-        w = Math.round((w * maxH) / h);
-        h = maxH;
-      }
-      w = Math.max(2, w - (w % 2));
-      h = Math.max(2, h - (h % 2));
-
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) {
-        fail('ไม่สามารถสร้าง Canvas สำหรับวิดีโอได้');
-        return;
-      }
-
-      const stream = canvas.captureStream(30);
-      try {
-        const cap = (video as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream?.();
-        if (cap) cap.getAudioTracks().forEach((track) => stream.addTrack(track));
-      } catch {
-        // optional audio
-      }
-
-      const mimeType =
-        [
-          'video/webm;codecs=vp9,opus',
-          'video/webm;codecs=vp8,opus',
-          'video/webm;codecs=vp9',
-          'video/webm;codecs=vp8',
-          'video/webm',
-        ].find((m) => MediaRecorder.isTypeSupported(m)) || '';
-
-      try {
-        rec = new MediaRecorder(
-          stream,
-          mimeType ? { mimeType, videoBitsPerSecond: bitrate } : { videoBitsPerSecond: bitrate }
-        );
-      } catch {
-        fail('MediaRecorder ไม่สามารถเริ่มบันทึกวิดีโอได้');
-        return;
-      }
-
-      const chunks: Blob[] = [];
-      rec.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunks.push(e.data);
-      };
-      rec.onerror = () => fail('เกิดข้อผิดพลาดระหว่างเข้ารหัสวิดีโอ');
-      rec.onstop = () => {
-        if (settled) return;
-        settled = true;
-        signal.removeEventListener('abort', onAbort);
-        cleanup();
-        if (!chunks.length) {
-          reject(new Error('ไม่ได้รับข้อมูลวิดีโอหลังการบีบอัด'));
-          return;
-        }
-        resolve(new Blob(chunks, { type: 'video/webm' }));
-      };
-
-      let lastTime = -1;
-      let stalledSeconds = 0;
-      stallTimer = window.setInterval(() => {
-        if (video.ended) return;
-        if (Math.abs(video.currentTime - lastTime) < 0.05) {
-          stalledSeconds += 1;
-          if (stalledSeconds >= 10) {
-            fail('วิดีโอค้างระหว่างถอดรหัส (โคเดกไม่รองรับหรือไฟล์เสียหาย)');
-          }
-        } else {
-          lastTime = video.currentTime;
-          stalledSeconds = 0;
-        }
-      }, 1000);
-
-      drawTimer = window.setInterval(() => {
-        if (video.paused || video.ended) return;
-        ctx.drawImage(video, 0, 0, w, h);
-        const pct =
-          duration && isFinite(duration) && duration > 0
-            ? Math.min(99, Math.round((video.currentTime / duration) * 100))
-            : 50;
-        onProgress(pct, `${fmtSec(video.currentTime)} / ${fmtSec(duration)} (${w}×${h})`);
-      }, 33);
-
-      video.onended = () => {
-        onProgress(100, 'กำลังปิดไฟล์วิดีโอ...');
-        if (rec && rec.state !== 'inactive') rec.stop();
-      };
-
-      try {
-        rec.start(1000);
-        await video.play();
-      } catch {
-        fail('เบราว์เซอร์บล็อกการเล่นวิดีโอเพื่อบีบอัด กรุณากดเริ่มใหม่อีกครั้ง');
-      }
-    };
-  });
-}
-
 export const MediaForgeModule: React.FC = () => {
   const { consumeHandoff, notify, startTask, updateTask, finishTask, setLightbox } = useApp();
 
@@ -384,7 +201,7 @@ export const MediaForgeModule: React.FC = () => {
           const tag = lower.endsWith('.zip') ? 'ZIP' : 'OFFICE';
           for (const [path, entry] of Object.entries(zip.files)) {
             if (entry.dir) continue;
-            if (/\.(png|jpe?g|webp|gif|bmp)$/i.test(path)) {
+            if (/\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(path)) {
               const blob = await entry.async('blob');
               const base = path.split('/').pop() || 'extracted.png';
               const item = await pushImageFile(new File([blob], base, { type: blob.type || 'image/png' }), tag);
@@ -400,7 +217,7 @@ export const MediaForgeModule: React.FC = () => {
           const converted = await heic2any({ blob: f, toType: 'image/jpeg', quality: 0.92 });
           const blob = Array.isArray(converted) ? converted[0] : converted;
           const item = await pushImageFile(
-            new File([blob], f.name.replace(/\.heic$/i, '.jpg'), { type: 'image/jpeg' }),
+            new File([blob], f.name.replace(/\.(heic|heif)$/i, '.jpg'), { type: 'image/jpeg' }),
             'HEIC'
           );
           if (item) added.push(item);
@@ -439,7 +256,7 @@ export const MediaForgeModule: React.FC = () => {
       } else if (f.type.startsWith('image/')) {
         const item = await pushImageFile(f, 'IMG');
         if (item) added.push(item);
-      } else if (f.type.startsWith('video/')) {
+      } else if (isVideoFile(f)) {
         sawVideo = true;
         added.push({
           id: uid('mf'),
@@ -633,9 +450,12 @@ export const MediaForgeModule: React.FC = () => {
                 : convFormat === 'avif'
                 ? 'image/avif'
                 : 'image/webp';
-            const ext = convFormat === 'jpeg' ? 'jpg' : convFormat === 'favicon' ? 'ico' : convFormat;
+            let ext = convFormat === 'jpeg' ? 'jpg' : convFormat === 'favicon' ? 'ico' : convFormat;
             let blob = await new Promise<Blob | null>((res) => c.toBlob(res, mime, q));
-            if (!blob) blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/webp', q));
+            if (!blob) {
+              blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/webp', q));
+              ext = 'webp';
+            }
             results.push({ name: `${base}.${ext}`, blob });
           }
           updateTask(taskId, { progress: Math.round(((i + 1) / imageItems.length) * 100) });
@@ -724,7 +544,7 @@ export const MediaForgeModule: React.FC = () => {
           outName = `${prefix || 'min_'}${getBaseName(item.name)}.${res.ext}`;
           compressedImgBlobs.push({ blob: outBlob, name: outName });
         } else if (item.kind === 'video') {
-          outBlob = await compressVideoBlob(
+          const vidRes = await compressVideoBlob(
             item.file,
             vidHeight,
             vidBitrate,
@@ -739,7 +559,8 @@ export const MediaForgeModule: React.FC = () => {
               });
             }
           );
-          outName = `${prefix || 'min_'}${getBaseName(item.name)}.webm`;
+          outBlob = vidRes.blob;
+          outName = `${prefix || 'min_'}${getBaseName(item.name)}.${vidRes.ext}`;
         } else {
           doneNote = 'พร้อมบีบอัดด้วย ZIP DEFLATE Level 9 ตอนดาวน์โหลด';
         }
@@ -998,11 +819,11 @@ export const MediaForgeModule: React.FC = () => {
         <div className="lg:col-span-4 studio-panel p-4 space-y-4">
           <DropZone
             onFiles={handleFiles}
-            accept="image/*,video/*,.zip,.heic,.heif,.pdf,.docx,.pptx,.xlsx"
+            accept="image/*,video/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.zip,.heic,.heif,.pdf,.docx,.pptx,.xlsx"
             compact
             accentColor={tab === 'convert' ? '#a855f7' : '#14b8a6'}
             title="ลากไฟล์มาวาง (แชร์คิวทั้ง 2 โหมด)"
-            subtitle="IMG, HEIC, PDF, ZIP, Office, MP4, WebM"
+            subtitle="IMG, HEIC, PDF, ZIP, Office, MP4/HEVC, MKV, MOV, WebM"
           />
 
           {tab === 'convert' ? (
@@ -1411,8 +1232,13 @@ export const MediaForgeModule: React.FC = () => {
                 {items.length > 0 && (
                   <button
                     onClick={() => {
+                      items.forEach((it) => {
+                        if (it.origUrl) URL.revokeObjectURL(it.origUrl);
+                        if (it.outUrl) URL.revokeObjectURL(it.outUrl);
+                      });
                       setItems([]);
                       setConvOutputs([]);
+                      setCmpBundleOutput(null);
                       setCompareId(null);
                     }}
                     className="studio-btn !py-1 !px-2.5 text-xs hover:!text-red-400"
@@ -1545,7 +1371,11 @@ export const MediaForgeModule: React.FC = () => {
                             <ArrowDown size={13} />
                           </button>
                           <button
-                            onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}
+                            onClick={() => {
+                              if (item.origUrl) URL.revokeObjectURL(item.origUrl);
+                              if (item.outUrl) URL.revokeObjectURL(item.outUrl);
+                              setItems((prev) => prev.filter((x) => x.id !== item.id));
+                            }}
                             className="p-1.5 rounded hover:text-red-400"
                           >
                             <Trash2 size={13} />

@@ -1,0 +1,347 @@
+export interface VideoCompressResult {
+  blob: Blob;
+  ext: 'mp4' | 'webm';
+}
+
+const VIDEO_EXT_RE = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|3gp|ts|mts|m2ts|ogv)$/i;
+
+export function isVideoFile(file: File): boolean {
+  return file.type.startsWith('video/') || VIDEO_EXT_RE.test(file.name);
+}
+
+function fmtSec(sec: number): string {
+  if (!isFinite(sec) || sec < 0) return '00:00';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function compressWithMediaRecorder(
+  file: File,
+  maxH: number,
+  bitrate: number,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<VideoCompressResult> {
+  if (typeof MediaRecorder === 'undefined') {
+    return Promise.reject(new Error('FALLBACK_FFMPEG'));
+  }
+
+  const mimeType = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ].find((m) => MediaRecorder.isTypeSupported(m));
+
+  if (!mimeType) {
+    return Promise.reject(new Error('FALLBACK_FFMPEG'));
+  }
+
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.src = url;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.muted = true;
+    video.style.cssText =
+      'position:fixed;top:-9999px;left:-9999px;width:2px;height:2px;opacity:0.001;pointer-events:none;';
+    document.body.appendChild(video);
+
+    let drawTimer: number | null = null;
+    let stallTimer: number | null = null;
+    let metaTimer: number | null = null;
+    let rec: MediaRecorder | null = null;
+    let settled = false;
+
+    const cleanup = () => {
+      if (drawTimer !== null) window.clearInterval(drawTimer);
+      if (stallTimer !== null) window.clearInterval(stallTimer);
+      if (metaTimer !== null) window.clearTimeout(metaTimer);
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        video.remove();
+      } catch {
+        // ignore
+      }
+      URL.revokeObjectURL(url);
+    };
+
+    const fail = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      try {
+        if (rec && rec.state !== 'inactive') rec.stop();
+      } catch {
+        // ignore
+      }
+      cleanup();
+      reject(new Error(reason));
+    };
+
+    const onAbort = () => fail('USER_ABORT');
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    metaTimer = window.setTimeout(() => fail('FALLBACK_FFMPEG'), 6000);
+    video.onerror = () => fail('FALLBACK_FFMPEG');
+
+    video.onloadedmetadata = async () => {
+      if (metaTimer !== null) {
+        window.clearTimeout(metaTimer);
+        metaTimer = null;
+      }
+      const duration = video.duration;
+      let w = video.videoWidth;
+      let h = video.videoHeight;
+      if (!w || !h) {
+        fail('FALLBACK_FFMPEG');
+        return;
+      }
+      if (maxH > 0 && h > maxH) {
+        w = Math.round((w * maxH) / h);
+        h = maxH;
+      }
+      w = Math.max(2, w - (w % 2));
+      h = Math.max(2, h - (h % 2));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx || typeof canvas.captureStream !== 'function') {
+        fail('FALLBACK_FFMPEG');
+        return;
+      }
+
+      const stream = canvas.captureStream(30);
+      try {
+        const cap = (video as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream?.();
+        if (cap) cap.getAudioTracks().forEach((track) => stream.addTrack(track));
+      } catch {
+        // optional audio
+      }
+
+      try {
+        rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate });
+      } catch {
+        fail('FALLBACK_FFMPEG');
+        return;
+      }
+
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+      rec.onerror = () => fail('FALLBACK_FFMPEG');
+      rec.onstop = () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        cleanup();
+        if (!chunks.length) {
+          reject(new Error('FALLBACK_FFMPEG'));
+          return;
+        }
+        resolve({ blob: new Blob(chunks, { type: 'video/webm' }), ext: 'webm' });
+      };
+
+      let lastTime = -1;
+      let stalledSeconds = 0;
+      stallTimer = window.setInterval(() => {
+        if (video.ended) return;
+        if (Math.abs(video.currentTime - lastTime) < 0.05) {
+          stalledSeconds += 1;
+          if (stalledSeconds >= 8) fail('FALLBACK_FFMPEG');
+        } else {
+          lastTime = video.currentTime;
+          stalledSeconds = 0;
+        }
+      }, 1000);
+
+      drawTimer = window.setInterval(() => {
+        if (video.paused || video.ended) return;
+        ctx.drawImage(video, 0, 0, w, h);
+        const pct =
+          duration && isFinite(duration) && duration > 0
+            ? Math.min(99, Math.round((video.currentTime / duration) * 100))
+            : 50;
+        onProgress(pct, `${fmtSec(video.currentTime)} / ${fmtSec(duration)} (${w}×${h})`);
+      }, 33);
+
+      video.onended = () => {
+        onProgress(100, 'กำลังปิดไฟล์วิดีโอ...');
+        if (rec && rec.state !== 'inactive') rec.stop();
+      };
+
+      try {
+        rec.start(1000);
+        await video.play();
+      } catch {
+        fail('FALLBACK_FFMPEG');
+      }
+    };
+  });
+}
+
+type FFmpegInstance = import('@ffmpeg/ffmpeg').FFmpeg;
+let ffmpegSingleton: FFmpegInstance | null = null;
+let ffmpegLoading: Promise<FFmpegInstance> | null = null;
+
+async function getFfmpeg(onStatus: (msg: string) => void): Promise<FFmpegInstance> {
+  if (ffmpegSingleton?.loaded) return ffmpegSingleton;
+  if (ffmpegLoading) return ffmpegLoading;
+
+  ffmpegLoading = (async () => {
+    onStatus('กำลังเตรียมเอนจิน FFmpeg (รองรับ H.265/HEVC/MKV)...');
+    const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
+      import('@ffmpeg/ffmpeg'),
+      import('@ffmpeg/util'),
+    ]);
+
+    const ffmpeg = new FFmpeg();
+    const base = new URL(import.meta.env.BASE_URL || './', window.location.href).href;
+    const coreURL = await toBlobURL(new URL('ffmpeg/ffmpeg-core.js', base).href, 'text/javascript');
+    const wasmURL = await toBlobURL(new URL('ffmpeg/ffmpeg-core.wasm', base).href, 'application/wasm');
+
+    await ffmpeg.load({ coreURL, wasmURL });
+    ffmpegSingleton = ffmpeg;
+    ffmpegLoading = null;
+    return ffmpeg;
+  })();
+
+  try {
+    return await ffmpegLoading;
+  } catch (err) {
+    ffmpegLoading = null;
+    throw err;
+  }
+}
+
+async function compressWithFfmpeg(
+  file: File,
+  maxH: number,
+  bitrate: number,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<VideoCompressResult> {
+  if (signal.aborted) throw new Error('ยกเลิกการบีบอัดโดยผู้ใช้');
+
+  const ffmpeg = await getFfmpeg((msg) => onProgress(2, msg));
+  if (signal.aborted) throw new Error('ยกเลิกการบีบอัดโดยผู้ใช้');
+
+  const { fetchFile } = await import('@ffmpeg/util');
+  const rawExt = file.name.split('.').pop()?.toLowerCase() || '';
+  const safeExt = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'mp4';
+  const inputName = `in_${Date.now()}.${safeExt}`;
+  const outputName = `out_${Date.now()}.mp4`;
+
+  const onAbort = () => {
+    try {
+      ffmpeg.terminate();
+    } catch {
+      // ignore
+    }
+    ffmpegSingleton = null;
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+
+  const progressHandler = ({ progress }: { progress: number }) => {
+    const pct = Math.max(5, Math.min(99, Math.round(progress * 100)));
+    onProgress(pct, `กำลังเข้ารหัส MP4 (H.264)... ${pct}%`);
+  };
+  ffmpeg.on('progress', progressHandler);
+
+  try {
+    onProgress(4, 'กำลังอ่านไฟล์เข้า FFmpeg...');
+    await ffmpeg.writeFile(inputName, await fetchFile(file));
+
+    const vf =
+      maxH > 0
+        ? `scale='if(gt(ih,${maxH}),-2,trunc(iw/2)*2)':'if(gt(ih,${maxH}),${maxH},trunc(ih/2)*2)'`
+        : 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
+    const kbps = Math.max(250, Math.round(bitrate / 1000));
+    const maxKbps = Math.round(kbps * 1.35);
+    const bufKbps = kbps * 2;
+
+    onProgress(6, 'กำลังบีบอัดวิดีโอด้วย FFmpeg...');
+    const exitCode = await ffmpeg.exec([
+      '-i',
+      inputName,
+      '-vf',
+      vf,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-pix_fmt',
+      'yuv420p',
+      '-b:v',
+      `${kbps}k`,
+      '-maxrate',
+      `${maxKbps}k`,
+      '-bufsize',
+      `${bufKbps}k`,
+      '-c:a',
+      'aac',
+      '-b:a',
+      '128k',
+      '-movflags',
+      '+faststart',
+      '-y',
+      outputName,
+    ]);
+
+    if (signal.aborted) throw new Error('ยกเลิกการบีบอัดโดยผู้ใช้');
+    if (exitCode !== 0) {
+      throw new Error('FFmpeg ไม่สามารถถอดรหัสไฟล์วิดีโอนี้ได้ (ไฟล์อาจเสียหาย)');
+    }
+
+    const data = await ffmpeg.readFile(outputName);
+    const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new TextEncoder().encode(String(data));
+    if (!bytes.byteLength) {
+      throw new Error('ไม่ได้รับข้อมูลวิดีโอหลังการบีบอัด');
+    }
+
+    onProgress(100, 'บีบอัดวิดีโอเสร็จสมบูรณ์');
+    return { blob: new Blob([bytes], { type: 'video/mp4' }), ext: 'mp4' };
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    ffmpeg.off('progress', progressHandler);
+    try {
+      await ffmpeg.deleteFile(inputName);
+    } catch {
+      // ignore
+    }
+    try {
+      await ffmpeg.deleteFile(outputName);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export async function compressVideoBlob(
+  file: File,
+  maxH: number,
+  bitrate: number,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<VideoCompressResult> {
+  try {
+    return await compressWithMediaRecorder(file, maxH, bitrate, signal, onProgress);
+  } catch (err) {
+    const msg = (err as Error).message;
+    if (msg === 'USER_ABORT' || signal.aborted) {
+      throw new Error('ยกเลิกการบีบอัดโดยผู้ใช้');
+    }
+    if (msg !== 'FALLBACK_FFMPEG') {
+      throw err;
+    }
+    return compressWithFfmpeg(file, maxH, bitrate, signal, onProgress);
+  }
+}

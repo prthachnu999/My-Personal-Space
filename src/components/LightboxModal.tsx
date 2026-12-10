@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
+import { X, ZoomIn, ZoomOut, RotateCcw, AlertCircle } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 
 export const LightboxModal: React.FC = () => {
@@ -7,11 +7,13 @@ export const LightboxModal: React.FC = () => {
   const [scale, setScale] = useState(1);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
+  const [videoError, setVideoError] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0, origX: 0, origY: 0 });
 
   useEffect(() => {
     setScale(1);
     setPos({ x: 0, y: 0 });
+    setVideoError(false);
   }, [lightbox]);
 
   if (!lightbox) return null;
@@ -145,15 +147,31 @@ export const LightboxModal: React.FC = () => {
             className="max-w-[90vw] max-h-[82vh] rounded-lg shadow-2xl transition-transform duration-75"
           />
         )}
-        {lightbox.kind === 'video' && (
-          <video
-            src={lightbox.url}
-            controls
-            autoPlay
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-[88vw] max-h-[80vh] rounded-lg shadow-2xl"
-          />
-        )}
+        {lightbox.kind === 'video' &&
+          (videoError ? (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-md rounded-xl border border-red-500/30 bg-zinc-900/90 p-5 text-center space-y-2"
+            >
+              <AlertCircle size={28} className="text-red-400 mx-auto" />
+              <div className="text-sm font-semibold text-white">
+                เบราว์เซอร์ไม่รองรับการเล่นตัวอย่างวิดีโอนี้
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                ไฟล์ต้นฉบับอาจใช้โคเดกที่เบราว์เซอร์ไม่รองรับโดยตรง (เช่น H.265/HEVC หรือ MKV)
+                แต่สามารถกด <span className="text-teal-400 font-medium">เริ่มบีบอัดทั้งหมด</span> เพื่อให้ระบบแปลงเป็น MP4 (H.264) ได้
+              </p>
+            </div>
+          ) : (
+            <video
+              src={lightbox.url}
+              controls
+              autoPlay
+              onError={() => setVideoError(true)}
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-[88vw] max-h-[80vh] rounded-lg shadow-2xl"
+            />
+          ))}
         {lightbox.kind === 'audio' && (
           <audio
             src={lightbox.url}

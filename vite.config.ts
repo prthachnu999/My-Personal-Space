@@ -45,6 +45,9 @@ function offlinePrecachePlugin(): Plugin {
 export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss(), offlinePrecachePlugin()],
+  optimizeDeps: {
+    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
+  },
   build: {
     target: 'es2022',
     sourcemap: false,

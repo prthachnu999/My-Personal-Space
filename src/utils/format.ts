@@ -1,3 +1,5 @@
+import { isVideoFile } from './videoCompress';
+
 export function formatBytes(bytes: number): string {
   if (!bytes || bytes <= 0) return '0 B';
   const k = 1024;
@@ -49,7 +51,7 @@ export function inferBestModuleForFiles(files: File[]): 'media' | 'watermark' | 
   const exts = files.map((f) => getExtension(f.name));
   if (
     exts.some((e) => ['heic', 'heif', 'pdf', 'zip', 'docx', 'pptx', 'xlsx'].includes(e)) ||
-    files.some((f) => f.type.startsWith('video/'))
+    files.some((f) => isVideoFile(f))
   ) {
     return 'media';
   }
