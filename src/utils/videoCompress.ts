@@ -57,6 +57,7 @@ function compressWithMediaRecorder(
     let settled = false;
 
     const cleanup = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (drawTimer !== null) window.clearInterval(drawTimer);
       if (stallTimer !== null) window.clearInterval(stallTimer);
       if (metaTimer !== null) window.clearTimeout(metaTimer);
@@ -84,10 +85,32 @@ function compressWithMediaRecorder(
       reject(new Error(reason));
     };
 
+    const onVisibilityChange = () => {
+      if (settled) return;
+      if (document.visibilityState === 'hidden') {
+        try {
+          if (rec && rec.state === 'recording') rec.pause();
+          if (!video.paused && !video.ended) video.pause();
+        } catch {
+          // ignore
+        }
+      } else {
+        try {
+          if (rec && rec.state === 'paused') rec.resume();
+          if (video.paused && !video.ended) {
+            void video.play().catch(() => {});
+          }
+        } catch {
+          // ignore
+        }
+      }
+    };
+
     const onAbort = () => fail('USER_ABORT');
     signal.addEventListener('abort', onAbort, { once: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
-    metaTimer = window.setTimeout(() => fail('FALLBACK_FFMPEG'), 6000);
+    metaTimer = window.setTimeout(() => fail('FALLBACK_FFMPEG'), 15000);
     video.onerror = () => fail('FALLBACK_FFMPEG');
 
     video.onloadedmetadata = async () => {
@@ -153,10 +176,10 @@ function compressWithMediaRecorder(
       let lastTime = -1;
       let stalledSeconds = 0;
       stallTimer = window.setInterval(() => {
-        if (video.ended) return;
+        if (video.ended || document.visibilityState === 'hidden' || video.paused) return;
         if (Math.abs(video.currentTime - lastTime) < 0.05) {
           stalledSeconds += 1;
-          if (stalledSeconds >= 8) fail('FALLBACK_FFMPEG');
+          if (stalledSeconds >= 10) fail('FALLBACK_FFMPEG');
         } else {
           lastTime = video.currentTime;
           stalledSeconds = 0;
@@ -234,11 +257,17 @@ async function compressWithFfmpeg(
   const ffmpeg = await getFfmpeg((msg) => onProgress(2, msg));
   if (signal.aborted) throw new Error('ยกเลิกการบีบอัดโดยผู้ใช้');
 
-  const { fetchFile } = await import('@ffmpeg/util');
+  const [{ FFFSType }, { fetchFile }] = await Promise.all([
+    import('@ffmpeg/ffmpeg'),
+    import('@ffmpeg/util'),
+  ]);
   const rawExt = file.name.split('.').pop()?.toLowerCase() || '';
   const safeExt = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'mp4';
-  const inputName = `in_${Date.now()}.${safeExt}`;
+  const mountDir = `/in_${Date.now()}`;
+  const fallbackInputName = `in_${Date.now()}.${safeExt}`;
   const outputName = `out_${Date.now()}.mp4`;
+  let inputPath = fallbackInputName;
+  let mounted = false;
 
   const onAbort = () => {
     try {
@@ -257,8 +286,15 @@ async function compressWithFfmpeg(
   ffmpeg.on('progress', progressHandler);
 
   try {
-    onProgress(4, 'กำลังอ่านไฟล์เข้า FFmpeg...');
-    await ffmpeg.writeFile(inputName, await fetchFile(file));
+    onProgress(4, 'กำลังเตรียมไฟล์เข้า FFmpeg...');
+    try {
+      await ffmpeg.createDir(mountDir);
+      await ffmpeg.mount(FFFSType.WORKERFS, { files: [file] }, mountDir);
+      mounted = true;
+      inputPath = `${mountDir}/${file.name}`;
+    } catch {
+      await ffmpeg.writeFile(fallbackInputName, await fetchFile(file));
+    }
 
     const vf =
       maxH > 0
@@ -271,13 +307,13 @@ async function compressWithFfmpeg(
     onProgress(6, 'กำลังบีบอัดวิดีโอด้วย FFmpeg...');
     const exitCode = await ffmpeg.exec([
       '-i',
-      inputName,
+      inputPath,
       '-vf',
       vf,
       '-c:v',
       'libx264',
       '-preset',
-      'veryfast',
+      'ultrafast',
       '-pix_fmt',
       'yuv420p',
       '-b:v',
@@ -312,10 +348,23 @@ async function compressWithFfmpeg(
   } finally {
     signal.removeEventListener('abort', onAbort);
     ffmpeg.off('progress', progressHandler);
-    try {
-      await ffmpeg.deleteFile(inputName);
-    } catch {
-      // ignore
+    if (mounted) {
+      try {
+        await ffmpeg.unmount(mountDir);
+      } catch {
+        // ignore
+      }
+      try {
+        await ffmpeg.deleteDir(mountDir);
+      } catch {
+        // ignore
+      }
+    } else {
+      try {
+        await ffmpeg.deleteFile(fallbackInputName);
+      } catch {
+        // ignore
+      }
     }
     try {
       await ffmpeg.deleteFile(outputName);

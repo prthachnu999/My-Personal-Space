@@ -138,7 +138,8 @@ export const MediaForgeModule: React.FC = () => {
   const [tab, setTab] = useState<ForgeTab>('convert');
   const [items, setItems] = useState<MediaQueueItem[]>([]);
   const [sortBy, setSortBy] = useState('import');
-  const [busy, setBusy] = useState(false);
+  const [busyMode, setBusyMode] = useState<'idle' | 'convert' | 'compress'>('idle');
+  const busy = busyMode !== 'idle';
 
   // Convert settings
   const [convOutputs, setConvOutputs] = useState<OutEntry[]>([]);
@@ -368,7 +369,7 @@ export const MediaForgeModule: React.FC = () => {
       notify('โหมดแปลงไฟล์ต้องการไฟล์รูปภาพ (หรือแตกจาก PDF/ZIP/HEIC)', 'warning');
       return;
     }
-    setBusy(true);
+    setBusyMode('convert');
     const taskId = startTask(`กำลังแปลงไฟล์เป็น ${convFormat.toUpperCase()}`, 'media');
     const results: OutEntry[] = [];
     const q = convQuality / 100;
@@ -468,7 +469,7 @@ export const MediaForgeModule: React.FC = () => {
       finishTask(taskId, 'error', (e as Error).message);
       notify('เกิดข้อผิดพลาดในการแปลงไฟล์', 'error');
     } finally {
-      setBusy(false);
+      setBusyMode('idle');
     }
   };
 
@@ -498,7 +499,7 @@ export const MediaForgeModule: React.FC = () => {
 
   const runCompress = async () => {
     if (!items.length) return;
-    setBusy(true);
+    setBusyMode('compress');
     setCmpBundleOutput(null);
     const controller = new AbortController();
     abortRef.current = controller;
@@ -684,7 +685,7 @@ export const MediaForgeModule: React.FC = () => {
       finishTask(taskId, 'done', `บีบอัดเสร็จ ${okCount} ไฟล์`);
       notify(`บีบอัดเสร็จ ${okCount} ไฟล์`, 'success');
     }
-    setBusy(false);
+    setBusyMode('idle');
   };
 
   const doneCompressed = items.filter((i) => i.status === 'done' && i.outBlob && i.outName);
@@ -938,7 +939,12 @@ export const MediaForgeModule: React.FC = () => {
                 disabled={!imageItems.length || busy}
                 className="studio-btn studio-btn-primary w-full py-2.5 text-xs"
               >
-                <Play size={14} /> {busy ? 'กำลังแปลงไฟล์...' : `เริ่มแปลงไฟล์ (${imageItems.length})`}
+                <Play size={14} />{' '}
+                {busyMode === 'convert'
+                  ? 'กำลังแปลงไฟล์...'
+                  : busyMode === 'compress'
+                  ? 'กำลังบีบอัดคิวอยู่...'
+                  : `เริ่มแปลงไฟล์ (${imageItems.length})`}
               </button>
             </div>
           ) : (
@@ -1068,9 +1074,14 @@ export const MediaForgeModule: React.FC = () => {
                   disabled={!items.length || busy}
                   className="studio-btn studio-btn-primary flex-1 py-2.5 text-xs"
                 >
-                  <Play size={14} /> {busy ? 'กำลังบีบอัด...' : `เริ่มบีบอัดทั้งหมด (${items.length})`}
+                  <Play size={14} />{' '}
+                  {busyMode === 'compress'
+                    ? 'กำลังบีบอัด...'
+                    : busyMode === 'convert'
+                    ? 'กำลังแปลงคิวอยู่...'
+                    : `เริ่มบีบอัดทั้งหมด (${items.length})`}
                 </button>
-                {busy && (
+                {busyMode === 'compress' && (
                   <button
                     onClick={() => {
                       abortRef.current?.abort();
