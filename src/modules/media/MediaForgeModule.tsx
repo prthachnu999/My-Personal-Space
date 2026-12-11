@@ -171,6 +171,7 @@ export const MediaForgeModule: React.FC = () => {
 
   const [tab, setTab] = useState<ForgeTab>('convert');
   const [items, setItems] = useState<MediaQueueItem[]>([]);
+  const [imageEstimates, setImageEstimates] = useState<Record<string, { size?: number; loading: boolean; error?: boolean }>>({});
   const [sortBy, setSortBy] = useState('import');
   const [busyMode, setBusyMode] = useState<'idle' | 'convert' | 'compress'>('idle');
   const busy = busyMode !== 'idle';
@@ -390,9 +391,47 @@ export const MediaForgeModule: React.FC = () => {
 
   // --- CONVERT ENGINE ---
   const imageItems = items.filter((i) => i.kind === 'image');
+  const imageEstimateItems = imageItems.filter((item) => item.status === 'idle' || item.status === 'error');
   const videoItems = items.filter((i) => i.kind === 'video');
   const audioItems = items.filter((i) => i.kind === 'audio');
   const convertibleCount = imageItems.length + videoItems.length + audioItems.length;
+  const imageEstimateKey = imageEstimateItems.map((item) => item.id).join('|');
+
+  useEffect(() => {
+    if (tab !== 'compress' || busyMode !== 'idle' || imageEstimateItems.length === 0) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setImageEstimates((prev) => {
+        const next = { ...prev };
+        imageEstimateItems.forEach((item) => (next[item.id] = { loading: true }));
+        return next;
+      });
+      for (const item of imageEstimateItems) {
+        if (!active) break;
+        try {
+          const estimate = await compressImageBlob(
+            item.file,
+            cmpQuality,
+            cmpResize,
+            cmpFormat,
+            preset === 'target' ? targetKb : undefined
+          );
+          if (!active) break;
+          if (active) {
+            setImageEstimates((prev) => ({ ...prev, [item.id]: { size: estimate.blob.size, loading: false } }));
+          }
+        } catch {
+          if (active) setImageEstimates((prev) => ({ ...prev, [item.id]: { loading: false, error: true } }));
+        }
+      }
+    }, 200);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+    // imageEstimateKey is a stable summary; settings changes rerun estimates without restarting on progress updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, busyMode, imageEstimateKey, cmpQuality, cmpResize, cmpFormat, preset, targetKb]);
 
   const renderConvertCanvas = async (item: MediaQueueItem): Promise<HTMLCanvasElement> => {
     const img = await loadImageFromBlob(item.file);
@@ -875,47 +914,7 @@ export const MediaForgeModule: React.FC = () => {
   const hasVideo = items.some((i) => i.kind === 'video');
   const hasAudio = items.some((i) => i.kind === 'audio');
   const estimateByBitrate = (duration: number, bitrateBps: number) =>
-    Math.ceil((duration * bitrateBps * 1.01) / 8 + 16 * 1024);
-  const audioEstimateItems = items.filter((i) => i.kind === 'audio');
-  const videoEstimateItems = items.filter((i) => i.kind === 'video');
-  const audioEstimateReady = audioEstimateItems.every((i) => Number.isFinite(i.duration) && (i.duration || 0) > 0);
-  const videoEstimateReady = videoEstimateItems.every((i) => Number.isFinite(i.duration) && (i.duration || 0) > 0);
-  const estimatedAudioBytes = audioEstimateItems.reduce(
-    (total, item) => total + estimateByBitrate(item.duration || 0, audCmpBitrate * 1000),
-    0
-  );
-  const originalAudioBytes = audioEstimateItems.reduce((total, item) => total + item.file.size, 0);
-  const estimatedVideoBytes = videoEstimateItems.reduce(
-    (total, item) => total + estimateByBitrate(item.duration || 0, vidBitrate + 128000),
-    0
-  );
-  const originalVideoBytes = videoEstimateItems.reduce((total, item) => total + item.file.size, 0);
-  const renderSizeEstimate = (
-    estimateItems: MediaQueueItem[],
-    ready: boolean,
-    estimatedBytes: number,
-    originalBytes: number,
-    label: string,
-    settings: string
-  ) => {
-    if (!ready) {
-      return estimateItems.some((item) => item.durationLoading)
-        ? `กำลังอ่านความยาว${label}เพื่อคำนวณขนาด...`
-        : `อ่านความยาว${label}ไม่ได้ จึงคำนวณขนาดล่วงหน้าไม่ได้`;
-    }
-    const percent = originalBytes > 0 ? Math.abs(Math.round((1 - estimatedBytes / originalBytes) * 100)) : 0;
-    const change = estimatedBytes <= originalBytes ? 'ลดลง' : 'อาจเพิ่มขึ้น';
-    return (
-      <>
-        คาดว่าหลังบีบอัดเหลือประมาณ{' '}
-        <span className="font-semibold text-amber-300">{formatBytes(estimatedBytes)}</span>
-        {' '}จาก {formatBytes(originalBytes)} ({change}ประมาณ {percent}%)
-        <div className="text-[10px] text-[var(--text-muted)]">
-          คำนวณจากความยาว{label}และ {settings} • ขนาดจริงอาจต่างเล็กน้อย
-        </div>
-      </>
-    );
-  };
+    Math.ceil((duration * bitrateBps) / 8 + 16 * 1024);
   const showImageCompress = imageItems.length > 0 || (!hasVideo && !hasAudio);
 
   return (
@@ -1373,9 +1372,6 @@ export const MediaForgeModule: React.FC = () => {
                       ]}
                     />
                   </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
-                    {renderSizeEstimate(audioEstimateItems, audioEstimateReady, estimatedAudioBytes, originalAudioBytes, 'เสียง', `${audCmpBitrate} Kbps`)}
-                  </div>
                 </div>
               )}
 
@@ -1404,9 +1400,6 @@ export const MediaForgeModule: React.FC = () => {
                         { value: '2500000', label: '2.5 Mbps' },
                       ]}
                     />
-                  </div>
-                  <div className="text-[11px] text-[var(--text-secondary)]">
-                    {renderSizeEstimate(videoEstimateItems, videoEstimateReady, estimatedVideoBytes, originalVideoBytes, 'วิดีโอ', `${(vidBitrate / 1000000).toFixed(1)} Mbps + เสียง 128 Kbps`)}
                   </div>
                 </div>
               )}
@@ -1620,6 +1613,27 @@ export const MediaForgeModule: React.FC = () => {
                     item.outBlob && item.file.size > 0
                       ? Math.round(((item.file.size - item.outBlob.size) / item.file.size) * 100)
                       : 0;
+                  const imageEstimate = imageEstimates[item.id];
+                  const estimatedSize =
+                    tab !== 'compress' || item.status === 'done'
+                      ? undefined
+                      : item.kind === 'image'
+                      ? imageEstimate?.size
+                      : item.kind === 'audio' && item.duration
+                      ? estimateByBitrate(item.duration, audCmpBitrate * 1000)
+                      : item.kind === 'video' && item.duration
+                      ? estimateByBitrate(item.duration, vidBitrate + 128000)
+                      : undefined;
+                  const estimateLoading =
+                    tab === 'compress' && item.status !== 'done' &&
+                    (item.kind === 'image' ? !imageEstimate || imageEstimate.loading : item.durationLoading);
+                  const estimateUnavailable =
+                    tab === 'compress' && item.status !== 'done' &&
+                    ((item.kind === 'image' && imageEstimate?.error) ||
+                      ((item.kind === 'audio' || item.kind === 'video') && !item.durationLoading && !item.duration));
+                  const estimatePct = estimatedSize && item.file.size
+                    ? Math.round(((item.file.size - estimatedSize) / item.file.size) * 100)
+                    : 0;
                   return (
                     <div key={item.id} className="studio-elevated p-2.5 space-y-2">
                       <div className="flex items-center justify-between gap-3">
@@ -1707,6 +1721,16 @@ export const MediaForgeModule: React.FC = () => {
                                   </span>
                                 </>
                               )}
+                              {estimatedSize && item.status !== 'done' && (
+                                <span
+                                  className="text-teal-400 font-semibold"
+                                  title="ขนาดโดยประมาณหลังบีบอัด อาจต่างจากผลจริง"
+                                >
+                                  {' → ~'}{formatBytes(estimatedSize)} ({estimatePct >= 0 ? `−${estimatePct}%` : `+${Math.abs(estimatePct)}%`})
+                                </span>
+                              )}
+                              {estimateLoading && <span className="text-[var(--text-muted)]">{' → กำลังคำนวณ...'}</span>}
+                              {estimateUnavailable && <span className="text-[var(--text-muted)]">{' → ประเมินไม่ได้'}</span>}
                             </div>
                             {item.status === 'error' && item.statusMsg && (
                               <div className="text-[11px] text-red-400 flex items-center gap-1 mt-0.5">
