@@ -149,7 +149,7 @@ async function compressImageBlob(
   if (targetKb && targetKb > 0) {
     let lo = 0.1;
     let hi = 0.95;
-    let best = await encode(0.6);
+    let best = await encode(0.1);
     for (let step = 0; step < 6; step++) {
       const mid = (lo + hi) / 2;
       const candidate = await encode(mid);
@@ -699,6 +699,10 @@ export const MediaForgeModule: React.FC = () => {
 
   const runCompress = async () => {
     if (!items.length) return;
+    if (preset === 'target' && targetBelowMinimum) {
+      notify(`ไฟล์นี้ต้องตั้งเป้าอย่างน้อย ${(minTargetSizeKb / 1024).toFixed(2)} MB`, 'warning');
+      return;
+    }
     setBusyMode('compress');
     setCmpBundleOutput(null);
     const controller = new AbortController();
@@ -940,10 +944,23 @@ export const MediaForgeModule: React.FC = () => {
   const hasAudio = items.some((i) => i.kind === 'audio');
   const estimateByBitrate = (duration: number, bitrateBps: number) =>
     Math.ceil((duration * bitrateBps) / 8 + 16 * 1024);
-  const maxTargetSizeKb = Math.max(10 * 1024, ...items.map((item) => Math.ceil(item.file.size / 1024)));
   const targetMediaItems = items.filter((item) => item.kind === 'audio' || item.kind === 'video');
+  const minTargetSizeKb = targetMediaItems.reduce((minimum, item) => {
+    if (!item.duration) return Math.max(minimum, 30);
+    const minimumBitrate = item.kind === 'audio' ? 32000 : 228000;
+    return Math.max(minimum, Math.ceil(estimateByBitrate(item.duration, minimumBitrate) / 1024));
+  }, 30);
+  const maxTargetSizeKb = items.reduce(
+    (maximum, item) => Math.max(maximum, Math.ceil(item.file.size / 1024)),
+    Math.max(10 * 1024, minTargetSizeKb)
+  );
   const targetDurationPending = targetMediaItems.some((item) => item.durationLoading);
   const targetDurationUnavailable = targetMediaItems.some((item) => !item.durationLoading && !item.duration);
+  const targetBelowMinimum = preset === 'target' && targetKb < minTargetSizeKb;
+
+  useEffect(() => {
+    if (preset === 'target') setTargetKb((current) => Math.max(current, minTargetSizeKb));
+  }, [preset, minTargetSizeKb]);
   const showImageCompress = imageItems.length > 0 || (!hasVideo && !hasAudio);
 
   return (
@@ -1315,13 +1332,13 @@ export const MediaForgeModule: React.FC = () => {
                   </label>
                   <input
                     type="number"
-                    min={0.03}
+                    min={(minTargetSizeKb / 1024).toFixed(2)}
                     max={(maxTargetSizeKb / 1024).toFixed(2)}
                     step={0.01}
                     value={(targetKb / 1024).toFixed(2)}
                     onChange={(e) => {
-                      const valueMb = Number(e.target.value) || 0.03;
-                      setTargetKb(Math.max(30, Math.min(maxTargetSizeKb, Math.round(valueMb * 1024))));
+                      const valueMb = Number(e.target.value) || minTargetSizeKb / 1024;
+                      setTargetKb(Math.max(minTargetSizeKb, Math.min(maxTargetSizeKb, Math.round(valueMb * 1024))));
                     }}
                     className="studio-input font-mono-code"
                   />
@@ -1331,7 +1348,7 @@ export const MediaForgeModule: React.FC = () => {
                         ? 'กำลังอ่านความยาวไฟล์เพื่อคำนวณ bitrate...'
                         : targetDurationUnavailable
                         ? 'อ่านความยาวไฟล์ไม่ได้ จึงใช้ขนาดเป้าหมายกับเสียง/วิดีโอไม่ได้'
-                        : 'เสียงและวิดีโอจะปรับ bitrate อัตโนมัติ ขนาดเป้าหมายต่อไฟล์; เป้าที่ต่ำเกินไปอาจทำไม่ได้จริง'}
+                        : `เสียงและวิดีโอปรับ bitrate อัตโนมัติ; ขนาดต่ำสุดจาก bitrate คือ ${(minTargetSizeKb / 1024).toFixed(2)} MB`}
                     </p>
                   )}
                 </div>
@@ -1462,7 +1479,7 @@ export const MediaForgeModule: React.FC = () => {
               <div className="flex gap-2">
                 <button
                   onClick={runCompress}
-                  disabled={!items.length || busy || (preset === 'target' && (targetDurationPending || targetDurationUnavailable))}
+                  disabled={!items.length || busy || (preset === 'target' && (targetDurationPending || targetDurationUnavailable || targetBelowMinimum))}
                   className="studio-btn studio-btn-primary flex-1 py-2.5 text-xs"
                 >
                   <Play size={14} />{' '}
@@ -1689,6 +1706,8 @@ export const MediaForgeModule: React.FC = () => {
                   const estimatePct = estimatedSize && item.file.size
                     ? Math.round(((item.file.size - estimatedSize) / item.file.size) * 100)
                     : 0;
+                  const imageTargetMissed =
+                    preset === 'target' && item.kind === 'image' && estimatedSize !== undefined && estimatedSize > targetKb * 1024;
                   return (
                     <div key={item.id} className="studio-elevated p-2.5 space-y-2">
                       <div className="flex items-center justify-between gap-3">
@@ -1786,6 +1805,11 @@ export const MediaForgeModule: React.FC = () => {
                               )}
                               {estimateLoading && <span className="text-[var(--text-muted)]">{' → กำลังคำนวณ...'}</span>}
                               {estimateUnavailable && <span className="text-[var(--text-muted)]">{' → ประเมินไม่ได้'}</span>}
+                              {imageTargetMissed && (
+                                <span className="text-amber-400" title="ถึงคุณภาพขั้นต่ำแล้ว แต่ยังใหญ่กว่าเป้าหมาย">
+                                  {' • ต่ำสุดที่บีบได้'}
+                                </span>
+                              )}
                             </div>
                             {item.status === 'error' && item.statusMsg && (
                               <div className="text-[11px] text-red-400 flex items-center gap-1 mt-0.5">
