@@ -20,9 +20,12 @@ export function isAudioFile(file: File): boolean {
 
 function fmtSec(sec: number): string {
   if (!isFinite(sec) || sec < 0) return '00:00';
+  const h = Math.floor(sec / 3600);
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return h > 0
+    ? `${String(h).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
 function compressWithMediaRecorder(
@@ -576,22 +579,31 @@ export async function convertMediaWithFfmpeg(
   signal.addEventListener('abort', onAbort, { once: true });
 
   let lastPct = 5;
-  const startMs = Date.now();
+  let startMs = 0;
+  let progressSeen = false;
+  let lastMediaTime = '';
+  let elapsedTimer: number | null = null;
+  const reportProgress = () => {
+    if (!startMs) return;
+    const elapsedSec = (Date.now() - startMs) / 1000;
+    const progress = lastPct / 100;
+    const eta = progressSeen && progress > 0.02 && progress < 0.99
+      ? ` • จะเสร็จในอีกประมาณ ${fmtSec((elapsedSec * (1 - progress)) / progress)}`
+      : ' • กำลังประเมินเวลาที่เหลือ';
+    const media = lastMediaTime ? ` • ประมวลผลถึง ${lastMediaTime}` : '';
+    onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... ${lastPct}% • ใช้เวลา ${fmtSec(elapsedSec)}${eta}${media}`);
+  };
   const progressHandler = ({ progress }: { progress: number }) => {
     if (!isFinite(progress) || progress <= 0) return;
+    progressSeen = true;
     lastPct = Math.max(5, Math.min(99, Math.round(progress * 100)));
-    let eta = '';
-    if (progress > 0.02 && progress < 0.99) {
-      const elapsedSec = (Date.now() - startMs) / 1000;
-      const remSec = Math.max(0, Math.round((elapsedSec * (1 - progress)) / progress));
-      eta = ` • เหลืออีก ~${fmtSec(remSec)}`;
-    }
-    onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... ${lastPct}%${eta}`);
+    reportProgress();
   };
   const logHandler = ({ message }: { message: string }) => {
     const m = message.match(/time=(\d{2}:\d{2}:\d{2})/);
     if (m) {
-      onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... (${m[1]})`);
+      lastMediaTime = m[1];
+      reportProgress();
     }
   };
   ffmpeg.on('progress', progressHandler);
@@ -669,7 +681,9 @@ export async function convertMediaWithFfmpeg(
     }
 
     args.push('-y', outputName);
-    onProgress(6, `กำลังแปลงไฟล์เป็น ${targetFormat.toUpperCase()}...`);
+    onProgress(6, `กำลังแปลงไฟล์เป็น ${targetFormat.toUpperCase()}... ใช้เวลา 00:00 • กำลังประเมินเวลาที่เหลือ`);
+    startMs = Date.now();
+    elapsedTimer = window.setInterval(reportProgress, 1000);
     const exitCode = await ffmpeg.exec(args);
 
     if (signal.aborted) throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
@@ -690,6 +704,7 @@ export async function convertMediaWithFfmpeg(
     };
   } finally {
     signal.removeEventListener('abort', onAbort);
+    if (elapsedTimer !== null) window.clearInterval(elapsedTimer);
     ffmpeg.off('progress', progressHandler);
     ffmpeg.off('log', logHandler);
     if (mounted) {
