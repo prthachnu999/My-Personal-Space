@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { saveAs } from 'file-saver';
 import {
   Zap,
   Trash2,
@@ -524,7 +525,7 @@ export const RenamerModule: React.FC = () => {
                 <p className="text-xs mt-1">ลากไฟล์เข้ามาทางด้านซ้ายเพื่อดูตัวอย่างชื่อใหม่แบบเรียลไทม์</p>
               </div>
             ) : (
-              <table className="w-full text-left border-collapse">
+              <table className="w-full min-w-[460px] text-left border-collapse">
                 <thead>
                   <tr className="border-b border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] bg-[var(--bg-surface)]">
                     <th className="py-2.5 px-3 w-12">#</th>
@@ -563,6 +564,13 @@ export const RenamerModule: React.FC = () => {
                       </td>
                       <td className="py-2.5 px-3 text-right">
                         <div className="inline-flex items-center gap-1">
+                          <button
+                            onClick={() => saveAs(p.item.file, p.finalName)}
+                            title="ดาวน์โหลดไฟล์นี้"
+                            className="p-1 rounded hover:text-sky-400"
+                          >
+                            <Download size={13} />
+                          </button>
                           <button
                             onClick={() => moveItem(idx, -1)}
                             disabled={idx === 0}

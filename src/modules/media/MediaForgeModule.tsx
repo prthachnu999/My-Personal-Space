@@ -69,29 +69,6 @@ interface OutEntry {
 type ForgeTab = 'convert' | 'compress';
 type PresetId = 'max' | 'balanced' | 'high' | 'target';
 
-const VideoThumb: React.FC<{ url: string }> = ({ url }) => {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    setFailed(false);
-  }, [url]);
-  if (failed) return <Film size={18} />;
-  return (
-    <>
-      <video
-        src={`${url}#t=0.5`}
-        muted
-        playsInline
-        preload="metadata"
-        onError={() => setFailed(true)}
-        className="w-full h-full object-cover"
-      />
-      <span className="absolute inset-0 bg-black/30 flex items-center justify-center text-white">
-        <Play size={14} className="fill-white/90" />
-      </span>
-    </>
-  );
-};
-
 async function compressImageBlob(
   file: File,
   qualityPct: number,
@@ -1586,10 +1563,22 @@ export const MediaForgeModule: React.FC = () => {
                                   kind: 'video',
                                 })
                               }
-                              title="คลิกเพื่อเล่นวิดีโอตัวอย่าง"
-                              className="relative group w-12 h-12 rounded-lg overflow-hidden border border-[var(--border-subtle)] hover:border-red-400 bg-red-500/15 text-red-400 flex items-center justify-center shrink-0 cursor-pointer"
+                              title="คลิกเพื่อเปิดดูวิดีโอ"
+                              className="relative group w-12 h-12 rounded-lg overflow-hidden bg-red-500/15 text-red-400 border border-[var(--border-subtle)] hover:border-red-400 flex items-center justify-center shrink-0"
                             >
-                              <VideoThumb url={item.outUrl || item.origUrl} />
+                              <video
+                                src={`${item.outUrl || item.origUrl}#t=0.3`}
+                                muted
+                                playsInline
+                                preload="metadata"
+                                onError={(e) => {
+                                  (e.currentTarget as HTMLVideoElement).style.display = 'none';
+                                }}
+                                className="w-full h-full object-cover"
+                              />
+                              <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 p-0.5 text-red-300 pointer-events-none">
+                                <Film size={10} />
+                              </span>
                             </button>
                           ) : item.kind === 'audio' && item.origUrl ? (
                             <button

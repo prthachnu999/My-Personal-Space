@@ -287,24 +287,11 @@ async function compressWithFfmpeg(
   };
   signal.addEventListener('abort', onAbort, { once: true });
 
-  let lastTimeText = '';
-  let lastPct = 6;
   const progressHandler = ({ progress }: { progress: number }) => {
-    const valid = Number.isFinite(progress) && progress > 0 && progress <= 1;
-    if (valid) {
-      lastPct = Math.max(lastPct, Math.min(99, Math.round(progress * 100)));
-      onProgress(lastPct, `กำลังเข้ารหัส MP4 (H.264)... ${lastPct}%${lastTimeText ? ` (${lastTimeText})` : ''}`);
-    }
-  };
-  const logHandler = ({ message }: { message: string }) => {
-    const m = message.match(/time=(\d{2}:\d{2}:\d{2})/);
-    if (m && m[1] !== '00:00:00') {
-      lastTimeText = m[1];
-      onProgress(lastPct, `กำลังเข้ารหัส MP4 (H.264)... (${lastTimeText})`);
-    }
+    const pct = Math.max(5, Math.min(99, Math.round(progress * 100)));
+    onProgress(pct, `กำลังเข้ารหัส MP4 (H.264)... ${pct}%`);
   };
   ffmpeg.on('progress', progressHandler);
-  ffmpeg.on('log', logHandler);
 
   try {
     onProgress(4, 'กำลังเตรียมไฟล์เข้า FFmpeg...');
@@ -369,7 +356,6 @@ async function compressWithFfmpeg(
   } finally {
     signal.removeEventListener('abort', onAbort);
     ffmpeg.off('progress', progressHandler);
-    ffmpeg.off('log', logHandler);
     if (mounted) {
       try {
         await ffmpeg.unmount(mountDir);
@@ -440,17 +426,19 @@ export async function convertMediaWithFfmpeg(
 ): Promise<{ blob: Blob; ext: MediaConvertFormat }> {
   if (signal.aborted) throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
 
-  // Fast hardware-accelerated path when converting a playable video to MP4
+  // Fast hardware-accelerated path when converting playable video to MP4
   if (targetFormat === 'mp4' && isVideoFile(file)) {
     try {
-      const res = await compressWithMediaRecorder(file, maxH, bitrate, signal, onProgress);
-      return { blob: res.blob, ext: 'mp4' };
+      const fastRes = await compressWithMediaRecorder(file, maxH, bitrate, signal, onProgress);
+      return { blob: fastRes.blob, ext: 'mp4' };
     } catch (err) {
       const msg = (err as Error).message;
       if (msg === 'USER_ABORT' || signal.aborted) {
         throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
       }
-      if (msg !== 'FALLBACK_FFMPEG') throw err;
+      if (msg !== 'FALLBACK_FFMPEG') {
+        throw err;
+      }
     }
   }
 
@@ -480,23 +468,16 @@ export async function convertMediaWithFfmpeg(
   };
   signal.addEventListener('abort', onAbort, { once: true });
 
-  let lastTimeText = '';
-  let lastPct = 6;
+  let lastPct = 5;
   const progressHandler = ({ progress }: { progress: number }) => {
-    const valid = Number.isFinite(progress) && progress > 0 && progress <= 1;
-    if (valid) {
-      lastPct = Math.max(lastPct, Math.min(99, Math.round(progress * 100)));
-      onProgress(
-        lastPct,
-        `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... ${lastPct}%${lastTimeText ? ` (${lastTimeText})` : ''}`
-      );
-    }
+    if (!isFinite(progress) || progress <= 0) return;
+    lastPct = Math.max(5, Math.min(99, Math.round(progress * 100)));
+    onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... ${lastPct}%`);
   };
   const logHandler = ({ message }: { message: string }) => {
     const m = message.match(/time=(\d{2}:\d{2}:\d{2})/);
-    if (m && m[1] !== '00:00:00') {
-      lastTimeText = m[1];
-      onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... (${lastTimeText})`);
+    if (m) {
+      onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... (${m[1]})`);
     }
   };
   ffmpeg.on('progress', progressHandler);
