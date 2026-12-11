@@ -940,7 +940,7 @@ export const MediaForgeModule: React.FC = () => {
   const hasAudio = items.some((i) => i.kind === 'audio');
   const estimateByBitrate = (duration: number, bitrateBps: number) =>
     Math.ceil((duration * bitrateBps) / 8 + 16 * 1024);
-  const maxTargetSizeKb = Math.max(10000, ...items.map((item) => Math.ceil(item.file.size / 1024)));
+  const maxTargetSizeKb = Math.max(10 * 1024, ...items.map((item) => Math.ceil(item.file.size / 1024)));
   const targetMediaItems = items.filter((item) => item.kind === 'audio' || item.kind === 'video');
   const targetDurationPending = targetMediaItems.some((item) => item.durationLoading);
   const targetDurationUnavailable = targetMediaItems.some((item) => !item.durationLoading && !item.duration);
@@ -1311,14 +1311,18 @@ export const MediaForgeModule: React.FC = () => {
               {preset === 'target' && (showImageCompress || hasAudio || hasVideo) && (
                 <div className="studio-elevated p-3 space-y-1.5">
                   <label className="text-xs font-semibold text-teal-400">
-                    ขนาดเป้าหมายต่อไฟล์ (KB)
+                    ขนาดเป้าหมายต่อไฟล์ (MB)
                   </label>
                   <input
                     type="number"
-                    min={30}
-                    max={maxTargetSizeKb}
-                    value={targetKb}
-                    onChange={(e) => setTargetKb(Math.max(30, Math.min(maxTargetSizeKb, Number(e.target.value) || 30)))}
+                    min={0.03}
+                    max={(maxTargetSizeKb / 1024).toFixed(2)}
+                    step={0.01}
+                    value={(targetKb / 1024).toFixed(2)}
+                    onChange={(e) => {
+                      const valueMb = Number(e.target.value) || 0.03;
+                      setTargetKb(Math.max(30, Math.min(maxTargetSizeKb, Math.round(valueMb * 1024))));
+                    }}
                     className="studio-input font-mono-code"
                   />
                   {(hasAudio || hasVideo) && (
