@@ -121,6 +121,7 @@ export const StudioSelect: React.FC<StudioSelectProps> = ({
             width: coords.width,
             maxHeight: coords.maxHeight,
             WebkitOverflowScrolling: 'touch',
+            touchAction: 'pan-y',
           }}
           className={`z-[9999] p-1.5 rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)]/95 backdrop-blur-xl shadow-2xl overflow-y-auto overscroll-contain animate-pop ${
             coords.openUp ? 'origin-bottom' : 'origin-top'

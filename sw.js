@@ -1,60 +1,67 @@
-// เปลี่ยนชื่อเวอร์ชัน Cache เป็น v32 เพื่ออัปเดตระบบบีบอัดไฟล์ใหม่และการตั้งค่าเสียง
-const CACHE_NAME = 'personal-space-hub-v32-compressor';
+// เปลี่ยนชื่อเวอร์ชัน Cache เป็น v33 และใช้ Network-First เพื่อไม่ให้มือถือค้างหน้าเก่า
+const CACHE_NAME = 'personal-space-hub-v33-network-first';
 
 // รายชื่อไฟล์ที่ต้องการให้โหลดเก็บไว้ในเครื่อง
 const ASSETS = [
     './',
-    './index.html',              // หน้าหลัก
-    './System_Master.html',      // ระบบรวมศูนย์เวอร์ชันใหม่
-    './kiritopull.js',           // ไฟล์โหลด Bookmarklet
-    './manifest.json',
-    './คิรโตะธีมดำ.jpg',          // รูปไอคอน 1
-    './คิริโตะ.jpg',              // รูปไอคอน 2
-    './คิริโตะแดง.jpg',           // รูปไอคอน 3
-    
-    // External Libraries (CDN) - สำคัญสำหรับการใช้งาน Offline
-    'https://cdn.tailwindcss.com',
-    'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/FileSaver.js/2.0.5/FileSaver.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css',
-    'https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Sarabun:wght@300;400;600&display=swap',
-    'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js',
-    'https://unpkg.com/docx@7.1.0/build/index.js'
+    './index.html',
+    './manifest.json'
 ];
 
-// 1. ติดตั้ง Service Worker
+// 1. ติดตั้ง Service Worker และเปิดใช้งานทันที
 self.addEventListener('install', (e) => {
-    console.log('[Service Worker] Installed');
+    self.skipWaiting();
     e.waitUntil(
         caches.open(CACHE_NAME).then((cache) => {
-            console.log('[Service Worker] Caching all assets');
-            return cache.addAll(ASSETS);
+            return cache.addAll(ASSETS).catch(() => {});
         })
     );
 });
 
-// 2. ควบคุมการดึงข้อมูล (Cache First)
+// 2. ควบคุมการดึงข้อมูล: Network-First สำหรับหน้าเว็บและโค้ดแอป (ใช้ Cache เมื่อออฟไลน์)
 self.addEventListener('fetch', (e) => {
+    if (e.request.method !== 'GET') return;
+    const url = new URL(e.request.url);
+    if (url.origin !== self.location.origin) return;
+
+    // ไฟล์ WASM ขนาดใหญ่ใช้ Cache-First เพื่อความเร็ว
+    if (url.pathname.endsWith('.wasm')) {
+        e.respondWith(
+            caches.match(e.request).then((cached) => {
+                return cached || fetch(e.request).then((res) => {
+                    const copy = res.clone();
+                    caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
+                    return res;
+                });
+            })
+        );
+        return;
+    }
+
     e.respondWith(
-        caches.match(e.request).then((response) => {
-            return response || fetch(e.request).catch(() => {
-                console.log('Offline: Cannot load ' + e.request.url);
-            });
-        })
+        fetch(e.request)
+            .then((res) => {
+                if (res && res.status === 200) {
+                    const copy = res.clone();
+                    caches.open(CACHE_NAME).then((c) => c.put(e.request, copy));
+                }
+                return res;
+            })
+            .catch(() => caches.match(e.request))
     );
 });
 
-// 3. ลบ Cache เวอร์ชันเก่าทิ้ง
+// 3. ลบ Cache เวอร์ชันเก่าทิ้งทั้งหมดและยึดการควบคุมทันที
 self.addEventListener('activate', (e) => {
     e.waitUntil(
         caches.keys().then((keyList) => {
-            return Promise.all(keyList.map((key) => {
-                if (key !== CACHE_NAME) {
-                    console.log('[Service Worker] Removing old cache', key);
-                    return caches.delete(key);
-                }
-            }));
-        })
+            return Promise.all(
+                keyList.map((key) => {
+                    if (key !== CACHE_NAME) {
+                        return caches.delete(key);
+                    }
+                })
+            );
+        }).then(() => self.clients.claim())
     );
 });
