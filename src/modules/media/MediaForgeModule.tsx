@@ -22,6 +22,7 @@ import {
   Eye,
   ZoomIn,
   Film,
+  Music,
   FileIcon,
 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
@@ -32,13 +33,20 @@ import { StudioSelect } from '../../components/StudioSelect';
 import { SlidingTabs } from '../../components/SlidingTabs';
 import { formatBytes, getBaseName, loadImageFromBlob, todayStamp, uid } from '../../utils/format';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
-import { compressVideoBlob, isVideoFile } from '../../utils/videoCompress';
+import {
+  AudioConvertFormat,
+  compressVideoBlob,
+  convertMediaWithFfmpeg,
+  isAudioFile,
+  isVideoFile,
+  VideoConvertFormat,
+} from '../../utils/videoCompress';
 
 interface MediaQueueItem {
   id: string;
   name: string;
   file: File;
-  kind: 'image' | 'video' | 'other';
+  kind: 'image' | 'video' | 'audio' | 'other';
   sourceTag: string;
   origUrl?: string;
   width?: number;
@@ -152,6 +160,10 @@ export const MediaForgeModule: React.FC = () => {
   const [convFilter, setConvFilter] = useState<'none' | 'grayscale' | 'sepia' | 'invert' | 'contrast'>('none');
   const [mergePdf, setMergePdf] = useState(true);
   const [prefix, setPrefix] = useState('');
+  const [vidConvFormat, setVidConvFormat] = useState<VideoConvertFormat>('mp4');
+  const [vidConvHeight, setVidConvHeight] = useState(0);
+  const [vidConvBitrate, setVidConvBitrate] = useState(1800000);
+  const [audConvFormat, setAudConvFormat] = useState<AudioConvertFormat>('mp3');
 
   // Compress settings
   const [preset, setPreset] = useState<PresetId>('balanced');
@@ -268,6 +280,16 @@ export const MediaForgeModule: React.FC = () => {
           origUrl: URL.createObjectURL(f),
           status: 'idle',
         });
+      } else if (isAudioFile(f)) {
+        added.push({
+          id: uid('mf'),
+          name: f.name,
+          file: f,
+          kind: 'audio',
+          sourceTag: 'AUDIO',
+          origUrl: URL.createObjectURL(f),
+          status: 'idle',
+        });
       } else {
         added.push({
           id: uid('mf'),
@@ -283,7 +305,7 @@ export const MediaForgeModule: React.FC = () => {
     if (added.length) {
       setItems((prev) => [...prev, ...added]);
       setConvOutputs([]);
-      if (sawVideo) setTab('compress');
+      if (sawVideo && tab !== 'convert') setTab('compress');
       finishTask(taskId, 'done', `นำเข้า ${added.length} รายการ`);
       notify(`นำเข้า ${added.length} รายการเข้า Media Forge แล้ว`, 'success');
     } else {
@@ -329,6 +351,9 @@ export const MediaForgeModule: React.FC = () => {
 
   // --- CONVERT ENGINE ---
   const imageItems = items.filter((i) => i.kind === 'image');
+  const videoItems = items.filter((i) => i.kind === 'video');
+  const audioItems = items.filter((i) => i.kind === 'audio');
+  const convertibleCount = imageItems.length + videoItems.length + audioItems.length;
 
   const renderConvertCanvas = async (item: MediaQueueItem): Promise<HTMLCanvasElement> => {
     const img = await loadImageFromBlob(item.file);
@@ -365,110 +390,180 @@ export const MediaForgeModule: React.FC = () => {
   };
 
   const runConvert = async () => {
-    if (!imageItems.length) {
-      notify('โหมดแปลงไฟล์ต้องการไฟล์รูปภาพ (หรือแตกจาก PDF/ZIP/HEIC)', 'warning');
+    if (!convertibleCount) {
+      notify('โหมดแปลงไฟล์ต้องการไฟล์รูปภาพ วิดีโอ เสียง หรือแตกจาก PDF/ZIP/HEIC', 'warning');
       return;
     }
     setBusyMode('convert');
-    const taskId = startTask(`กำลังแปลงไฟล์เป็น ${convFormat.toUpperCase()}`, 'media');
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const taskId = startTask('กำลังแปลงไฟล์ในคิว', 'media');
     const results: OutEntry[] = [];
     const q = convQuality / 100;
 
     try {
-      if (convFormat === 'pdf' && mergePdf) {
-        const pdf = new jsPDF({ unit: 'px', compress: true });
-        for (let i = 0; i < imageItems.length; i++) {
-          const c = await renderConvertCanvas(imageItems[i]);
-          if (i === 0) pdf.deletePage(1);
-          pdf.addPage([c.width, c.height], c.width > c.height ? 'l' : 'p');
-          pdf.addImage(c.toDataURL('image/jpeg', q), 'JPEG', 0, 0, c.width, c.height);
-          updateTask(taskId, { progress: Math.round(((i + 1) / imageItems.length) * 95) });
-        }
-        results.push({ name: `${prefix || 'MediaForge_'}${todayStamp()}.pdf`, blob: pdf.output('blob') });
-      } else if (convFormat === 'pptx') {
-        const pptx = new PptxGenJS();
-        pptx.layout = 'LAYOUT_16x9';
-        for (let i = 0; i < imageItems.length; i++) {
-          const c = await renderConvertCanvas(imageItems[i]);
-          pptx.addSlide().addImage({
-            data: c.toDataURL('image/jpeg', q),
-            x: 0.2,
-            y: 0.2,
-            w: 9.6,
-            h: 5.2,
-            sizing: { type: 'contain', w: 9.6, h: 5.2 },
-          });
-          updateTask(taskId, { progress: Math.round(((i + 1) / imageItems.length) * 90) });
-        }
-        results.push({
-          name: `${prefix || 'Slides_'}${todayStamp()}.pptx`,
-          blob: (await pptx.write({ outputType: 'blob' })) as Blob,
-        });
-      } else if (convFormat === 'docx') {
-        const children: Paragraph[] = [];
-        for (let i = 0; i < imageItems.length; i++) {
-          const c = await renderConvertCanvas(imageItems[i]);
-          const blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/jpeg', q));
-          const buf = new Uint8Array(await blob.arrayBuffer());
-          const maxW = 560;
-          children.push(
-            new Paragraph({
-              children: [
-                new ImageRun({
-                  data: buf,
-                  transformation: { width: maxW, height: Math.round(maxW * (c.height / (c.width || 1))) },
-                }),
-              ],
-            })
-          );
-          updateTask(taskId, { progress: Math.round(((i + 1) / imageItems.length) * 90) });
-        }
-        results.push({
-          name: `${prefix || 'Document_'}${todayStamp()}.docx`,
-          blob: await Packer.toBlob(new Document({ sections: [{ children }] })),
-        });
-      } else {
-        for (let i = 0; i < imageItems.length; i++) {
-          const item = imageItems[i];
-          const c = await renderConvertCanvas(item);
-          const base = `${prefix}${getBaseName(item.name)}`;
-          if (convFormat === 'base64') {
-            results.push({ name: `${base}.txt`, blob: new Blob([c.toDataURL('image/webp', q)], { type: 'text/plain' }) });
-          } else if (convFormat === 'pdf') {
-            const pdf = new jsPDF({
-              unit: 'px',
-              format: [c.width, c.height],
-              orientation: c.width > c.height ? 'l' : 'p',
-            });
+      if (imageItems.length > 0) {
+        if (convFormat === 'pdf' && mergePdf) {
+          const pdf = new jsPDF({ unit: 'px', compress: true });
+          for (let i = 0; i < imageItems.length; i++) {
+            const c = await renderConvertCanvas(imageItems[i]);
+            if (i === 0) pdf.deletePage(1);
+            pdf.addPage([c.width, c.height], c.width > c.height ? 'l' : 'p');
             pdf.addImage(c.toDataURL('image/jpeg', q), 'JPEG', 0, 0, c.width, c.height);
-            results.push({ name: `${base}.pdf`, blob: pdf.output('blob') });
-          } else {
-            const mime =
-              convFormat === 'jpeg'
-                ? 'image/jpeg'
-                : convFormat === 'png' || convFormat === 'favicon'
-                ? 'image/png'
-                : convFormat === 'avif'
-                ? 'image/avif'
-                : 'image/webp';
-            let ext = convFormat === 'jpeg' ? 'jpg' : convFormat === 'favicon' ? 'ico' : convFormat;
-            let blob = await new Promise<Blob | null>((res) => c.toBlob(res, mime, q));
-            if (!blob) {
-              blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/webp', q));
-              ext = 'webp';
-            }
-            results.push({ name: `${base}.${ext}`, blob });
+            updateTask(taskId, { progress: Math.round(((i + 1) / convertibleCount) * 90) });
           }
-          updateTask(taskId, { progress: Math.round(((i + 1) / imageItems.length) * 100) });
+          results.push({ name: `${prefix || 'MediaForge_'}${todayStamp()}.pdf`, blob: pdf.output('blob') });
+        } else if (convFormat === 'pptx') {
+          const pptx = new PptxGenJS();
+          pptx.layout = 'LAYOUT_16x9';
+          for (let i = 0; i < imageItems.length; i++) {
+            const c = await renderConvertCanvas(imageItems[i]);
+            pptx.addSlide().addImage({
+              data: c.toDataURL('image/jpeg', q),
+              x: 0.2,
+              y: 0.2,
+              w: 9.6,
+              h: 5.2,
+              sizing: { type: 'contain', w: 9.6, h: 5.2 },
+            });
+            updateTask(taskId, { progress: Math.round(((i + 1) / convertibleCount) * 90) });
+          }
+          results.push({
+            name: `${prefix || 'Slides_'}${todayStamp()}.pptx`,
+            blob: (await pptx.write({ outputType: 'blob' })) as Blob,
+          });
+        } else if (convFormat === 'docx') {
+          const children: Paragraph[] = [];
+          for (let i = 0; i < imageItems.length; i++) {
+            const c = await renderConvertCanvas(imageItems[i]);
+            const blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/jpeg', q));
+            const buf = new Uint8Array(await blob.arrayBuffer());
+            const maxW = 560;
+            children.push(
+              new Paragraph({
+                children: [
+                  new ImageRun({
+                    data: buf,
+                    transformation: { width: maxW, height: Math.round(maxW * (c.height / (c.width || 1))) },
+                  }),
+                ],
+              })
+            );
+            updateTask(taskId, { progress: Math.round(((i + 1) / convertibleCount) * 90) });
+          }
+          results.push({
+            name: `${prefix || 'Document_'}${todayStamp()}.docx`,
+            blob: await Packer.toBlob(new Document({ sections: [{ children }] })),
+          });
+        } else {
+          for (let i = 0; i < imageItems.length; i++) {
+            const item = imageItems[i];
+            const c = await renderConvertCanvas(item);
+            const base = `${prefix}${getBaseName(item.name)}`;
+            if (convFormat === 'base64') {
+              results.push({ name: `${base}.txt`, blob: new Blob([c.toDataURL('image/webp', q)], { type: 'text/plain' }) });
+            } else if (convFormat === 'pdf') {
+              const pdf = new jsPDF({
+                unit: 'px',
+                format: [c.width, c.height],
+                orientation: c.width > c.height ? 'l' : 'p',
+              });
+              pdf.addImage(c.toDataURL('image/jpeg', q), 'JPEG', 0, 0, c.width, c.height);
+              results.push({ name: `${base}.pdf`, blob: pdf.output('blob') });
+            } else {
+              const mime =
+                convFormat === 'jpeg'
+                  ? 'image/jpeg'
+                  : convFormat === 'png' || convFormat === 'favicon'
+                  ? 'image/png'
+                  : convFormat === 'avif'
+                  ? 'image/avif'
+                  : 'image/webp';
+              let ext = convFormat === 'jpeg' ? 'jpg' : convFormat === 'favicon' ? 'ico' : convFormat;
+              let blob = await new Promise<Blob | null>((res) => c.toBlob(res, mime, q));
+              if (!blob) {
+                blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/webp', q));
+                ext = 'webp';
+              }
+              results.push({ name: `${base}.${ext}`, blob });
+            }
+            updateTask(taskId, { progress: Math.round(((i + 1) / convertibleCount) * 90) });
+          }
         }
       }
+
+      const mediaItems = [...videoItems, ...audioItems];
+      for (let i = 0; i < mediaItems.length; i++) {
+        if (controller.signal.aborted) break;
+        const item = mediaItems[i];
+        const targetFmt = item.kind === 'video' ? vidConvFormat : audConvFormat;
+        setItems((prev) =>
+          prev.map((x) =>
+            x.id === item.id
+              ? { ...x, status: 'working', progress: 0, statusMsg: `กำลังแปลงเป็น ${targetFmt.toUpperCase()}...` }
+              : x
+          )
+        );
+        try {
+          const res = await convertMediaWithFfmpeg(
+            item.file,
+            targetFmt,
+            vidConvHeight,
+            vidConvBitrate,
+            controller.signal,
+            (pct, msg) => {
+              setItems((prev) =>
+                prev.map((x) => (x.id === item.id ? { ...x, progress: pct, statusMsg: msg } : x))
+              );
+              updateTask(taskId, {
+                progress: Math.round(((imageItems.length + i + pct / 100) / convertibleCount) * 95),
+                detail: `${item.name}: ${msg}`,
+              });
+            }
+          );
+          const outName = `${prefix}${getBaseName(item.name)}.${res.ext}`;
+          results.push({ name: outName, blob: res.blob });
+          setItems((prev) =>
+            prev.map((x) =>
+              x.id === item.id
+                ? {
+                    ...x,
+                    status: 'done',
+                    progress: 100,
+                    statusMsg: `แปลงเป็น ${res.ext.toUpperCase()} สำเร็จ`,
+                    outBlob: res.blob,
+                    outName,
+                    outUrl: URL.createObjectURL(res.blob),
+                  }
+                : x
+            )
+          );
+        } catch (err) {
+          setItems((prev) =>
+            prev.map((x) =>
+              x.id === item.id
+                ? { ...x, status: 'error', statusMsg: (err as Error).message || 'แปลงไฟล์ไม่สำเร็จ' }
+                : x
+            )
+          );
+        }
+      }
+
       setConvOutputs(results);
-      finishTask(taskId, 'done', `แปลงเสร็จ ${results.length} ไฟล์`);
-      notify(`แปลงไฟล์เสร็จสิ้น ${results.length} ไฟล์`, 'success');
+      if (controller.signal.aborted) {
+        finishTask(taskId, 'error', 'ยกเลิกโดยผู้ใช้');
+      } else if (results.length > 0) {
+        finishTask(taskId, 'done', `แปลงเสร็จ ${results.length} ไฟล์`);
+        notify(`แปลงไฟล์เสร็จสิ้น ${results.length} ไฟล์`, 'success');
+      } else {
+        finishTask(taskId, 'error', 'แปลงไฟล์ไม่สำเร็จ');
+        notify('แปลงไฟล์ไม่สำเร็จ — ดูรายละเอียดในรายการ', 'error');
+      }
     } catch (e) {
       finishTask(taskId, 'error', (e as Error).message);
       notify('เกิดข้อผิดพลาดในการแปลงไฟล์', 'error');
     } finally {
+      abortRef.current = null;
       setBusyMode('idle');
     }
   };
@@ -820,48 +915,194 @@ export const MediaForgeModule: React.FC = () => {
         <div className="lg:col-span-4 studio-panel p-4 space-y-4">
           <DropZone
             onFiles={handleFiles}
-            accept="image/*,video/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.zip,.heic,.heif,.pdf,.docx,.pptx,.xlsx"
+            accept="image/*,video/*,audio/*,.mp4,.m4v,.mov,.webm,.mkv,.avi,.mp3,.wav,.m4a,.ogg,.zip,.heic,.heif,.pdf,.docx,.pptx,.xlsx"
             compact
             accentColor={tab === 'convert' ? '#a855f7' : '#14b8a6'}
             title="ลากไฟล์มาวาง (แชร์คิวทั้ง 2 โหมด)"
-            subtitle="IMG, HEIC, PDF, ZIP, Office, MP4/HEVC, MKV, MOV, WebM"
+            subtitle="IMG, HEIC, PDF, ZIP, Office, วิดีโอ (MP4/MKV/MOV/WebM), เสียง (MP3/WAV)"
           />
 
           {tab === 'convert' ? (
             <div className="space-y-3">
-              <div>
-                <label className="text-xs font-semibold text-[var(--text-secondary)] block mb-1">
-                  สกุลไฟล์เป้าหมาย (Output Format)
-                </label>
-                <StudioSelect
-                  value={convFormat}
-                  onChange={(v) => setConvFormat(v as typeof convFormat)}
-                  options={[
-                    { value: 'webp', label: 'WebP (แนะนำ — เล็กและชัด)' },
-                    { value: 'jpeg', label: 'JPG / JPEG' },
-                    { value: 'png', label: 'PNG (โปร่งใส)' },
-                    { value: 'avif', label: 'AVIF (Next-Gen ขนาดเล็กสุด)' },
-                    { value: 'favicon', label: 'Favicon (.ico 64×64)' },
-                    { value: 'pdf', label: 'PDF Document' },
-                    { value: 'docx', label: 'Word Document (.docx)' },
-                    { value: 'pptx', label: 'PowerPoint (.pptx)' },
-                    { value: 'base64', label: 'Base64 Text (.txt)' },
-                  ]}
-                />
-              </div>
-
-              {convFormat === 'pdf' && (
-                <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={mergePdf}
-                    onChange={(e) => setMergePdf(e.target.checked)}
-                  />
-                  รวมทุกรูปเป็นไฟล์ PDF เดียวกัน
-                </label>
+              {videoItems.length > 0 && (
+                <div className="studio-elevated p-3 space-y-2.5 border-l-2 border-l-red-400">
+                  <div className="text-xs font-semibold text-red-400">
+                    แปลงไฟล์วิดีโอ ({videoItems.length} ไฟล์)
+                  </div>
+                  <div>
+                    <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                      สกุลไฟล์เป้าหมาย (Video / Audio)
+                    </label>
+                    <StudioSelect
+                      value={vidConvFormat}
+                      onChange={(v) => setVidConvFormat(v as VideoConvertFormat)}
+                      options={[
+                        { value: 'mp4', label: 'MP4 (H.264 — เล่นได้ทุกอุปกรณ์)' },
+                        { value: 'webm', label: 'WebM (VP8 — สำหรับเว็บ)' },
+                        { value: 'mov', label: 'MOV (QuickTime / iOS)' },
+                        { value: 'mkv', label: 'MKV (Matroska)' },
+                        { value: 'gif', label: 'GIF (ภาพเคลื่อนไหว)' },
+                        { value: 'mp3', label: 'MP3 (แยกเฉพาะเสียง)' },
+                        { value: 'wav', label: 'WAV (แยกเสียงคุณภาพเต็ม)' },
+                      ]}
+                    />
+                  </div>
+                  {vidConvFormat !== 'mp3' && vidConvFormat !== 'wav' && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <StudioSelect
+                        value={String(vidConvHeight)}
+                        onChange={(v) => setVidConvHeight(Number(v))}
+                        compact
+                        options={[
+                          { value: '0', label: 'ความละเอียดเดิม' },
+                          { value: '1080', label: '1080p' },
+                          { value: '720', label: '720p' },
+                          { value: '480', label: '480p' },
+                        ]}
+                      />
+                      <StudioSelect
+                        value={String(vidConvBitrate)}
+                        onChange={(v) => setVidConvBitrate(Number(v))}
+                        compact
+                        options={[
+                          { value: '800000', label: '800 Kbps (เล็ก)' },
+                          { value: '1800000', label: '1.8 Mbps (สมดุล)' },
+                          { value: '3500000', label: '3.5 Mbps (คมชัด)' },
+                        ]}
+                      />
+                    </div>
+                  )}
+                </div>
               )}
 
-              <div className="grid grid-cols-2 gap-2">
+              {audioItems.length > 0 && (
+                <div className="studio-elevated p-3 space-y-2 border-l-2 border-l-amber-400">
+                  <div className="text-xs font-semibold text-amber-400">
+                    แปลงไฟล์เสียง ({audioItems.length} ไฟล์)
+                  </div>
+                  <StudioSelect
+                    value={audConvFormat}
+                    onChange={(v) => setAudConvFormat(v as AudioConvertFormat)}
+                    options={[
+                      { value: 'mp3', label: 'MP3 (ยอดนิยม 192kbps)' },
+                      { value: 'wav', label: 'WAV (ไม่บีบอัด PCM)' },
+                      { value: 'm4a', label: 'M4A (AAC คุณภาพสูง)' },
+                      { value: 'ogg', label: 'OGG (Vorbis)' },
+                    ]}
+                  />
+                </div>
+              )}
+
+              {(imageItems.length > 0 || (videoItems.length === 0 && audioItems.length === 0)) && (
+                <>
+                  <div>
+                    <label className="text-xs font-semibold text-[var(--text-secondary)] block mb-1">
+                      สกุลไฟล์เป้าหมาย (รูปภาพ / เอกสาร)
+                    </label>
+                    <StudioSelect
+                      value={convFormat}
+                      onChange={(v) => setConvFormat(v as typeof convFormat)}
+                      options={[
+                        { value: 'webp', label: 'WebP (แนะนำ — เล็กและชัด)' },
+                        { value: 'jpeg', label: 'JPG / JPEG' },
+                        { value: 'png', label: 'PNG (โปร่งใส)' },
+                        { value: 'avif', label: 'AVIF (Next-Gen ขนาดเล็กสุด)' },
+                        { value: 'favicon', label: 'Favicon (.ico 64×64)' },
+                        { value: 'pdf', label: 'PDF Document' },
+                        { value: 'docx', label: 'Word Document (.docx)' },
+                        { value: 'pptx', label: 'PowerPoint (.pptx)' },
+                        { value: 'base64', label: 'Base64 Text (.txt)' },
+                      ]}
+                    />
+                  </div>
+
+                  {convFormat === 'pdf' && (
+                    <label className="flex items-center gap-2 text-xs text-[var(--text-secondary)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={mergePdf}
+                        onChange={(e) => setMergePdf(e.target.checked)}
+                      />
+                      รวมทุกรูปเป็นไฟล์ PDF เดียวกัน
+                    </label>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                        คำนำหน้าชื่อ (Prefix)
+                      </label>
+                      <input
+                        type="text"
+                        value={prefix}
+                        onChange={(e) => setPrefix(e.target.value)}
+                        placeholder="เช่น out_"
+                        className="studio-input"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                        พื้นหลัง (JPG/PDF)
+                      </label>
+                      <input
+                        type="color"
+                        value={convBg}
+                        onChange={(e) => setConvBg(e.target.value)}
+                        className="w-full h-9 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-1"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                        คุณภาพ ({convQuality}%)
+                      </label>
+                      <input
+                        type="range"
+                        min={15}
+                        max={100}
+                        value={convQuality}
+                        onChange={(e) => setConvQuality(Number(e.target.value))}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                        ปรับขนาด (Resize)
+                      </label>
+                      <StudioSelect
+                        value={convResize}
+                        onChange={(v) => setConvResize(v as typeof convResize)}
+                        options={[
+                          { value: 'none', label: 'ขนาดเดิม' },
+                          { value: 'fhd', label: 'Full HD (1920px)' },
+                          { value: 'hd', label: 'HD (1280px)' },
+                          { value: 'scale50', label: 'ย่อลง 50%' },
+                        ]}
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="text-[11px] text-[var(--text-muted)] block mb-1">
+                      ฟิลเตอร์ภาพ (Visual FX)
+                    </label>
+                    <StudioSelect
+                      value={convFilter}
+                      onChange={(v) => setConvFilter(v as typeof convFilter)}
+                      options={[
+                        { value: 'none', label: 'ปกติ' },
+                        { value: 'grayscale', label: 'ขาวดำ (Noir)' },
+                        { value: 'sepia', label: 'ย้อนยุค (Sepia)' },
+                        { value: 'invert', label: 'กลับสี (Invert)' },
+                        { value: 'contrast', label: 'เร่งความสดใส (Vivid)' },
+                      ]}
+                    />
+                  </div>
+                </>
+              )}
+
+              {imageItems.length === 0 && (videoItems.length > 0 || audioItems.length > 0) && (
                 <div>
                   <label className="text-[11px] text-[var(--text-muted)] block mb-1">
                     คำนำหน้าชื่อ (Prefix)
@@ -874,78 +1115,33 @@ export const MediaForgeModule: React.FC = () => {
                     className="studio-input"
                   />
                 </div>
-                <div>
-                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                    พื้นหลัง (JPG/PDF)
-                  </label>
-                  <input
-                    type="color"
-                    value={convBg}
-                    onChange={(e) => setConvBg(e.target.value)}
-                    className="w-full h-9 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] p-1"
-                  />
-                </div>
-              </div>
+              )}
 
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                    คุณภาพ ({convQuality}%)
-                  </label>
-                  <input
-                    type="range"
-                    min={15}
-                    max={100}
-                    value={convQuality}
-                    onChange={(e) => setConvQuality(Number(e.target.value))}
-                  />
-                </div>
-                <div>
-                  <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                    ปรับขนาด (Resize)
-                  </label>
-                  <StudioSelect
-                    value={convResize}
-                    onChange={(v) => setConvResize(v as typeof convResize)}
-                    options={[
-                      { value: 'none', label: 'ขนาดเดิม' },
-                      { value: 'fhd', label: 'Full HD (1920px)' },
-                      { value: 'hd', label: 'HD (1280px)' },
-                      { value: 'scale50', label: 'ย่อลง 50%' },
-                    ]}
-                  />
-                </div>
+              <div className="flex gap-2">
+                <button
+                  onClick={runConvert}
+                  disabled={!convertibleCount || busy}
+                  className="studio-btn studio-btn-primary flex-1 py-2.5 text-xs"
+                >
+                  <Play size={14} />{' '}
+                  {busyMode === 'convert'
+                    ? 'กำลังแปลงไฟล์...'
+                    : busyMode === 'compress'
+                    ? 'กำลังบีบอัดคิวอยู่...'
+                    : `เริ่มแปลงไฟล์ (${convertibleCount})`}
+                </button>
+                {busyMode === 'convert' && (
+                  <button
+                    onClick={() => {
+                      abortRef.current?.abort();
+                      notify('กำลังยกเลิก...', 'warning');
+                    }}
+                    className="studio-btn !border-red-500/50 !text-red-400 py-2.5 px-3 text-xs"
+                  >
+                    <Square size={13} /> หยุด
+                  </button>
+                )}
               </div>
-
-              <div>
-                <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                  ฟิลเตอร์ภาพ (Visual FX)
-                </label>
-                <StudioSelect
-                  value={convFilter}
-                  onChange={(v) => setConvFilter(v as typeof convFilter)}
-                  options={[
-                    { value: 'none', label: 'ปกติ' },
-                    { value: 'grayscale', label: 'ขาวดำ (Noir)' },
-                    { value: 'sepia', label: 'ย้อนยุค (Sepia)' },
-                    { value: 'invert', label: 'กลับสี (Invert)' },
-                    { value: 'contrast', label: 'เร่งความสดใส (Vivid)' },
-                  ]}
-                />
-              </div>
-
-              <button
-                onClick={runConvert}
-                disabled={!imageItems.length || busy}
-                className="studio-btn studio-btn-primary w-full py-2.5 text-xs"
-              >
-                <Play size={14} />{' '}
-                {busyMode === 'convert'
-                  ? 'กำลังแปลงไฟล์...'
-                  : busyMode === 'compress'
-                  ? 'กำลังบีบอัดคิวอยู่...'
-                  : `เริ่มแปลงไฟล์ (${imageItems.length})`}
-              </button>
             </div>
           ) : (
             <div className="space-y-3">
@@ -1312,6 +1508,20 @@ export const MediaForgeModule: React.FC = () => {
                               className="w-12 h-12 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25 flex items-center justify-center shrink-0"
                             >
                               <Film size={18} />
+                            </button>
+                          ) : item.kind === 'audio' && item.origUrl ? (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightbox({
+                                  url: item.outUrl || item.origUrl!,
+                                  title: item.name,
+                                  kind: 'audio',
+                                })
+                              }
+                              className="w-12 h-12 rounded-lg bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 flex items-center justify-center shrink-0"
+                            >
+                              <Music size={18} />
                             </button>
                           ) : (
                             <div className="w-12 h-12 rounded-lg bg-[var(--bg-hover)] flex items-center justify-center shrink-0">

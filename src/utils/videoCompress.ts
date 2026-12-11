@@ -3,10 +3,19 @@ export interface VideoCompressResult {
   ext: 'mp4' | 'webm';
 }
 
+export type VideoConvertFormat = 'mp4' | 'webm' | 'mov' | 'mkv' | 'gif' | 'mp3' | 'wav';
+export type AudioConvertFormat = 'mp3' | 'wav' | 'm4a' | 'ogg';
+export type MediaConvertFormat = VideoConvertFormat | AudioConvertFormat;
+
 const VIDEO_EXT_RE = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|3gp|ts|mts|m2ts|ogv)$/i;
+const AUDIO_EXT_RE = /\.(mp3|wav|m4a|aac|flac|ogg|opus|wma)$/i;
 
 export function isVideoFile(file: File): boolean {
   return file.type.startsWith('video/') || VIDEO_EXT_RE.test(file.name);
+}
+
+export function isAudioFile(file: File): boolean {
+  return file.type.startsWith('audio/') || AUDIO_EXT_RE.test(file.name);
 }
 
 function fmtSec(sec: number): string {
@@ -390,6 +399,179 @@ export async function compressVideoBlob(
     if (msg !== 'FALLBACK_FFMPEG') {
       throw err;
     }
-    return compressWithFfmpeg(file, maxH, bitrate, signal, onProgress);
+  return compressWithFfmpeg(file, maxH, bitrate, signal, onProgress);
+  }
+}
+
+const CONVERT_MIME: Record<MediaConvertFormat, string> = {
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  mkv: 'video/x-matroska',
+  webm: 'video/webm',
+  gif: 'image/gif',
+  mp3: 'audio/mpeg',
+  wav: 'audio/wav',
+  m4a: 'audio/mp4',
+  ogg: 'audio/ogg',
+};
+
+export async function convertMediaWithFfmpeg(
+  file: File,
+  targetFormat: MediaConvertFormat,
+  maxH: number,
+  bitrate: number,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<{ blob: Blob; ext: MediaConvertFormat }> {
+  if (signal.aborted) throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
+
+  const ffmpeg = await getFfmpeg((msg) => onProgress(2, msg));
+  if (signal.aborted) throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
+
+  const [{ FFFSType }, { fetchFile }] = await Promise.all([
+    import('@ffmpeg/ffmpeg'),
+    import('@ffmpeg/util'),
+  ]);
+
+  const rawExt = file.name.split('.').pop()?.toLowerCase() || '';
+  const safeExt = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'mp4';
+  const mountDir = `/conv_in_${Date.now()}`;
+  const fallbackInputName = `conv_in_${Date.now()}.${safeExt}`;
+  const outputName = `conv_out_${Date.now()}.${targetFormat}`;
+  let inputPath = fallbackInputName;
+  let mounted = false;
+
+  const onAbort = () => {
+    try {
+      ffmpeg.terminate();
+    } catch {
+      // ignore
+    }
+    ffmpegSingleton = null;
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+
+  const progressHandler = ({ progress }: { progress: number }) => {
+    const pct = Math.max(5, Math.min(99, Math.round(progress * 100)));
+    onProgress(pct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... ${pct}%`);
+  };
+  ffmpeg.on('progress', progressHandler);
+
+  try {
+    onProgress(4, 'กำลังเตรียมไฟล์เข้า FFmpeg...');
+    try {
+      await ffmpeg.createDir(mountDir);
+      await ffmpeg.mount(FFFSType.WORKERFS, { files: [file] }, mountDir);
+      mounted = true;
+      inputPath = `${mountDir}/${file.name}`;
+    } catch {
+      await ffmpeg.writeFile(fallbackInputName, await fetchFile(file));
+    }
+
+    const kbps = Math.max(250, Math.round(bitrate / 1000));
+    const vf =
+      maxH > 0
+        ? `scale='if(gt(ih,${maxH}),-2,trunc(iw/2)*2)':'if(gt(ih,${maxH}),${maxH},trunc(ih/2)*2)'`
+        : 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
+
+    const args: string[] = ['-i', inputPath];
+
+    if (targetFormat === 'mp3') {
+      args.push('-vn', '-c:a', 'libmp3lame', '-b:a', '192k');
+    } else if (targetFormat === 'wav') {
+      args.push('-vn', '-c:a', 'pcm_s16le');
+    } else if (targetFormat === 'm4a') {
+      args.push('-vn', '-c:a', 'aac', '-b:a', '192k');
+    } else if (targetFormat === 'ogg') {
+      args.push('-vn', '-c:a', 'libvorbis', '-q:a', '5');
+    } else if (targetFormat === 'gif') {
+      const gifH = maxH > 0 ? Math.min(maxH, 480) : 480;
+      args.push('-vf', `fps=12,scale='if(gt(ih,${gifH}),-2,iw)':'if(gt(ih,${gifH}),${gifH},ih)':flags=lanczos`);
+    } else if (targetFormat === 'webm') {
+      args.push(
+        '-vf',
+        vf,
+        '-c:v',
+        'libvpx',
+        '-deadline',
+        'realtime',
+        '-cpu-used',
+        '4',
+        '-b:v',
+        `${kbps}k`,
+        '-c:a',
+        'libvorbis',
+        '-q:a',
+        '4'
+      );
+    } else {
+      // mp4, mov, mkv
+      args.push(
+        '-vf',
+        vf,
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        '-pix_fmt',
+        'yuv420p',
+        '-b:v',
+        `${kbps}k`,
+        '-c:a',
+        'aac',
+        '-b:a',
+        '128k'
+      );
+      if (targetFormat === 'mp4' || targetFormat === 'mov') {
+        args.push('-movflags', '+faststart');
+      }
+    }
+
+    args.push('-y', outputName);
+    onProgress(6, `กำลังแปลงไฟล์เป็น ${targetFormat.toUpperCase()}...`);
+    const exitCode = await ffmpeg.exec(args);
+
+    if (signal.aborted) throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
+    if (exitCode !== 0) {
+      throw new Error(`ไม่สามารถแปลงไฟล์เป็น ${targetFormat.toUpperCase()} ได้`);
+    }
+
+    const data = await ffmpeg.readFile(outputName);
+    const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new TextEncoder().encode(String(data));
+    if (!bytes.byteLength) {
+      throw new Error('ไม่ได้รับข้อมูลไฟล์หลังการแปลง');
+    }
+
+    onProgress(100, 'แปลงไฟล์เสร็จสมบูรณ์');
+    return {
+      blob: new Blob([bytes], { type: CONVERT_MIME[targetFormat] }),
+      ext: targetFormat,
+    };
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    ffmpeg.off('progress', progressHandler);
+    if (mounted) {
+      try {
+        await ffmpeg.unmount(mountDir);
+      } catch {
+        // ignore
+      }
+      try {
+        await ffmpeg.deleteDir(mountDir);
+      } catch {
+        // ignore
+      }
+    } else {
+      try {
+        await ffmpeg.deleteFile(fallbackInputName);
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      await ffmpeg.deleteFile(outputName);
+    } catch {
+      // ignore
+    }
   }
 }
