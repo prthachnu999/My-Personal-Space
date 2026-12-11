@@ -35,6 +35,7 @@ import { formatBytes, getBaseName, loadImageFromBlob, todayStamp, uid } from '..
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 import {
   AudioConvertFormat,
+  compressAudioBlob,
   compressVideoBlob,
   convertMediaWithFfmpeg,
   isAudioFile,
@@ -174,6 +175,8 @@ export const MediaForgeModule: React.FC = () => {
   const [targetKb, setTargetKb] = useState(500);
   const [vidHeight, setVidHeight] = useState(720);
   const [vidBitrate, setVidBitrate] = useState(1200000);
+  const [audCmpFormat, setAudCmpFormat] = useState<'mp3' | 'm4a' | 'ogg'>('mp3');
+  const [audCmpBitrate, setAudCmpBitrate] = useState(128);
   const [compareId, setCompareId] = useState<string | null>(null);
   const [compareMode, setCompareMode] = useState<'single' | 'all'>('single');
   const [syncPos, setSyncPos] = useState(50);
@@ -577,18 +580,21 @@ export const MediaForgeModule: React.FC = () => {
       setCmpFormat('image/webp');
       setVidHeight(480);
       setVidBitrate(600000);
+      setAudCmpBitrate(64);
     } else if (p === 'balanced') {
       setCmpQuality(75);
       setCmpResize('1');
       setCmpFormat('auto');
       setVidHeight(720);
       setVidBitrate(1200000);
+      setAudCmpBitrate(128);
     } else if (p === 'high') {
       setCmpQuality(90);
       setCmpResize('1');
       setCmpFormat('original');
       setVidHeight(1080);
       setVidBitrate(2500000);
+      setAudCmpBitrate(192);
     }
   };
 
@@ -657,12 +663,32 @@ export const MediaForgeModule: React.FC = () => {
           );
           outBlob = vidRes.blob;
           outName = `${prefix || 'min_'}${getBaseName(item.name)}.${vidRes.ext}`;
+        } else if (item.kind === 'audio') {
+          const audRes = await compressAudioBlob(
+            item.file,
+            audCmpFormat,
+            audCmpBitrate,
+            controller.signal,
+            (pct, msg) => {
+              setItems((prev) =>
+                prev.map((x) => (x.id === item.id ? { ...x, progress: pct, statusMsg: msg } : x))
+              );
+              updateTask(taskId, {
+                progress: Math.round(((i + pct / 100) / items.length) * 90),
+                detail: `${item.name}: ${msg}`,
+              });
+            }
+          );
+          outBlob = audRes.blob;
+          outName = `${prefix || 'min_'}${getBaseName(item.name)}.${audRes.ext}`;
         } else {
           doneNote = 'พร้อมบีบอัดด้วย ZIP DEFLATE Level 9 ตอนดาวน์โหลด';
         }
 
         const outUrl =
-          item.kind === 'image' || item.kind === 'video' ? URL.createObjectURL(outBlob) : undefined;
+          item.kind === 'image' || item.kind === 'video' || item.kind === 'audio'
+            ? URL.createObjectURL(outBlob)
+            : undefined;
         okCount++;
         setItems((prev) =>
           prev.map((x) =>
@@ -806,6 +832,8 @@ export const MediaForgeModule: React.FC = () => {
   );
   const compareItem = doneImageItems[compareIdx] || doneImageItems[0] || null;
   const hasVideo = items.some((i) => i.kind === 'video');
+  const hasAudio = items.some((i) => i.kind === 'audio');
+  const showImageCompress = imageItems.length > 0 || (!hasVideo && !hasAudio);
 
   return (
     <div className="space-y-5">
@@ -1169,70 +1197,100 @@ export const MediaForgeModule: React.FC = () => {
                 ))}
               </div>
 
-              {preset === 'target' ? (
-                <div className="studio-elevated p-3 space-y-1.5">
-                  <label className="text-xs font-semibold text-teal-400">
-                    ขนาดภาพเป้าหมายสูงสุด (KB)
-                  </label>
-                  <input
-                    type="number"
-                    min={30}
-                    max={10000}
-                    value={targetKb}
-                    onChange={(e) => setTargetKb(Number(e.target.value) || 300)}
-                    className="studio-input font-mono-code"
-                  />
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <div className="flex justify-between text-xs mb-1">
-                      <span>คุณภาพรูปภาพ</span>
-                      <span className="font-mono-code text-teal-400">{cmpQuality}%</span>
-                    </div>
+              {showImageCompress &&
+                (preset === 'target' ? (
+                  <div className="studio-elevated p-3 space-y-1.5">
+                    <label className="text-xs font-semibold text-teal-400">
+                      ขนาดภาพเป้าหมายสูงสุด (KB)
+                    </label>
                     <input
-                      type="range"
-                      min={10}
-                      max={100}
-                      value={cmpQuality}
-                      onChange={(e) => setCmpQuality(Number(e.target.value))}
+                      type="number"
+                      min={30}
+                      max={10000}
+                      value={targetKb}
+                      onChange={(e) => setTargetKb(Number(e.target.value) || 300)}
+                      className="studio-input font-mono-code"
                     />
                   </div>
+                ) : (
+                  <>
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span>คุณภาพรูปภาพ</span>
+                        <span className="font-mono-code text-teal-400">{cmpQuality}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={100}
+                        value={cmpQuality}
+                        onChange={(e) => setCmpQuality(Number(e.target.value))}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <StudioSelect
+                        value={cmpResize}
+                        onChange={setCmpResize}
+                        compact
+                        options={[
+                          { value: '1', label: '100% (เดิม)' },
+                          { value: '0.75', label: '75%' },
+                          { value: '0.5', label: '50%' },
+                          { value: 'fhd', label: 'Full HD (1920px)' },
+                          { value: 'hd', label: 'HD (1280px)' },
+                          { value: 'web', label: 'Web (800px)' },
+                        ]}
+                      />
+                      <StudioSelect
+                        value={cmpFormat}
+                        onChange={(v) => {
+                          setCmpFormat(v);
+                          setCmpBundleOutput(null);
+                        }}
+                        compact
+                        options={[
+                          { value: 'auto', label: 'Auto (WebP เล็กสุด)' },
+                          { value: 'pdf', label: 'PDF (รวมเป็น PDF บีบอัดแล้ว)' },
+                          { value: 'image/webp', label: 'WebP' },
+                          { value: 'image/jpeg', label: 'JPEG / JPG' },
+                          { value: 'image/png', label: 'PNG' },
+                          { value: 'image/avif', label: 'AVIF' },
+                          { value: 'docx', label: 'Word (.docx บีบอัดภาพ)' },
+                          { value: 'pptx', label: 'PowerPoint (.pptx บีบอัดภาพ)' },
+                          { value: 'original', label: 'คงสกุลเดิม' },
+                        ]}
+                      />
+                    </div>
+                  </>
+                ))}
+
+              {hasAudio && (
+                <div className="studio-elevated p-3 space-y-2 border-l-2 border-l-amber-400">
+                  <div className="text-xs font-semibold text-amber-400">ตั้งค่าบีบอัดเสียง</div>
                   <div className="grid grid-cols-2 gap-2">
                     <StudioSelect
-                      value={cmpResize}
-                      onChange={setCmpResize}
+                      value={audCmpFormat}
+                      onChange={(v) => setAudCmpFormat(v as 'mp3' | 'm4a' | 'ogg')}
                       compact
                       options={[
-                        { value: '1', label: '100% (เดิม)' },
-                        { value: '0.75', label: '75%' },
-                        { value: '0.5', label: '50%' },
-                        { value: 'fhd', label: 'Full HD (1920px)' },
-                        { value: 'hd', label: 'HD (1280px)' },
-                        { value: 'web', label: 'Web (800px)' },
+                        { value: 'mp3', label: 'MP3 (มาตรฐาน)' },
+                        { value: 'm4a', label: 'M4A (AAC เล็ก+ชัด)' },
+                        { value: 'ogg', label: 'OGG (Vorbis)' },
                       ]}
                     />
                     <StudioSelect
-                      value={cmpFormat}
-                      onChange={(v) => {
-                        setCmpFormat(v);
-                        setCmpBundleOutput(null);
-                      }}
+                      value={String(audCmpBitrate)}
+                      onChange={(v) => setAudCmpBitrate(Number(v))}
                       compact
                       options={[
-                        { value: 'auto', label: 'Auto (WebP เล็กสุด)' },
-                        { value: 'pdf', label: 'PDF (รวมเป็น PDF บีบอัดแล้ว)' },
-                        { value: 'image/webp', label: 'WebP' },
-                        { value: 'image/jpeg', label: 'JPEG / JPG' },
-                        { value: 'image/png', label: 'PNG' },
-                        { value: 'image/avif', label: 'AVIF' },
-                        { value: 'docx', label: 'Word (.docx บีบอัดภาพ)' },
-                        { value: 'pptx', label: 'PowerPoint (.pptx บีบอัดภาพ)' },
-                        { value: 'original', label: 'คงสกุลเดิม' },
+                        { value: '64', label: '64 Kbps (เล็กสุด)' },
+                        { value: '96', label: '96 Kbps (เสียงพูด)' },
+                        { value: '128', label: '128 Kbps (แนะนำ)' },
+                        { value: '192', label: '192 Kbps (คมชัด)' },
                       ]}
                     />
                   </div>
-                </>
+                </div>
               )}
 
               {hasVideo && (

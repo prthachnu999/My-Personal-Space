@@ -421,7 +421,8 @@ export async function convertMediaWithFfmpeg(
   maxH: number,
   bitrate: number,
   signal: AbortSignal,
-  onProgress: (pct: number, msg: string) => void
+  onProgress: (pct: number, msg: string) => void,
+  audioBitrateKbps = 192
 ): Promise<{ blob: Blob; ext: MediaConvertFormat }> {
   if (signal.aborted) throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
 
@@ -477,13 +478,14 @@ export async function convertMediaWithFfmpeg(
     const args: string[] = ['-i', inputPath];
 
     if (targetFormat === 'mp3') {
-      args.push('-vn', '-c:a', 'libmp3lame', '-b:a', '192k');
+      args.push('-vn', '-c:a', 'libmp3lame', '-b:a', `${audioBitrateKbps}k`);
     } else if (targetFormat === 'wav') {
       args.push('-vn', '-c:a', 'pcm_s16le');
     } else if (targetFormat === 'm4a') {
-      args.push('-vn', '-c:a', 'aac', '-b:a', '192k');
+      args.push('-vn', '-c:a', 'aac', '-b:a', `${audioBitrateKbps}k`);
     } else if (targetFormat === 'ogg') {
-      args.push('-vn', '-c:a', 'libvorbis', '-q:a', '5');
+      const q = audioBitrateKbps <= 64 ? '1' : audioBitrateKbps <= 96 ? '2' : audioBitrateKbps <= 128 ? '4' : '6';
+      args.push('-vn', '-c:a', 'libvorbis', '-q:a', q);
     } else if (targetFormat === 'gif') {
       const gifH = maxH > 0 ? Math.min(maxH, 480) : 480;
       args.push('-vf', `fps=12,scale='if(gt(ih,${gifH}),-2,iw)':'if(gt(ih,${gifH}),${gifH},ih)':flags=lanczos`);
@@ -574,4 +576,15 @@ export async function convertMediaWithFfmpeg(
       // ignore
     }
   }
+}
+
+export async function compressAudioBlob(
+  file: File,
+  format: 'mp3' | 'm4a' | 'ogg',
+  bitrateKbps: number,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<{ blob: Blob; ext: 'mp3' | 'm4a' | 'ogg' }> {
+  const res = await convertMediaWithFfmpeg(file, format, 0, 0, signal, onProgress, bitrateKbps);
+  return { blob: res.blob, ext: format };
 }

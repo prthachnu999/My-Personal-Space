@@ -185,7 +185,7 @@ export const HubModule: React.FC = () => {
         <DropZone
           onFiles={handleOmniDrop}
           title="ลากไฟล์มาวางเพื่อเริ่มงานทันที"
-          subtitle="รองรับรูปภาพ (JPG/PNG/WebP/HEIC), วิดีโอ (MP4/WebM), PDF, ZIP, DOCX, PPTX และไฟล์ทั่วไป"
+          subtitle="รองรับรูปภาพ (JPG/PNG/WebP/HEIC), วิดีโอ (MP4/MKV/MOV/WebM), เสียง (MP3/WAV/M4A), PDF, ZIP และ Office"
           compact
         />
       </section>

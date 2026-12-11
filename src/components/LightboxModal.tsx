@@ -8,12 +8,14 @@ export const LightboxModal: React.FC = () => {
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const [videoError, setVideoError] = useState(false);
+  const [audioError, setAudioError] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0, origX: 0, origY: 0 });
 
   useEffect(() => {
     setScale(1);
     setPos({ x: 0, y: 0 });
     setVideoError(false);
+    setAudioError(false);
   }, [lightbox]);
 
   if (!lightbox) return null;
@@ -172,15 +174,30 @@ export const LightboxModal: React.FC = () => {
               className="max-w-[88vw] max-h-[80vh] rounded-lg shadow-2xl"
             />
           ))}
-        {lightbox.kind === 'audio' && (
-          <audio
-            src={lightbox.url}
-            controls
-            autoPlay
-            onClick={(e) => e.stopPropagation()}
-            className="w-96"
-          />
-        )}
+        {lightbox.kind === 'audio' &&
+          (audioError ? (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-w-md rounded-xl border border-amber-500/30 bg-zinc-900/90 p-5 text-center space-y-2"
+            >
+              <AlertCircle size={28} className="text-amber-400 mx-auto" />
+              <div className="text-sm font-semibold text-white">
+                เบราว์เซอร์ไม่รองรับการเล่นตัวอย่างไฟล์เสียงนี้
+              </div>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                สามารถกดแปลงเป็น <span className="text-amber-400 font-medium">MP3 / M4A / WAV</span> ใน Media Forge เพื่อเปิดฟังได้ทุกอุปกรณ์ครับ
+              </p>
+            </div>
+          ) : (
+            <audio
+              src={lightbox.url}
+              controls
+              autoPlay
+              onError={() => setAudioError(true)}
+              onClick={(e) => e.stopPropagation()}
+              className="w-96"
+            />
+          ))}
       </div>
     </div>
   );
