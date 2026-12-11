@@ -218,8 +218,9 @@ function compressWithMediaRecorder(
         const pct = hasDur
           ? Math.min(99, Math.round((video.currentTime / duration) * 100))
           : Math.min(95, Math.max(5, Math.round(5 + (video.currentTime / (video.currentTime + 60)) * 90)));
+        const remSec = hasDur ? Math.max(0, Math.round(duration - video.currentTime)) : 0;
         const timeLabel = hasDur
-          ? `${fmtSec(video.currentTime)} / ${fmtSec(duration)}`
+          ? `${fmtSec(video.currentTime)} / ${fmtSec(duration)} • เหลืออีก ~${fmtSec(remSec)}`
           : `เดินไปแล้ว ${fmtSec(video.currentTime)}`;
         onProgress(pct, `${timeLabel} (${w}×${h})`);
       }, 33);
@@ -307,9 +308,16 @@ async function compressWithFfmpeg(
   };
   signal.addEventListener('abort', onAbort, { once: true });
 
+  const startMs = Date.now();
   const progressHandler = ({ progress }: { progress: number }) => {
     const pct = Math.max(5, Math.min(99, Math.round(progress * 100)));
-    onProgress(pct, `กำลังเข้ารหัส MP4 (H.264)... ${pct}%`);
+    let eta = '';
+    if (progress > 0.02 && progress < 0.99) {
+      const elapsedSec = (Date.now() - startMs) / 1000;
+      const remSec = Math.max(0, Math.round((elapsedSec * (1 - progress)) / progress));
+      eta = ` • เหลืออีก ~${fmtSec(remSec)}`;
+    }
+    onProgress(pct, `กำลังเข้ารหัส MP4 (H.264)... ${pct}%${eta}`);
   };
   ffmpeg.on('progress', progressHandler);
 
@@ -402,6 +410,82 @@ async function compressWithFfmpeg(
   }
 }
 
+async function remuxMp4FastStart(
+  blob: Blob,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<Blob> {
+  if (signal.aborted) return blob;
+  try {
+    onProgress(99, 'กำลังจัดเรียงหัวไฟล์ MP4 (ให้กรอเวลาได้)...');
+    const ffmpeg = await getFfmpeg((msg) => onProgress(99, msg));
+    if (signal.aborted) return blob;
+
+    const [{ FFFSType }, { fetchFile }] = await Promise.all([
+      import('@ffmpeg/ffmpeg'),
+      import('@ffmpeg/util'),
+    ]);
+    const file = new File([blob], 'raw.mp4', { type: 'video/mp4' });
+    const mountDir = `/remux_${Date.now()}`;
+    const fallbackIn = `remux_in_${Date.now()}.mp4`;
+    const outputName = `remux_out_${Date.now()}.mp4`;
+    let inputPath = fallbackIn;
+    let mounted = false;
+
+    try {
+      try {
+        await ffmpeg.createDir(mountDir);
+        await ffmpeg.mount(FFFSType.WORKERFS, { files: [file] }, mountDir);
+        mounted = true;
+        inputPath = `${mountDir}/raw.mp4`;
+      } catch {
+        await ffmpeg.writeFile(fallbackIn, await fetchFile(file));
+      }
+
+      const code = await ffmpeg.exec([
+        '-i',
+        inputPath,
+        '-c',
+        'copy',
+        '-movflags',
+        '+faststart',
+        '-y',
+        outputName,
+      ]);
+      if (code !== 0) return blob;
+      const data = await ffmpeg.readFile(outputName);
+      const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new TextEncoder().encode(String(data));
+      return bytes.byteLength > 0 ? new Blob([bytes], { type: 'video/mp4' }) : blob;
+    } finally {
+      if (mounted) {
+        try {
+          await ffmpeg.unmount(mountDir);
+        } catch {
+          // ignore
+        }
+        try {
+          await ffmpeg.deleteDir(mountDir);
+        } catch {
+          // ignore
+        }
+      } else {
+        try {
+          await ffmpeg.deleteFile(fallbackIn);
+        } catch {
+          // ignore
+        }
+      }
+      try {
+        await ffmpeg.deleteFile(outputName);
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    return blob;
+  }
+}
+
 export async function compressVideoBlob(
   file: File,
   maxH: number,
@@ -410,7 +494,9 @@ export async function compressVideoBlob(
   onProgress: (pct: number, msg: string) => void
 ): Promise<VideoCompressResult> {
   try {
-    return await compressWithMediaRecorder(file, maxH, bitrate, signal, onProgress);
+    const res = await compressWithMediaRecorder(file, maxH, bitrate, signal, onProgress);
+    const fixed = await remuxMp4FastStart(res.blob, signal, onProgress);
+    return { blob: fixed, ext: 'mp4' };
   } catch (err) {
     const msg = (err as Error).message;
     if (msg === 'USER_ABORT' || signal.aborted) {
@@ -450,7 +536,8 @@ export async function convertMediaWithFfmpeg(
   if (targetFormat === 'mp4' && isVideoFile(file)) {
     try {
       const fastRes = await compressWithMediaRecorder(file, maxH, bitrate, signal, onProgress);
-      return { blob: fastRes.blob, ext: 'mp4' };
+      const fixed = await remuxMp4FastStart(fastRes.blob, signal, onProgress);
+      return { blob: fixed, ext: 'mp4' };
     } catch (err) {
       const msg = (err as Error).message;
       if (msg === 'USER_ABORT' || signal.aborted) {
@@ -489,10 +576,17 @@ export async function convertMediaWithFfmpeg(
   signal.addEventListener('abort', onAbort, { once: true });
 
   let lastPct = 5;
+  const startMs = Date.now();
   const progressHandler = ({ progress }: { progress: number }) => {
     if (!isFinite(progress) || progress <= 0) return;
     lastPct = Math.max(5, Math.min(99, Math.round(progress * 100)));
-    onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... ${lastPct}%`);
+    let eta = '';
+    if (progress > 0.02 && progress < 0.99) {
+      const elapsedSec = (Date.now() - startMs) / 1000;
+      const remSec = Math.max(0, Math.round((elapsedSec * (1 - progress)) / progress));
+      eta = ` • เหลืออีก ~${fmtSec(remSec)}`;
+    }
+    onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... ${lastPct}%${eta}`);
   };
   const logHandler = ({ message }: { message: string }) => {
     const m = message.match(/time=(\d{2}:\d{2}:\d{2})/);
