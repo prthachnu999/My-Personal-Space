@@ -814,7 +814,12 @@ export const MediaForgeModule: React.FC = () => {
     tab === 'convert'
       ? convOutputs
       : cmpBundleOutput
-      ? [cmpBundleOutput]
+      ? [
+          cmpBundleOutput,
+          ...doneCompressed
+            .filter((i) => i.kind !== 'image')
+            .map((i) => ({ name: i.outName!, blob: i.outBlob! })),
+        ]
       : doneCompressed.map((i) => ({ name: i.outName!, blob: i.outBlob! }));
 
   const cmpStats = useMemo(() => {
