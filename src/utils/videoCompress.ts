@@ -133,28 +133,45 @@ function compressWithMediaRecorder(
         fail('FALLBACK_FFMPEG');
         return;
       }
-      if (maxH > 0 && h > maxH) {
+      const needsResize = maxH > 0 && h > maxH;
+      if (needsResize) {
         w = Math.round((w * maxH) / h);
         h = maxH;
       }
       w = Math.max(2, w - (w % 2));
       h = Math.max(2, h - (h % 2));
 
-      const canvas = document.createElement('canvas');
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx || typeof canvas.captureStream !== 'function') {
-        fail('FALLBACK_FFMPEG');
-        return;
+      let stream: MediaStream | null = null;
+      let ctx: CanvasRenderingContext2D | null = null;
+      const vidWithCap = video as HTMLVideoElement & { captureStream?: () => MediaStream };
+
+      if (!needsResize && typeof vidWithCap.captureStream === 'function') {
+        try {
+          const direct = vidWithCap.captureStream();
+          if (direct.getVideoTracks().length > 0) {
+            stream = direct;
+          }
+        } catch {
+          // fallback to canvas below
+        }
       }
 
-      const stream = canvas.captureStream(30);
-      try {
-        const cap = (video as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream?.();
-        if (cap) cap.getAudioTracks().forEach((track) => stream.addTrack(track));
-      } catch {
-        // optional audio
+      if (!stream) {
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        ctx = canvas.getContext('2d');
+        if (!ctx || typeof canvas.captureStream !== 'function') {
+          fail('FALLBACK_FFMPEG');
+          return;
+        }
+        stream = canvas.captureStream(30);
+        try {
+          const cap = vidWithCap.captureStream?.();
+          if (cap) cap.getAudioTracks().forEach((track) => stream!.addTrack(track));
+        } catch {
+          // optional audio
+        }
       }
 
       try {
@@ -196,12 +213,15 @@ function compressWithMediaRecorder(
 
       drawTimer = window.setInterval(() => {
         if (video.paused || video.ended) return;
-        ctx.drawImage(video, 0, 0, w, h);
-        const pct =
-          duration && isFinite(duration) && duration > 0
-            ? Math.min(99, Math.round((video.currentTime / duration) * 100))
-            : 50;
-        onProgress(pct, `${fmtSec(video.currentTime)} / ${fmtSec(duration)} (${w}×${h})`);
+        if (ctx) ctx.drawImage(video, 0, 0, w, h);
+        const hasDur = Boolean(duration && isFinite(duration) && duration > 0);
+        const pct = hasDur
+          ? Math.min(99, Math.round((video.currentTime / duration) * 100))
+          : Math.min(95, Math.max(5, Math.round(5 + (video.currentTime / (video.currentTime + 60)) * 90)));
+        const timeLabel = hasDur
+          ? `${fmtSec(video.currentTime)} / ${fmtSec(duration)}`
+          : `เดินไปแล้ว ${fmtSec(video.currentTime)}`;
+        onProgress(pct, `${timeLabel} (${w}×${h})`);
       }, 33);
 
       video.onended = () => {
