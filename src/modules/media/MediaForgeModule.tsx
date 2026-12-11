@@ -52,6 +52,8 @@ interface MediaQueueItem {
   origUrl?: string;
   width?: number;
   height?: number;
+  duration?: number;
+  durationLoading?: boolean;
   // Compress output per item
   outBlob?: Blob;
   outName?: string;
@@ -68,6 +70,29 @@ interface OutEntry {
 
 type ForgeTab = 'convert' | 'compress';
 type PresetId = 'max' | 'balanced' | 'high' | 'target';
+
+function readMediaDuration(file: File): Promise<number | null> {
+  return new Promise((resolve) => {
+    const media = document.createElement(isVideoFile(file) ? 'video' : 'audio');
+    const url = URL.createObjectURL(file);
+    let settled = false;
+    const finish = (duration: number | null) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
+      media.removeAttribute('src');
+      media.load();
+      URL.revokeObjectURL(url);
+      resolve(duration);
+    };
+    const timeout = window.setTimeout(() => finish(null), 10000);
+    media.preload = 'metadata';
+    media.onloadedmetadata = () =>
+      finish(Number.isFinite(media.duration) && media.duration > 0 ? media.duration : null);
+    media.onerror = () => finish(null);
+    media.src = url;
+  });
+}
 
 async function compressImageBlob(
   file: File,
@@ -281,6 +306,7 @@ export const MediaForgeModule: React.FC = () => {
           kind: 'video',
           sourceTag: 'VIDEO',
           origUrl: URL.createObjectURL(f),
+          durationLoading: true,
           status: 'idle',
         });
       } else if (isAudioFile(f)) {
@@ -291,6 +317,7 @@ export const MediaForgeModule: React.FC = () => {
           kind: 'audio',
           sourceTag: 'AUDIO',
           origUrl: URL.createObjectURL(f),
+          durationLoading: true,
           status: 'idle',
         });
       } else {
@@ -307,6 +334,15 @@ export const MediaForgeModule: React.FC = () => {
 
     if (added.length) {
       setItems((prev) => [...prev, ...added]);
+      added.filter((item) => item.kind === 'audio' || item.kind === 'video').forEach((item) => {
+        void readMediaDuration(item.file).then((duration) => {
+          setItems((prev) =>
+            prev.map((current) =>
+              current.id === item.id ? { ...current, duration: duration ?? undefined, durationLoading: false } : current
+            )
+          );
+        });
+      });
       setConvOutputs([]);
       if (sawVideo && tab !== 'convert') setTab('compress');
       finishTask(taskId, 'done', `นำเข้า ${added.length} รายการ`);
@@ -838,6 +874,48 @@ export const MediaForgeModule: React.FC = () => {
   const compareItem = doneImageItems[compareIdx] || doneImageItems[0] || null;
   const hasVideo = items.some((i) => i.kind === 'video');
   const hasAudio = items.some((i) => i.kind === 'audio');
+  const estimateByBitrate = (duration: number, bitrateBps: number) =>
+    Math.ceil((duration * bitrateBps * 1.01) / 8 + 16 * 1024);
+  const audioEstimateItems = items.filter((i) => i.kind === 'audio');
+  const videoEstimateItems = items.filter((i) => i.kind === 'video');
+  const audioEstimateReady = audioEstimateItems.every((i) => Number.isFinite(i.duration) && (i.duration || 0) > 0);
+  const videoEstimateReady = videoEstimateItems.every((i) => Number.isFinite(i.duration) && (i.duration || 0) > 0);
+  const estimatedAudioBytes = audioEstimateItems.reduce(
+    (total, item) => total + estimateByBitrate(item.duration || 0, audCmpBitrate * 1000),
+    0
+  );
+  const originalAudioBytes = audioEstimateItems.reduce((total, item) => total + item.file.size, 0);
+  const estimatedVideoBytes = videoEstimateItems.reduce(
+    (total, item) => total + estimateByBitrate(item.duration || 0, vidBitrate + 128000),
+    0
+  );
+  const originalVideoBytes = videoEstimateItems.reduce((total, item) => total + item.file.size, 0);
+  const renderSizeEstimate = (
+    estimateItems: MediaQueueItem[],
+    ready: boolean,
+    estimatedBytes: number,
+    originalBytes: number,
+    label: string,
+    settings: string
+  ) => {
+    if (!ready) {
+      return estimateItems.some((item) => item.durationLoading)
+        ? `กำลังอ่านความยาว${label}เพื่อคำนวณขนาด...`
+        : `อ่านความยาว${label}ไม่ได้ จึงคำนวณขนาดล่วงหน้าไม่ได้`;
+    }
+    const percent = originalBytes > 0 ? Math.abs(Math.round((1 - estimatedBytes / originalBytes) * 100)) : 0;
+    const change = estimatedBytes <= originalBytes ? 'ลดลง' : 'อาจเพิ่มขึ้น';
+    return (
+      <>
+        คาดว่าหลังบีบอัดเหลือประมาณ{' '}
+        <span className="font-semibold text-amber-300">{formatBytes(estimatedBytes)}</span>
+        {' '}จาก {formatBytes(originalBytes)} ({change}ประมาณ {percent}%)
+        <div className="text-[10px] text-[var(--text-muted)]">
+          คำนวณจากความยาว{label}และ {settings} • ขนาดจริงอาจต่างเล็กน้อย
+        </div>
+      </>
+    );
+  };
   const showImageCompress = imageItems.length > 0 || (!hasVideo && !hasAudio);
 
   return (
@@ -1295,6 +1373,9 @@ export const MediaForgeModule: React.FC = () => {
                       ]}
                     />
                   </div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">
+                    {renderSizeEstimate(audioEstimateItems, audioEstimateReady, estimatedAudioBytes, originalAudioBytes, 'เสียง', `${audCmpBitrate} Kbps`)}
+                  </div>
                 </div>
               )}
 
@@ -1323,6 +1404,9 @@ export const MediaForgeModule: React.FC = () => {
                         { value: '2500000', label: '2.5 Mbps' },
                       ]}
                     />
+                  </div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">
+                    {renderSizeEstimate(videoEstimateItems, videoEstimateReady, estimatedVideoBytes, originalVideoBytes, 'วิดีโอ', `${(vidBitrate / 1000000).toFixed(1)} Mbps + เสียง 128 Kbps`)}
                   </div>
                 </div>
               )}
