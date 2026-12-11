@@ -28,11 +28,10 @@ function compressWithMediaRecorder(
   }
 
   const mimeType = [
-    'video/webm;codecs=vp9,opus',
-    'video/webm;codecs=vp8,opus',
-    'video/webm;codecs=vp9',
-    'video/webm;codecs=vp8',
-    'video/webm',
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4;codecs=avc1',
+    'video/mp4',
   ].find((m) => MediaRecorder.isTypeSupported(m));
 
   if (!mimeType) {
@@ -170,7 +169,7 @@ function compressWithMediaRecorder(
           reject(new Error('FALLBACK_FFMPEG'));
           return;
         }
-        resolve({ blob: new Blob(chunks, { type: 'video/webm' }), ext: 'webm' });
+        resolve({ blob: new Blob(chunks, { type: 'video/mp4' }), ext: 'mp4' });
       };
 
       let lastTime = -1;
