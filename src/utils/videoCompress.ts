@@ -213,6 +213,7 @@ function compressWithMediaRecorder(
 
       let lastTime = -1;
       let stalledSeconds = 0;
+      let encodeStartMs = 0;
       stallTimer = window.setInterval(() => {
         if (video.ended || document.visibilityState === 'hidden' || video.paused) return;
         if (Math.abs(video.currentTime - lastTime) < 0.05) {
@@ -231,10 +232,12 @@ function compressWithMediaRecorder(
         const pct = hasDur
           ? Math.min(99, Math.round((video.currentTime / duration) * 100))
           : Math.min(95, Math.max(5, Math.round(5 + (video.currentTime / (video.currentTime + 60)) * 90)));
-        const remSec = hasDur ? Math.max(0, Math.round(duration - video.currentTime)) : 0;
+        const elapsedSec = encodeStartMs ? (Date.now() - encodeStartMs) / 1000 : 0;
+        const speed = elapsedSec > 0 ? video.currentTime / elapsedSec : 0;
+        const remSec = hasDur && speed > 0 ? Math.max(0, (duration - video.currentTime) / speed) : 0;
         const timeLabel = hasDur
-          ? `${fmtSec(video.currentTime)} / ${fmtSec(duration)} • เหลืออีก ~${fmtSec(remSec)}`
-          : `เดินไปแล้ว ${fmtSec(video.currentTime)}`;
+          ? `ใช้เวลา ${fmtSec(elapsedSec)} • ${speed > 0 ? `จะเสร็จในอีก ${fmtEta(remSec)}` : 'กำลังประเมินเวลาที่เหลือ'}`
+          : `ใช้เวลา ${fmtSec(elapsedSec)} • กำลังประเมินเวลาที่เหลือ`;
         onProgress(pct, `${timeLabel} (${w}×${h})`);
       }, 33);
 
@@ -244,6 +247,7 @@ function compressWithMediaRecorder(
       };
 
       try {
+        encodeStartMs = Date.now();
         rec.start(1000);
         await video.play();
       } catch {
@@ -321,16 +325,24 @@ async function compressWithFfmpeg(
   };
   signal.addEventListener('abort', onAbort, { once: true });
 
-  const startMs = Date.now();
+  let startMs = 0;
+  let lastPct = 5;
+  let progressSeen = false;
+  let elapsedTimer: number | null = null;
+  const reportProgress = () => {
+    if (!startMs) return;
+    const elapsedSec = (Date.now() - startMs) / 1000;
+    const progress = lastPct / 100;
+    const eta = progressSeen && progress > 0.02 && progress < 0.99
+      ? `จะเสร็จในอีก ${fmtEta((elapsedSec * (1 - progress)) / progress)}`
+      : 'กำลังประเมินเวลาที่เหลือ';
+    onProgress(lastPct, `กำลังเข้ารหัส MP4 (H.264)... ${lastPct}% • ใช้เวลา ${fmtSec(elapsedSec)} • ${eta}`);
+  };
   const progressHandler = ({ progress }: { progress: number }) => {
-    const pct = Math.max(5, Math.min(99, Math.round(progress * 100)));
-    let eta = '';
-    if (progress > 0.02 && progress < 0.99) {
-      const elapsedSec = (Date.now() - startMs) / 1000;
-      const remSec = Math.max(0, Math.round((elapsedSec * (1 - progress)) / progress));
-      eta = ` • เหลืออีก ~${fmtSec(remSec)}`;
-    }
-    onProgress(pct, `กำลังเข้ารหัส MP4 (H.264)... ${pct}%${eta}`);
+    if (!isFinite(progress) || progress <= 0) return;
+    progressSeen = true;
+    lastPct = Math.max(5, Math.min(99, Math.round(progress * 100)));
+    reportProgress();
   };
   ffmpeg.on('progress', progressHandler);
 
@@ -353,7 +365,9 @@ async function compressWithFfmpeg(
     const maxKbps = Math.round(kbps * 1.35);
     const bufKbps = kbps * 2;
 
-    onProgress(6, 'กำลังบีบอัดวิดีโอด้วย FFmpeg...');
+    onProgress(6, 'กำลังบีบอัดวิดีโอด้วย FFmpeg... ใช้เวลา 00:00 • กำลังประเมินเวลาที่เหลือ');
+    startMs = Date.now();
+    elapsedTimer = window.setInterval(reportProgress, 1000);
     const exitCode = await ffmpeg.exec([
       '-i',
       inputPath,
@@ -396,6 +410,7 @@ async function compressWithFfmpeg(
     return { blob: new Blob([bytes], { type: 'video/mp4' }), ext: 'mp4' };
   } finally {
     signal.removeEventListener('abort', onAbort);
+    if (elapsedTimer !== null) window.clearInterval(elapsedTimer);
     ffmpeg.off('progress', progressHandler);
     if (mounted) {
       try {
@@ -541,7 +556,8 @@ export async function convertMediaWithFfmpeg(
   bitrate: number,
   signal: AbortSignal,
   onProgress: (pct: number, msg: string) => void,
-  audioBitrateKbps = 192
+  audioBitrateKbps = 192,
+  forceAudioBitrate = false
 ): Promise<{ blob: Blob; ext: MediaConvertFormat }> {
   if (signal.aborted) throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
 
@@ -599,7 +615,7 @@ export async function convertMediaWithFfmpeg(
     const eta = progressSeen && progress > 0.02 && progress < 0.99
       ? `จะเสร็จในอีก ${fmtEta((elapsedSec * (1 - progress)) / progress)}`
       : 'กำลังประเมินเวลาที่เหลือ';
-    onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... ${lastPct}% • ${eta}`);
+    onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... ${lastPct}% • ใช้เวลา ${fmtSec(elapsedSec)} • ${eta}`);
   };
   const progressHandler = ({ progress }: { progress: number }) => {
     if (!isFinite(progress) || progress <= 0) return;
@@ -635,8 +651,13 @@ export async function convertMediaWithFfmpeg(
     } else if (targetFormat === 'm4a') {
       args.push('-vn', '-c:a', 'aac', '-b:a', `${audioBitrateKbps}k`);
     } else if (targetFormat === 'ogg') {
-      const q = audioBitrateKbps <= 64 ? '1' : audioBitrateKbps <= 96 ? '2' : audioBitrateKbps <= 128 ? '4' : '6';
-      args.push('-vn', '-c:a', 'libvorbis', '-q:a', q);
+      args.push('-vn', '-c:a', 'libvorbis');
+      if (forceAudioBitrate) {
+        args.push('-b:a', `${audioBitrateKbps}k`);
+      } else {
+        const q = audioBitrateKbps <= 64 ? '1' : audioBitrateKbps <= 96 ? '2' : audioBitrateKbps <= 128 ? '4' : '6';
+        args.push('-q:a', q);
+      }
     } else if (targetFormat === 'gif') {
       const gifH = maxH > 0 ? Math.min(maxH, 480) : 480;
       args.push('-vf', `fps=12,scale='if(gt(ih,${gifH}),-2,iw)':'if(gt(ih,${gifH}),${gifH},ih)':flags=lanczos`);
@@ -681,7 +702,7 @@ export async function convertMediaWithFfmpeg(
     }
 
     args.push('-y', outputName);
-    onProgress(6, `กำลังแปลงไฟล์เป็น ${targetFormat.toUpperCase()}... กำลังประเมินเวลาที่เหลือ`);
+    onProgress(6, `กำลังแปลงไฟล์เป็น ${targetFormat.toUpperCase()}... ใช้เวลา 00:00 • กำลังประเมินเวลาที่เหลือ`);
     startMs = Date.now();
     elapsedTimer = window.setInterval(reportProgress, 1000);
     const exitCode = await ffmpeg.exec(args);
@@ -737,8 +758,9 @@ export async function compressAudioBlob(
   format: 'mp3' | 'm4a' | 'ogg',
   bitrateKbps: number,
   signal: AbortSignal,
-  onProgress: (pct: number, msg: string) => void
+  onProgress: (pct: number, msg: string) => void,
+  forceBitrate = false
 ): Promise<{ blob: Blob; ext: 'mp3' | 'm4a' | 'ogg' }> {
-  const res = await convertMediaWithFfmpeg(file, format, 0, 0, signal, onProgress, bitrateKbps);
+  const res = await convertMediaWithFfmpeg(file, format, 0, 0, signal, onProgress, bitrateKbps, forceBitrate);
   return { blob: res.blob, ext: format };
 }

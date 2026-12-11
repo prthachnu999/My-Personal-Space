@@ -334,6 +334,10 @@ export const MediaForgeModule: React.FC = () => {
     }
 
     if (added.length) {
+      if (items.length === 0 && preset === 'target') {
+        const firstMedia = added.find((item) => item.kind === 'audio' || item.kind === 'video');
+        if (firstMedia) setTargetKb(Math.max(30, Math.round((firstMedia.file.size * 0.8) / 1024)));
+      }
       setItems((prev) => [...prev, ...added]);
       added.filter((item) => item.kind === 'audio' || item.kind === 'video').forEach((item) => {
         void readMediaDuration(item.file).then((duration) => {
@@ -649,6 +653,14 @@ export const MediaForgeModule: React.FC = () => {
   // --- COMPRESS ENGINE ---
   const applyPreset = (p: PresetId) => {
     setPreset(p);
+    if (p === 'target') {
+      const mediaItem = items.find((item) => item.kind === 'audio' || item.kind === 'video');
+      if (mediaItem) {
+        const bitrate = mediaItem.kind === 'audio' ? audCmpBitrate * 1000 : vidBitrate + 128000;
+        const estimate = mediaItem.duration ? (mediaItem.duration * bitrate) / 8 : mediaItem.file.size * 0.8;
+        setTargetKb(Math.max(30, Math.round(Math.min(estimate, mediaItem.file.size * 0.8) / 1024)));
+      }
+    }
     if (p === 'max') {
       setCmpQuality(50);
       setCmpResize('hd');
@@ -671,6 +683,18 @@ export const MediaForgeModule: React.FC = () => {
       setVidBitrate(2500000);
       setAudCmpBitrate(192);
     }
+  };
+
+  const getAudioBitrateKbps = (item: MediaQueueItem) => {
+    if (preset !== 'target' || !item.duration) return audCmpBitrate;
+    const targetKbps = (targetKb * 8.192) / item.duration;
+    return Math.max(32, Math.min(320, Math.round(targetKbps)));
+  };
+
+  const getVideoBitrateBps = (item: MediaQueueItem) => {
+    if (preset !== 'target' || !item.duration) return vidBitrate;
+    const totalBps = (targetKb * 1024 * 8) / item.duration;
+    return Math.max(100000, Math.min(25000000, Math.round(totalBps - 128000)));
   };
 
   const runCompress = async () => {
@@ -724,7 +748,7 @@ export const MediaForgeModule: React.FC = () => {
           const vidRes = await compressVideoBlob(
             item.file,
             vidHeight,
-            vidBitrate,
+            getVideoBitrateBps(item),
             controller.signal,
             (pct, msg) => {
               setItems((prev) =>
@@ -742,7 +766,7 @@ export const MediaForgeModule: React.FC = () => {
           const audRes = await compressAudioBlob(
             item.file,
             audCmpFormat,
-            audCmpBitrate,
+            getAudioBitrateKbps(item),
             controller.signal,
             (pct, msg) => {
               setItems((prev) =>
@@ -752,7 +776,8 @@ export const MediaForgeModule: React.FC = () => {
                 progress: Math.round(((i + pct / 100) / items.length) * 90),
                 detail: `${item.name}: ${msg}`,
               });
-            }
+            },
+            preset === 'target'
           );
           outBlob = audRes.blob;
           outName = `${prefix || 'min_'}${getBaseName(item.name)}.${audRes.ext}`;
@@ -915,6 +940,10 @@ export const MediaForgeModule: React.FC = () => {
   const hasAudio = items.some((i) => i.kind === 'audio');
   const estimateByBitrate = (duration: number, bitrateBps: number) =>
     Math.ceil((duration * bitrateBps) / 8 + 16 * 1024);
+  const maxTargetSizeKb = Math.max(10000, ...items.map((item) => Math.ceil(item.file.size / 1024)));
+  const targetMediaItems = items.filter((item) => item.kind === 'audio' || item.kind === 'video');
+  const targetDurationPending = targetMediaItems.some((item) => item.durationLoading);
+  const targetDurationUnavailable = targetMediaItems.some((item) => !item.durationLoading && !item.duration);
   const showImageCompress = imageItems.length > 0 || (!hasVideo && !hasAudio);
 
   return (
@@ -1279,22 +1308,32 @@ export const MediaForgeModule: React.FC = () => {
                 ))}
               </div>
 
-              {showImageCompress &&
-                (preset === 'target' ? (
-                  <div className="studio-elevated p-3 space-y-1.5">
-                    <label className="text-xs font-semibold text-teal-400">
-                      ขนาดภาพเป้าหมายสูงสุด (KB)
-                    </label>
-                    <input
-                      type="number"
-                      min={30}
-                      max={10000}
-                      value={targetKb}
-                      onChange={(e) => setTargetKb(Number(e.target.value) || 300)}
-                      className="studio-input font-mono-code"
-                    />
-                  </div>
-                ) : (
+              {preset === 'target' && (showImageCompress || hasAudio || hasVideo) && (
+                <div className="studio-elevated p-3 space-y-1.5">
+                  <label className="text-xs font-semibold text-teal-400">
+                    ขนาดเป้าหมายต่อไฟล์ (KB)
+                  </label>
+                  <input
+                    type="number"
+                    min={30}
+                    max={maxTargetSizeKb}
+                    value={targetKb}
+                    onChange={(e) => setTargetKb(Math.max(30, Math.min(maxTargetSizeKb, Number(e.target.value) || 30)))}
+                    className="studio-input font-mono-code"
+                  />
+                  {(hasAudio || hasVideo) && (
+                    <p className="text-[10px] text-[var(--text-muted)]">
+                      {targetDurationPending
+                        ? 'กำลังอ่านความยาวไฟล์เพื่อคำนวณ bitrate...'
+                        : targetDurationUnavailable
+                        ? 'อ่านความยาวไฟล์ไม่ได้ จึงใช้ขนาดเป้าหมายกับเสียง/วิดีโอไม่ได้'
+                        : 'เสียงและวิดีโอจะปรับ bitrate อัตโนมัติ ขนาดเป้าหมายต่อไฟล์; เป้าที่ต่ำเกินไปอาจทำไม่ได้จริง'}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {showImageCompress && preset !== 'target' && (
                   <>
                     <div>
                       <div className="flex justify-between text-xs mb-1">
@@ -1344,7 +1383,7 @@ export const MediaForgeModule: React.FC = () => {
                       />
                     </div>
                   </>
-                ))}
+              )}
 
               {hasAudio && (
                 <div className="studio-elevated p-3 space-y-2 border-l-2 border-l-amber-400">
@@ -1360,17 +1399,23 @@ export const MediaForgeModule: React.FC = () => {
                         { value: 'ogg', label: 'OGG (Vorbis)' },
                       ]}
                     />
-                    <StudioSelect
-                      value={String(audCmpBitrate)}
-                      onChange={(v) => setAudCmpBitrate(Number(v))}
-                      compact
-                      options={[
-                        { value: '64', label: '64 Kbps (เล็กสุด)' },
-                        { value: '96', label: '96 Kbps (เสียงพูด)' },
-                        { value: '128', label: '128 Kbps (แนะนำ)' },
-                        { value: '192', label: '192 Kbps (คมชัด)' },
-                      ]}
-                    />
+                    {preset === 'target' ? (
+                      <div className="text-[10px] text-[var(--text-muted)] flex items-center">
+                        ปรับ bitrate ตามขนาดเป้าหมาย
+                      </div>
+                    ) : (
+                      <StudioSelect
+                        value={String(audCmpBitrate)}
+                        onChange={(v) => setAudCmpBitrate(Number(v))}
+                        compact
+                        options={[
+                          { value: '64', label: '64 Kbps (เล็กสุด)' },
+                          { value: '96', label: '96 Kbps (เสียงพูด)' },
+                          { value: '128', label: '128 Kbps (แนะนำ)' },
+                          { value: '192', label: '192 Kbps (คมชัด)' },
+                        ]}
+                      />
+                    )}
                   </div>
                 </div>
               )}
@@ -1390,16 +1435,22 @@ export const MediaForgeModule: React.FC = () => {
                         { value: '480', label: '480p' },
                       ]}
                     />
-                    <StudioSelect
-                      value={String(vidBitrate)}
-                      onChange={(v) => setVidBitrate(Number(v))}
-                      compact
-                      options={[
-                        { value: '600000', label: '600 Kbps' },
-                        { value: '1200000', label: '1.2 Mbps' },
-                        { value: '2500000', label: '2.5 Mbps' },
-                      ]}
-                    />
+                    {preset === 'target' ? (
+                      <div className="text-[10px] text-[var(--text-muted)] flex items-center">
+                        ปรับ bitrate ตามขนาดเป้าหมาย
+                      </div>
+                    ) : (
+                      <StudioSelect
+                        value={String(vidBitrate)}
+                        onChange={(v) => setVidBitrate(Number(v))}
+                        compact
+                        options={[
+                          { value: '600000', label: '600 Kbps' },
+                          { value: '1200000', label: '1.2 Mbps' },
+                          { value: '2500000', label: '2.5 Mbps' },
+                        ]}
+                      />
+                    )}
                   </div>
                 </div>
               )}
@@ -1407,7 +1458,7 @@ export const MediaForgeModule: React.FC = () => {
               <div className="flex gap-2">
                 <button
                   onClick={runCompress}
-                  disabled={!items.length || busy}
+                  disabled={!items.length || busy || (preset === 'target' && (targetDurationPending || targetDurationUnavailable))}
                   className="studio-btn studio-btn-primary flex-1 py-2.5 text-xs"
                 >
                   <Play size={14} />{' '}
@@ -1620,9 +1671,9 @@ export const MediaForgeModule: React.FC = () => {
                       : item.kind === 'image'
                       ? imageEstimate?.size
                       : item.kind === 'audio' && item.duration
-                      ? estimateByBitrate(item.duration, audCmpBitrate * 1000)
+                      ? estimateByBitrate(item.duration, getAudioBitrateKbps(item) * 1000)
                       : item.kind === 'video' && item.duration
-                      ? estimateByBitrate(item.duration, vidBitrate + 128000)
+                      ? estimateByBitrate(item.duration, getVideoBitrateBps(item) + 128000)
                       : undefined;
                   const estimateLoading =
                     tab === 'compress' && item.status !== 'done' &&
