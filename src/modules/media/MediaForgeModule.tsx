@@ -69,6 +69,29 @@ interface OutEntry {
 type ForgeTab = 'convert' | 'compress';
 type PresetId = 'max' | 'balanced' | 'high' | 'target';
 
+const VideoThumb: React.FC<{ url: string }> = ({ url }) => {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+  }, [url]);
+  if (failed) return <Film size={18} />;
+  return (
+    <>
+      <video
+        src={`${url}#t=0.5`}
+        muted
+        playsInline
+        preload="metadata"
+        onError={() => setFailed(true)}
+        className="w-full h-full object-cover"
+      />
+      <span className="absolute inset-0 bg-black/30 flex items-center justify-center text-white">
+        <Play size={14} className="fill-white/90" />
+      </span>
+    </>
+  );
+};
+
 async function compressImageBlob(
   file: File,
   qualityPct: number,
@@ -1563,9 +1586,10 @@ export const MediaForgeModule: React.FC = () => {
                                   kind: 'video',
                                 })
                               }
-                              className="w-12 h-12 rounded-lg bg-red-500/15 text-red-400 hover:bg-red-500/25 flex items-center justify-center shrink-0"
+                              title="คลิกเพื่อเล่นวิดีโอตัวอย่าง"
+                              className="relative group w-12 h-12 rounded-lg overflow-hidden border border-[var(--border-subtle)] hover:border-red-400 bg-red-500/15 text-red-400 flex items-center justify-center shrink-0 cursor-pointer"
                             >
-                              <Film size={18} />
+                              <VideoThumb url={item.outUrl || item.origUrl} />
                             </button>
                           ) : item.kind === 'audio' && item.origUrl ? (
                             <button
