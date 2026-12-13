@@ -1144,6 +1144,21 @@
             
             let infoContainer = document.createElement('div');
             infoContainer.className = 'media-info';
+            const getDisplayExt = (u, mType, isB64) => {
+                if (isB64) {
+                    const m = u.match(/^data:image\/([a-z0-9+.-]+);/i);
+                    const raw = (m && m[1] ? m[1] : 'img').toLowerCase();
+                    return 'B64 ' + (raw === 'jpeg' ? 'JPG' : raw === 'svg+xml' ? 'SVG' : raw.toUpperCase());
+                }
+                const clean = u.split('?')[0].split('#')[0];
+                const rawExt = (clean.split('.').pop() || '').toUpperCase();
+                if (/^[A-Z0-9]{2,5}$/.test(rawExt) && !['COM','NET','ORG','PHP','HTML','HTM'].includes(rawExt)) {
+                    return rawExt === 'JPEG' ? 'JPG' : rawExt;
+                }
+                return mType === 'video' ? 'MP4' : (mType === 'audio' ? 'AUDIO' : 'IMG');
+            };
+            const extLabel = getDisplayExt(s, mediaType, isDataUrl);
+
             let fname = cleanFilename(s, item.title);
 
             if (mediaType === 'youtube' || mediaType === 'social_video') {
@@ -1169,7 +1184,7 @@
 
             } else if (mediaType === 'video') {
                 const isM3U8 = s.includes('.m3u8') || s.includes('/hls/');
-                typeBadge.innerText = item.isMain ? '⭐ MAIN VIDEO' : (isM3U8 ? 'HLS STREAM' : 'VIDEO');
+                typeBadge.innerText = item.isMain ? ('⭐ MAIN • ' + (isM3U8 ? 'M3U8' : extLabel)) : (isM3U8 ? 'M3U8' : extLabel);
                 if (item.isMain) typeBadge.style.background = '#e11d48';
                 else if (isM3U8) typeBadge.style.background = '#8b5cf6';
                 
@@ -1234,7 +1249,7 @@
                 }
 
             } else if (mediaType === 'audio') {
-                typeBadge.innerText = 'AUDIO'; typeBadge.style.background = 'rgba(0, 123, 255, 0.7)';
+                typeBadge.innerText = extLabel; typeBadge.style.background = 'rgba(0, 123, 255, 0.7)';
                 let aud = document.createElement('audio');
                 aud.src = s; aud.preload = 'metadata';
                 
@@ -1255,7 +1270,7 @@
                 card.onmouseleave = () => musicIcon.style.transform = 'scale(1)';
 
             } else {
-                typeBadge.innerText = isDataUrl ? 'B64 IMG' : 'IMG'; 
+                typeBadge.innerText = extLabel; 
                 typeBadge.style.background = 'rgba(40, 167, 69, 0.7)';
                 let img = document.createElement('img');
                 img.src = s; img.loading = "lazy";
