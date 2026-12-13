@@ -156,6 +156,7 @@ export const DownloaderModule: React.FC = () => {
   const [filterKind, setFilterKind] = useState<'all' | 'image' | 'video' | 'audio' | 'file'>('all');
   const [sizeFilter, setSizeFilter] = useState<'all' | 'no_tiny' | 'medium' | 'large'>('all');
   const [dedupe, setDedupe] = useState(true);
+  const [hideAds, setHideAds] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
@@ -389,8 +390,18 @@ export const DownloaderModule: React.FC = () => {
 
   const visibleItems = useMemo(() => {
     const seen = new Set<string>();
+    const adUrlRe = /(?:^|[-_/])(?:728x90|728x200|728x100|468x60|320x100|320x50|970x90|970x250|160x600|120x600|ufabet|ufa\d+|ufaza|ufagaol|ufafat|ufanance|ufac\d+|pgslot|pigpgslot|sagame|sa168\d*|sexygame\d*|sexy365|sexy355|baccarat|sbobet|bet168|bet888|lotto\d+|slot\d+|mahagame\d*|ssgame\d*|kingdom66|pgk44|pgw44)(?:[-_./]|$)/i;
     return items.filter((item) => {
       if (filterKind !== 'all' && item.kind !== filterKind) return false;
+      if (hideAds && item.kind === 'image') {
+        const cleanUrl = item.url.toLowerCase().split('?')[0].split('#')[0];
+        if (!item.isBase64 && adUrlRe.test(cleanUrl)) return false;
+        if (item.width && item.height) {
+          const isWideBanner = item.width >= 450 && item.height <= 220 && item.width / item.height >= 3.2;
+          const isTallSky = item.height >= 450 && item.width <= 180 && item.height / item.width >= 3.2;
+          if (isWideBanner || isTallSky) return false;
+        }
+      }
       if (dedupe) {
         const key = item.isBase64 ? item.url.slice(0, 120) : item.url.split('?')[0];
         if (seen.has(key)) return false;
@@ -404,7 +415,7 @@ export const DownloaderModule: React.FC = () => {
       }
       return true;
     });
-  }, [items, filterKind, sizeFilter, dedupe]);
+  }, [items, filterKind, sizeFilter, dedupe, hideAds]);
 
   const selectedItems = visibleItems.filter((i) => i.selected);
 
@@ -978,6 +989,18 @@ export const DownloaderModule: React.FC = () => {
                   onChange={(e) => setDedupe(e.target.checked)}
                 />
                 ซ่อนซ้ำ
+              </label>
+
+              <label
+                className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer pl-1"
+                title="ซ่อนแบนเนอร์โฆษณา / ป้ายเว็บพนัน (เอาติ๊กออกเพื่อดูทั้งหมด)"
+              >
+                <input
+                  type="checkbox"
+                  checked={hideAds}
+                  onChange={(e) => setHideAds(e.target.checked)}
+                />
+                ซ่อนโฆษณา
               </label>
             </div>
 
