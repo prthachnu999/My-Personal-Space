@@ -151,6 +151,47 @@
         addMedia(window.location.href, currentPageType, pageOgImage, document.title || 'Current Page', true);
     }
 
+    // Detect stacked/layered image pairs on the page (e.g. base manga image + transparent translation overlay)
+    const overlayByBaseUrl = new Map();
+    const overlayUrlSet = new Set();
+    try {
+        const visibleImgs = Array.from(document.images).filter(el => {
+            const u = el.currentSrc || el.src;
+            if (!u || u.startsWith('data:')) return false;
+            const r = el.getBoundingClientRect();
+            return r.width >= 180 && r.height >= 180;
+        });
+        for (let i = 0; i < visibleImgs.length; i++) {
+            const a = visibleImgs[i];
+            const ra = a.getBoundingClientRect();
+            const ua = a.currentSrc || a.src;
+            for (let j = i + 1; j < visibleImgs.length; j++) {
+                const b = visibleImgs[j];
+                const rb = b.getBoundingClientRect();
+                const ub = b.currentSrc || b.src;
+                if (ua === ub) continue;
+                const sameBox =
+                    Math.abs(ra.left - rb.left) <= 18 &&
+                    Math.abs(ra.top - rb.top) <= 18 &&
+                    Math.abs(ra.width - rb.width) <= 24 &&
+                    Math.abs(ra.height - rb.height) <= 24;
+                if (sameBox) {
+                    const sa = window.getComputedStyle(a);
+                    const sb = window.getComputedStyle(b);
+                    const aLooksOverlay = /\/(?:thai|overlay|text|trans|tl)\//i.test(ua) || (sa.position === 'absolute' && sb.position !== 'absolute');
+                    const bLooksOverlay = /\/(?:thai|overlay|text|trans|tl)\//i.test(ub) || (sb.position === 'absolute' && sa.position !== 'absolute');
+                    let baseU = ua, overU = ub;
+                    if (aLooksOverlay && !bLooksOverlay) { baseU = ub; overU = ua; }
+                    if (!overlayByBaseUrl.has(baseU)) {
+                        overlayByBaseUrl.set(baseU, overU);
+                        overlayUrlSet.add(overU);
+                    }
+                }
+            }
+        }
+    } catch(e) {}
+    const hasLayeredImages = overlayByBaseUrl.size > 0;
+
     Array.from(document.images).forEach(e => {
         if (e.currentSrc) addMedia(e.currentSrc, 'image', null, e.alt);
         if (e.src && e.src !== e.currentSrc) addMedia(e.src, 'image', null, e.alt);
@@ -492,6 +533,10 @@
                         <button class="filter-btn" data-duration="long">ยาว (&gt;3 นาที)</button>
                     </div>
                 </div>
+                <div class="filter-row" id="row-search-filter">
+                    <span class="filter-label">กรองลิงก์</span>
+                    <input id="krt-search-input" type="text" placeholder="พิมพ์คำค้นหา หรือ -คำที่ต้องการซ่อน (เช่น -thai)" style="flex:1; min-width:200px; max-width:360px; padding:6px 10px; border-radius:9px; border:1px solid rgba(255,255,255,0.12); background:#18181c; color:#f4f4f5; font-size:12px; outline:none;" />
+                </div>
             </div>
 
             <div class="info-text">
@@ -500,6 +545,9 @@
                     <button id="krt-cancel-dl" style="display:none; padding:3px 10px; font-size:11px; border-radius:8px; background:rgba(239,68,68,0.18); color:#fca5a5; border:1px solid rgba(239,68,68,0.45);">✕ ยกเลิกโหลด</button>
                 </div>
                 <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
+                    <label id="krt-merge-layers-wrap" style="font-size:12px; color:#22d3ee; font-weight:600; cursor:pointer; display:${hasLayeredImages ? 'flex' : 'none'}; align-items:center; gap:6px;" title="รวมภาพหลัก + เลเยอร์คำแปลซ้อนกันเป็นภาพเดียว (เอาติ๊กออกเพื่อแยกไฟล์)">
+                        <input type="checkbox" id="krt-merge-layers" checked style="accent-color:#06b6d4;"> รวมภาพซ้อน (${overlayByBaseUrl.size} คู่)
+                    </label>
                     <label style="font-size:12px; color:#a1a1aa; cursor:pointer; display:flex; align-items:center; gap:6px;" title="ซ่อนรูปที่โหลดไม่ขึ้น (!)">
                         <input type="checkbox" id="krt-hide-broken" checked style="accent-color:#06b6d4;"> ซ่อนรูปเสีย
                     </label>
@@ -523,7 +571,10 @@
             <div id="lb-close" class="lb-close">${SVGs.times}</div>
             <div id="lb-prev" class="lb-nav lb-prev">&#10094;</div>
             <div id="lb-content-wrapper" class="lb-content-wrapper">
-                <img id="lb-img" class="lb-media" style="display:none;" src="">
+                <div id="lb-img-stack" style="display:none; position:relative; max-width:90%; max-height:85%; align-items:center; justify-content:center;">
+                    <img id="lb-img" class="lb-media" style="display:block; max-width:100%; max-height:85vh;" src="">
+                    <img id="lb-img-overlay" style="display:none; position:absolute; inset:0; width:100%; height:100%; object-fit:contain; pointer-events:none; border-radius:10px;" src="">
+                </div>
                 <video id="lb-vid" class="lb-media" style="display:none; max-width:90%; max-height:85%;" controls></video>
                 <audio id="lb-aud" class="lb-media" style="display:none; width:80%;" controls></audio>
                 <iframe id="lb-iframe" class="lb-media" style="display:none; width:90%; height:85%; border:none; border-radius:12px; background:#000;" allowfullscreen allow="autoplay"></iframe>
@@ -882,6 +933,45 @@
         return null;
     };
 
+    const mergeLayeredImageBlobs = async (baseUrl, overlayUrl) => {
+        const [baseBlob, overBlob] = await Promise.all([fetchMedia(baseUrl), fetchMedia(overlayUrl)]);
+        if (!baseBlob) return null;
+        if (!overBlob) return baseBlob;
+        const loadBmp = (blob) => new Promise((resolve, reject) => {
+            const u = URL.createObjectURL(blob);
+            const im = new Image();
+            im.onload = () => { URL.revokeObjectURL(u); resolve(im); };
+            im.onerror = (e) => { URL.revokeObjectURL(u); reject(e); };
+            im.src = u;
+        });
+        try {
+            const [imBase, imOver] = await Promise.all([loadBmp(baseBlob), loadBmp(overBlob)]);
+            const w = imBase.naturalWidth || imOver.naturalWidth;
+            const h = imBase.naturalHeight || imOver.naturalHeight;
+            const canvas = document.createElement('canvas');
+            canvas.width = w;
+            canvas.height = h;
+            const ctx = canvas.getContext('2d');
+            ctx.drawImage(imBase, 0, 0, w, h);
+            ctx.drawImage(imOver, 0, 0, w, h);
+            return await new Promise(resolve => canvas.toBlob(b => resolve(b || baseBlob), 'image/webp', 0.92));
+        } catch(e) {
+            return baseBlob;
+        }
+    };
+
+    const isMergeLayersOn = () => {
+        const el = shadow.getElementById('krt-merge-layers');
+        return !!(hasLayeredImages && el && el.checked);
+    };
+
+    const fetchMediaOrMerged = async (url) => {
+        if (isMergeLayersOn() && overlayByBaseUrl.has(url)) {
+            return await mergeLayeredImageBlobs(url, overlayByBaseUrl.get(url));
+        }
+        return await fetchMedia(url);
+    };
+
     const b64toBlob = (b64Data) => {
         try {
             let parts = b64Data.split(',');
@@ -944,16 +1034,34 @@
         const hideTiny = hideTinyEl ? hideTinyEl.checked : false;
         const hideBrokenEl = shadow.getElementById('krt-hide-broken');
         const hideBroken = hideBrokenEl ? hideBrokenEl.checked : true;
+        const mergeOn = isMergeLayersOn();
+        const searchEl = shadow.getElementById('krt-search-input');
+        const rawQuery = (searchEl ? searchEl.value : '').trim().toLowerCase();
         const cards = shadow.querySelectorAll('.media-card');
         cards.forEach(card => {
             const width = parseInt(card.getAttribute('data-width') || 0);
             const height = parseInt(card.getAttribute('data-height') || 0);
             const duration = parseFloat(card.getAttribute('data-duration') || 0);
             const mediaType = card.getAttribute('data-type'); 
-            const url = card.querySelector('.chk-select').getAttribute('data-url').toLowerCase();
+            const origUrl = card.querySelector('.chk-select').getAttribute('data-url') || '';
+            const url = origUrl.toLowerCase();
             const ext = url.split('.').pop().split('?')[0];
             
+            const overlayImgEl = card.querySelector('.krt-layer-overlay');
+            if (overlayImgEl) overlayImgEl.style.display = mergeOn ? 'block' : 'none';
+
             let show = true;
+            if (mergeOn && overlayUrlSet.has(origUrl)) show = false;
+            if (show && rawQuery) {
+                const tokens = rawQuery.split(/\s+/).filter(Boolean);
+                for (const tk of tokens) {
+                    if (tk.startsWith('-') && tk.length > 1) {
+                        if (url.includes(tk.slice(1))) { show = false; break; }
+                    } else if (!url.includes(tk)) {
+                        show = false; break;
+                    }
+                }
+            }
             
             if (currentMainType !== 'all' && mediaType !== currentMainType) show = false;
             
@@ -1025,6 +1133,10 @@
     if (hideTinyChk) hideTinyChk.addEventListener('change', () => applyVisualFilters());
     const hideBrokenChk = shadow.getElementById('krt-hide-broken');
     if (hideBrokenChk) hideBrokenChk.addEventListener('change', () => applyVisualFilters());
+    const mergeLayersChk = shadow.getElementById('krt-merge-layers');
+    if (mergeLayersChk) mergeLayersChk.addEventListener('change', () => applyVisualFilters());
+    const searchInputEl = shadow.getElementById('krt-search-input');
+    if (searchInputEl) searchInputEl.addEventListener('input', () => applyVisualFilters());
 
     shadow.querySelectorAll('#mainTypeFilters .filter-btn').forEach(btn => {
         btn.onclick = () => {
@@ -1270,8 +1382,9 @@
                 card.onmouseleave = () => musicIcon.style.transform = 'scale(1)';
 
             } else {
-                typeBadge.innerText = extLabel; 
-                typeBadge.style.background = 'rgba(40, 167, 69, 0.7)';
+                const pairedOverlayUrl = overlayByBaseUrl.get(s);
+                typeBadge.innerText = pairedOverlayUrl ? ('รวมเลเยอร์ • ' + extLabel) : extLabel; 
+                typeBadge.style.background = pairedOverlayUrl ? 'rgba(6, 182, 212, 0.85)' : 'rgba(40, 167, 69, 0.7)';
                 let img = document.createElement('img');
                 img.src = s; img.loading = "lazy";
                 
@@ -1314,6 +1427,15 @@
                 
                 infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Image...</span>`;
                 imgContainer.appendChild(img);
+                if (pairedOverlayUrl) {
+                    let ovImg = document.createElement('img');
+                    ovImg.className = 'krt-layer-overlay';
+                    ovImg.src = pairedOverlayUrl;
+                    ovImg.loading = 'lazy';
+                    ovImg.style.cssText = 'position:absolute;inset:6px;width:calc(100% - 12px);height:calc(100% - 12px);object-fit:contain;pointer-events:none;border-radius:6px;';
+                    ovImg.style.display = isMergeLayersOn() ? 'block' : 'none';
+                    imgContainer.appendChild(ovImg);
+                }
             }
 
             let actions = document.createElement('div');
@@ -1373,7 +1495,7 @@
                 
                 let b = null;
                 if (isDataUrl) b = b64toBlob(s);
-                else b = await fetchMedia(s);
+                else b = await fetchMediaOrMerged(s);
 
                 if(b) {
                     let u2 = URL.createObjectURL(b);
@@ -1542,7 +1664,9 @@
     // === Lightbox ===
     let sc = 1, tx = 0, ty = 0, isDragging = false, startX, startY, initDist = 0, initScale = 1, startTouchX = 0, isSwiping = false;
     const lbContentWrapper = shadow.getElementById('lb-content-wrapper');
+    const lbImgStack = shadow.getElementById('lb-img-stack');
     const lbImg = shadow.getElementById('lb-img');
+    const lbImgOverlay = shadow.getElementById('lb-img-overlay');
     const lbVid = shadow.getElementById('lb-vid');
     const lbAud = shadow.getElementById('lb-aud');
     const lbIframe = shadow.getElementById('lb-iframe');
@@ -1583,6 +1707,8 @@
         
         let item = mediaArray.find(m => m.url === src) || {url: src, type: type, thumb: null};
 
+        if (lbImgStack) lbImgStack.style.display = 'none';
+        if (lbImgOverlay) { lbImgOverlay.style.display = 'none'; lbImgOverlay.src = ''; }
         lbImg.style.display = 'none'; lbVid.style.display = 'none'; lbAud.style.display = 'none'; lbIframe.style.display = 'none';
         lbVid.pause(); lbVid.src = ''; lbAud.pause(); lbAud.src = ''; lbIframe.src = '';
         sc = 1; tx = 0; ty = 0; 
@@ -1597,17 +1723,23 @@
                 window.open(src, '_blank'); return; 
             }
         } else if (type === 'social_video') {
+            if (lbImgStack) lbImgStack.style.display = 'flex';
             lbImg.src = item.thumb || 'https://via.placeholder.com/600x400/1a1a1a/ff3333?text=Click+to+Open+Social+Video'; 
             lbImg.style.display = 'block'; 
-            activeLbElement = lbImg;
+            activeLbElement = lbImgStack || lbImg;
             lbImg.onclick = () => window.open(src, '_blank');
         } else if (type === 'video') {
             lbVid.src = src; lbVid.style.display = 'block'; lbVid.play().catch(e=>{}); activeLbElement = lbVid;
         } else if (type === 'audio') {
             lbAud.src = src; lbAud.style.display = 'block'; lbAud.play().catch(e=>{}); activeLbElement = lbAud;
         } else {
-            lbImg.src = src; lbImg.style.display = 'block'; activeLbElement = lbImg;
-            lbImg.onclick = null; 
+            if (lbImgStack) lbImgStack.style.display = 'flex';
+            lbImg.src = src; lbImg.style.display = 'block'; activeLbElement = lbImgStack || lbImg;
+            lbImg.onclick = null;
+            if (lbImgOverlay && isMergeLayersOn() && overlayByBaseUrl.has(src)) {
+                lbImgOverlay.src = overlayByBaseUrl.get(src);
+                lbImgOverlay.style.display = 'block';
+            }
         }
 
         updateTransform();
@@ -1744,9 +1876,9 @@
                         else if(thumbUrl && thumbUrl.startsWith('data:')) b = b64toBlob(thumbUrl);
                         ext = 'jpg';
                     } else {
-                        b = await fetchMedia(s);
+                        b = await fetchMediaOrMerged(s);
                         if(b) {
-                            ext = s.split('.').pop().split('?')[0].toLowerCase();
+                            ext = (isMergeLayersOn() && overlayByBaseUrl.has(s)) ? 'webp' : s.split('.').pop().split('?')[0].toLowerCase();
                             if(!['jpg','jpeg','png','gif','webp','svg','mp4','webm','ogg','mov','m4v','mp3','wav','m4a'].includes(ext)) {
                                 ext = type === 'video' ? 'mp4' : (type === 'audio' ? 'mp3' : 'jpg');
                             }
@@ -1848,7 +1980,7 @@
                 const type = selected[i].getAttribute('data-type') || 'img';
                 if (!s || s.startsWith('blob:')) continue;
                 try {
-                    const b = s.startsWith('data:image/') ? b64toBlob(s) : await fetchMedia(s);
+                    const b = s.startsWith('data:image/') ? b64toBlob(s) : await fetchMediaOrMerged(s);
                     if (b) {
                         let ext = s.startsWith('data:image/')
                             ? ((s.match(/data:image\/([a-z0-9+.-]+);/i) || [])[1] || 'jpg').replace('jpeg', 'jpg')
@@ -1901,7 +2033,7 @@
                     const type = selected[i].getAttribute('data-type') || 'img';
                     if (s && !s.startsWith('blob:')) {
                         try {
-                            let b = s.startsWith('data:image/') ? b64toBlob(s) : await fetchMedia(s);
+                            let b = s.startsWith('data:image/') ? b64toBlob(s) : await fetchMediaOrMerged(s);
                             if (b) {
                                 let ext = s.startsWith('data:image/')
                                     ? ((s.match(/data:image\/([a-z0-9+.-]+);/i) || [])[1] || 'jpg').replace('jpeg', 'jpg')
