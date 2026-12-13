@@ -151,7 +151,15 @@
         addMedia(window.location.href, currentPageType, pageOgImage, document.title || 'Current Page', true);
     }
 
-    Array.from(document.images).forEach(e => addMedia(e.src, 'image', null, e.alt));
+    Array.from(document.images).forEach(e => {
+        if (e.currentSrc) addMedia(e.currentSrc, 'image', null, e.alt);
+        if (e.src && e.src !== e.currentSrc) addMedia(e.src, 'image', null, e.alt);
+    });
+    Array.from(document.querySelectorAll('picture source[srcset], picture source[data-srcset]')).forEach(srcEl => {
+        const ss = srcEl.getAttribute('srcset') || srcEl.getAttribute('data-srcset') || '';
+        const parts = ss.split(',').map(p => p.trim().split(/\s+/)[0]).filter(Boolean);
+        if (parts.length) addMedia(parts[parts.length - 1], 'image');
+    });
     
     Array.from(document.querySelectorAll('video')).forEach((e, idx) => {
         const isMainPlayer = (idx === 0) || !!e.closest('#video, .video-player, [id*="player"], [class*="player"]');
@@ -805,8 +813,9 @@
             }
         } catch(e) {}
 
-        // Fallback to proxies (prioritize faster ones)
+        // Fallback to proxies (prioritize our own Cloudflare Proxy with page Referer first!)
         const proxies = [
+            CLOUD_PROXY_BASE + encodeURIComponent(url) + '&referer=' + encodeURIComponent(window.location.href),
             'https://corsproxy.io/?' + encodeURIComponent(url),
             'https://api.codetabs.com/v1/proxy?quest=' + encodeURIComponent(url)
         ];
@@ -1212,10 +1221,15 @@
                 img.onerror = function() {
                     if(isDataUrl) return;
                     let rts = parseInt(this.getAttribute('data-rts'));
-                    let pxs = ['https://images.weserv.nl/?url=', 'https://corsproxy.io/?', 'https://api.codetabs.com/v1/proxy?quest='];
+                    let pxs = [
+                        CLOUD_PROXY_BASE,
+                        'https://images.weserv.nl/?url=',
+                        'https://corsproxy.io/?',
+                        'https://api.codetabs.com/v1/proxy?quest='
+                    ];
                     if (rts < pxs.length) {
                         this.setAttribute('data-rts', rts + 1);
-                        this.src = pxs[rts] + encodeURIComponent(s);
+                        this.src = pxs[rts] + encodeURIComponent(s) + (rts === 0 ? '&referer=' + encodeURIComponent(window.location.href) : '');
                     } else {
                         // รูปโหลดไม่สำเร็จ: ซ่อนอัตโนมัติและเอาติ๊กถูกออกไม่ให้รกจอหรือติดลง ZIP
                         this.src = 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="%23ef4444"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>';
@@ -1812,29 +1826,37 @@
             btnFolder.disabled = true;
             btnFolder.innerHTML = `${SVGs.spin} กำลังบันทึก...`;
             let saved = 0;
-            for (let i = 0; i < selected.length; i++) {
-                const s = selected[i].getAttribute('data-url');
-                const type = selected[i].getAttribute('data-type') || 'img';
-                if (!s || s.startsWith('blob:')) continue;
-                try {
-                    let b = s.startsWith('data:image/') ? b64toBlob(s) : await fetchMedia(s);
-                    if (b) {
-                        let ext = s.startsWith('data:image/')
-                            ? ((s.match(/data:image\/([a-z0-9+.-]+);/i) || [])[1] || 'jpg').replace('jpeg', 'jpg')
-                            : (s.split('.').pop().split('?')[0].toLowerCase());
-                        if (!['jpg','jpeg','png','gif','webp','svg','mp4','webm','mov','mp3','wav','m4a'].includes(ext)) {
-                            ext = type === 'video' ? 'mp4' : (type === 'audio' ? 'mp3' : 'jpg');
-                        }
-                        const fname = `KIRITO_${type.toUpperCase()}_${String(i + 1).padStart(3, '0')}.${ext}`;
-                        const fh = await dirHandle.getFileHandle(fname, { create: true });
-                        const wr = await fh.createWritable();
-                        await wr.write(b);
-                        await wr.close();
-                        saved++;
+            let processed = 0;
+            let cursor = 0;
+            const concurrency = Math.min(6, selected.length);
+            await Promise.all(Array.from({ length: concurrency }, async () => {
+                while (cursor < selected.length) {
+                    const i = cursor++;
+                    const s = selected[i].getAttribute('data-url');
+                    const type = selected[i].getAttribute('data-type') || 'img';
+                    if (s && !s.startsWith('blob:')) {
+                        try {
+                            let b = s.startsWith('data:image/') ? b64toBlob(s) : await fetchMedia(s);
+                            if (b) {
+                                let ext = s.startsWith('data:image/')
+                                    ? ((s.match(/data:image\/([a-z0-9+.-]+);/i) || [])[1] || 'jpg').replace('jpeg', 'jpg')
+                                    : (s.split('.').pop().split('?')[0].toLowerCase());
+                                if (!['jpg','jpeg','png','gif','webp','svg','mp4','webm','mov','mp3','wav','m4a'].includes(ext)) {
+                                    ext = type === 'video' ? 'mp4' : (type === 'audio' ? 'mp3' : 'jpg');
+                                }
+                                const fname = `KIRITO_${type.toUpperCase()}_${String(i + 1).padStart(3, '0')}.${ext}`;
+                                const fh = await dirHandle.getFileHandle(fname, { create: true });
+                                const wr = await fh.createWritable();
+                                await wr.write(b);
+                                await wr.close();
+                                saved++;
+                            }
+                        } catch (err) {}
                     }
-                } catch (err) {}
-                statusText.innerText = `กำลังบันทึกลงโฟลเดอร์ ${i + 1}/${selected.length} (สำเร็จ ${saved})`;
-            }
+                    processed++;
+                    statusText.innerText = `⚡ บันทึกลงโฟลเดอร์ (6 เธรด) ${processed}/${selected.length} (สำเร็จ ${saved})`;
+                }
+            }));
             statusText.innerText = `บันทึกลงโฟลเดอร์สำเร็จ ${saved}/${selected.length} ไฟล์!`;
             statusText.style.color = '#22d3ee';
             btnFolder.innerHTML = `${SVGs.check} สำเร็จ (${saved})`;
