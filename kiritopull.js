@@ -1409,16 +1409,20 @@
                     if(vidId && vidId[1]) thumbUrl = `https://img.youtube.com/vi/${vidId[1]}/hqdefault.jpg`;
                 }
                 
-                let img = document.createElement('img');
-                img.src = thumbUrl || 'https://via.placeholder.com/300x160/1a1a1a/ff3333?text=Video+Link';
-                img.style.opacity = '0.8';
+                if (thumbUrl) {
+                    let img = document.createElement('img');
+                    img.src = thumbUrl;
+                    img.style.opacity = '0.85';
+                    img.onerror = function() { this.remove(); };
+                    imgContainer.appendChild(img);
+                }
                 
                 let playIcon = document.createElement('div');
                 playIcon.className = "play-overlay";
                 playIcon.innerHTML = "▶️";
 
                 infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Link</span>`;
-                imgContainer.append(img, playIcon);
+                imgContainer.appendChild(playIcon);
 
             } else if (mediaType === 'video') {
                 const isM3U8 = s.includes('.m3u8') || s.includes('/hls/');
@@ -1862,11 +1866,16 @@
                 window.open(src, '_blank'); return; 
             }
         } else if (type === 'social_video') {
-            if (lbImgStack) lbImgStack.style.display = 'flex';
-            lbImg.src = item.thumb || 'https://via.placeholder.com/600x400/1a1a1a/ff3333?text=Click+to+Open+Social+Video'; 
-            lbImg.style.display = 'block'; 
-            activeLbElement = lbImgStack || lbImg;
-            lbImg.onclick = () => window.open(src, '_blank');
+            if (item.thumb) {
+                if (lbImgStack) lbImgStack.style.display = 'flex';
+                lbImg.src = item.thumb;
+                lbImg.style.display = 'block';
+                activeLbElement = lbImgStack || lbImg;
+                lbImg.onclick = () => window.open(src, '_blank');
+            } else {
+                window.open(src, '_blank');
+                return;
+            }
         } else if (type === 'video') {
             lbVid.src = src; lbVid.style.display = 'block'; lbVid.play().catch(e=>{}); activeLbElement = lbVid;
         } else if (type === 'audio') {
