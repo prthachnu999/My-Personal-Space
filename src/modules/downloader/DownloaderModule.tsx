@@ -244,10 +244,8 @@ export const DownloaderModule: React.FC = () => {
         try {
           if (isHls) {
             const emptyCap: { thumb: string | null; width?: number; height?: number; duration?: number } = { thumb: null };
-            const [meta, cap] = await Promise.all([
-              it.hlsMeta ? Promise.resolve(null) : inspectHlsPlaylist(it.url, CLOUD_API_URL).catch(() => null),
-              captureHlsThumbnail(it.url, CLOUD_API_URL).catch(() => emptyCap),
-            ]);
+            const meta = await inspectHlsPlaylist(it.url, CLOUD_API_URL).catch(() => null);
+            const cap = await captureHlsThumbnail(it.url, CLOUD_API_URL, 15000, meta).catch(() => emptyCap);
             if (cancelled) break;
             const mins = meta ? Math.round(meta.totalDurationSec / 60) : 0;
             const resLabel = meta?.resolution

@@ -340,17 +340,45 @@ function snapVideoFrame(video: HTMLVideoElement): string | null {
 }
 
 /**
- * Capture a real preview frame from an HLS (.m3u8) stream using hls.js through the Cloud Proxy.
- * Automatically seeks ~3-5s in to skip black intro frames, then destroys the Hls instance immediately.
+ * Capture a real preview frame from an HLS (.m3u8) stream using hls.js.
+ * Builds a tiny in-memory 2-segment mini-playlist with absolute proxied URLs so:
+ * 1) Relative segment paths (like video0.jpeg) NEVER break on proxy rewrite
+ * 2) Even 9,000-segment playlists capture a thumbnail in ~1-2 seconds
+ * 3) Automatically picks a segment ~2% into the video to skip black intro frames
  */
 export async function captureHlsThumbnail(
   m3u8Url: string,
   proxyBase: string,
-  timeoutMs = 14000
+  timeoutMs = 15000,
+  preInspected?: HlsInspectResult | null
 ): Promise<{ thumb: string | null; width?: number; height?: number; duration?: number }> {
   if (!Hls.isSupported()) {
     return { thumb: null };
   }
+
+  let info = preInspected ?? null;
+  if (!info) {
+    try {
+      info = await inspectHlsPlaylist(m3u8Url, proxyBase);
+    } catch {
+      return { thumb: null };
+    }
+  }
+  if (!info || info.encrypted || !info.segments.length) {
+    return { thumb: null };
+  }
+
+  // Pick a segment ~2% into the clip (capped at index 20) to skip black intro screens
+  const pickIdx =
+    info.segments.length > 5
+      ? Math.min(20, Math.max(2, Math.floor(info.segments.length * 0.02)))
+      : 0;
+  const chosenSegs = info.segments.slice(pickIdx, pickIdx + 2);
+  const segLines = chosenSegs
+    .map((u) => `#EXTINF:6.0,\n${buildProxyUrl(proxyBase, u)}`)
+    .join('\n');
+  const miniPlaylist = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n${segLines}\n#EXT-X-ENDLIST\n`;
+  const miniBlobUrl = URL.createObjectURL(new Blob([miniPlaylist], { type: 'application/vnd.apple.mpegurl' }));
 
   return new Promise((resolve) => {
     const video = document.createElement('video');
@@ -359,29 +387,11 @@ export async function captureHlsThumbnail(
     video.crossOrigin = 'anonymous';
     video.preload = 'auto';
 
-    // Subclass default loader so hls.js resolves relative segment URLs against the real m3u8 origin,
-    // while every actual XHR fetch goes through our CORS-free Cloud Proxy.
-    const BaseLoader = Hls.DefaultConfig.loader;
-    class ProxyLoader extends BaseLoader {
-      load(
-        context: Parameters<InstanceType<typeof BaseLoader>['load']>[0],
-        config: Parameters<InstanceType<typeof BaseLoader>['load']>[1],
-        callbacks: Parameters<InstanceType<typeof BaseLoader>['load']>[2]
-      ) {
-        const origUrl = context.url;
-        if (origUrl && !origUrl.startsWith(proxyBase)) {
-          context.url = buildProxyUrl(proxyBase, origUrl);
-        }
-        super.load(context, config, callbacks);
-      }
-    }
-
     const hls = new Hls({
-      loader: ProxyLoader as unknown as typeof Hls.DefaultConfig.loader,
       enableWorker: false,
       maxBufferLength: 6,
       maxMaxBufferLength: 10,
-      startPosition: 3,
+      startPosition: 0,
     });
 
     let settled = false;
@@ -394,6 +404,7 @@ export async function captureHlsThumbnail(
       } catch {
         // ignore
       }
+      URL.revokeObjectURL(miniBlobUrl);
       video.removeAttribute('src');
       video.load();
       resolve(res);
@@ -405,41 +416,37 @@ export async function captureHlsThumbnail(
         thumb,
         width: video.videoWidth || undefined,
         height: video.videoHeight || undefined,
-        duration: Number.isFinite(video.duration) ? video.duration : undefined,
+        duration: info?.totalDurationSec || undefined,
       });
     }, timeoutMs);
 
     let sought = false;
-    video.onloadeddata = () => {
-      const dur = Number.isFinite(video.duration) ? video.duration : 0;
-      const targetTime = dur > 10 ? Math.min(8, dur * 0.05) : dur > 2 ? 1.5 : 0;
-      if (!sought && targetTime > 0.5 && Math.abs(video.currentTime - targetTime) > 1) {
-        sought = true;
-        try {
-          video.currentTime = targetTime;
-          return;
-        } catch {
-          // capture immediately if seek fails
-        }
-      }
+    const tryCapture = () => {
       const thumb = snapVideoFrame(video);
-      finish({
-        thumb,
-        width: video.videoWidth || undefined,
-        height: video.videoHeight || undefined,
-        duration: dur || undefined,
-      });
+      if (thumb) {
+        finish({
+          thumb,
+          width: video.videoWidth || undefined,
+          height: video.videoHeight || undefined,
+          duration: info?.totalDurationSec || undefined,
+        });
+      }
     };
 
-    video.onseeked = () => {
-      const thumb = snapVideoFrame(video);
-      finish({
-        thumb,
-        width: video.videoWidth || undefined,
-        height: video.videoHeight || undefined,
-        duration: Number.isFinite(video.duration) ? video.duration : undefined,
-      });
+    video.onloadeddata = () => {
+      if (!sought) {
+        sought = true;
+        try {
+          video.currentTime = 0.5;
+          return;
+        } catch {
+          // fall through
+        }
+      }
+      tryCapture();
     };
+
+    video.onseeked = tryCapture;
 
     hls.on(Hls.Events.ERROR, (_ev, data) => {
       if (data.fatal) {
@@ -449,7 +456,7 @@ export async function captureHlsThumbnail(
 
     hls.attachMedia(video);
     hls.on(Hls.Events.MEDIA_ATTACHED, () => {
-      hls.loadSource(m3u8Url);
+      hls.loadSource(miniBlobUrl);
     });
   });
 }
