@@ -1177,7 +1177,14 @@
                 }
             }
             
-            if (currentMainType !== 'all' && mediaType !== currentMainType) show = false;
+            const isVideoLike = (mediaType === 'video' || mediaType === 'youtube' || mediaType === 'social_video');
+            if (currentMainType !== 'all') {
+                if (currentMainType === 'video') {
+                    if (!isVideoLike) show = false;
+                } else if (mediaType !== currentMainType) {
+                    show = false;
+                }
+            }
             
             if (show && currentSubType !== 'all') {
                 if (mediaType === 'image') {
