@@ -551,6 +551,168 @@
         setTimeout(() => { btn.innerHTML = origSvg; btn.style.background = ''; }, 2000);
     };
 
+    const CLOUD_PROXY_BASE = 'https://kirito-media-api.kirito-studio.workers.dev/proxy?url=';
+
+    const downloadHlsInOverlay = async (m3u8Url, rawTitle, btnEl) => {
+        const fetchSmart = async (u, preferProxy = false) => {
+            const order = preferProxy ? [true, false] : [false, true];
+            for (const useProxy of order) {
+                try {
+                    const target = useProxy ? CLOUD_PROXY_BASE + encodeURIComponent(u) : u;
+                    const r = await fetch(target);
+                    if (r.ok) return { res: r, usedProxy: useProxy };
+                } catch(e) {}
+            }
+            return null;
+        };
+
+        const origHtml = btnEl.innerHTML;
+        btnEl.disabled = true;
+        btnEl.innerHTML = SVGs.spin;
+        statusText.style.color = '#22d3ee';
+        statusText.innerText = 'กำลังอ่านรายการสตรีม (.m3u8)...';
+
+        try {
+            const first = await fetchSmart(m3u8Url, false);
+            if (!first) throw new Error('CSP_BLOCKED');
+            let text = await first.res.text();
+            if (!text.includes('#EXTM3U')) throw new Error('CSP_BLOCKED');
+            let curUrl = m3u8Url;
+            let useProxy = first.usedProxy;
+
+            if (text.includes('#EXT-X-STREAM-INF')) {
+                const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+                const variants = [];
+                for (let i = 0; i < lines.length; i++) {
+                    if (lines[i].startsWith('#EXT-X-STREAM-INF') && i + 1 < lines.length && !lines[i + 1].startsWith('#')) {
+                        const bw = parseInt((lines[i].match(/BANDWIDTH=(\d+)/i) || [])[1] || '0', 10);
+                        variants.push({ bw, url: new URL(lines[i + 1], curUrl).href });
+                    }
+                }
+                if (variants.length) {
+                    variants.sort((a, b) => b.bw - a.bw);
+                    curUrl = variants[0].url;
+                    const second = await fetchSmart(curUrl, useProxy);
+                    if (!second) throw new Error('CSP_BLOCKED');
+                    text = await second.res.text();
+                    useProxy = second.usedProxy;
+                }
+            }
+
+            if (/#EXT-X-KEY:(?!.*METHOD=NONE)/i.test(text)) {
+                throw new Error('สตรีมนี้ติดเข้ารหัส DRM — แนะนำโหลดผ่าน Local Engine ครับ');
+            }
+
+            const segs = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(l => new URL(l, curUrl).href);
+            if (!segs.length) throw new Error('ไม่พบชิ้นส่วนวิดีโอใน .m3u8');
+
+            const safeName = (rawTitle || 'KIRITO_HLS_' + Date.now()).replace(/[\\/:*?"<>|#\r\n\t]/g, '_').trim().slice(0, 70);
+            const outName = safeName.endsWith('.ts') ? safeName : (safeName + '.ts');
+
+            let writable = null;
+            if (typeof window.showSaveFilePicker === 'function') {
+                try {
+                    const fh = await window.showSaveFilePicker({
+                        suggestedName: outName,
+                        types: [{ description: 'MPEG-TS Video Stream', accept: { 'video/mp2t': ['.ts'] } }]
+                    });
+                    writable = await fh.createWritable();
+                } catch(e) {
+                    if (e && e.name === 'AbortError') {
+                        statusText.innerText = 'ยกเลิกการดาวน์โหลด';
+                        btnEl.disabled = false; btnEl.innerHTML = origHtml;
+                        return true;
+                    }
+                    writable = null;
+                }
+            }
+
+            const fetchSeg = async (u) => {
+                const target = useProxy ? CLOUD_PROXY_BASE + encodeURIComponent(u) : u;
+                for (let attempt = 0; attempt < 3; attempt++) {
+                    try {
+                        const r = await fetch(target);
+                        if (r.ok) {
+                            const buf = await r.arrayBuffer();
+                            if (buf.byteLength > 0) return new Uint8Array(buf);
+                        }
+                    } catch(e) {}
+                    await new Promise(r => setTimeout(r, 300 * (attempt + 1)));
+                }
+                throw new Error('โหลดชิ้นส่วนล้มเหลว');
+            };
+
+            const total = segs.length;
+            const concurrency = 8;
+            let done = 0, totalBytes = 0;
+            const t0 = performance.now();
+            const updateUi = () => {
+                const sec = Math.max(0.2, (performance.now() - t0) / 1000);
+                const mb = (totalBytes / 1048576).toFixed(1);
+                const spd = (totalBytes / 1048576 / sec).toFixed(2);
+                const pct = Math.round((done / total) * 100);
+                statusText.innerText = `⚡ โหลด HLS (8 เธรด) ${pct}% — ${done}/${total} ส่วน • ${mb} MB (${spd} MB/s)`;
+            };
+
+            if (writable) {
+                const batchSize = concurrency * 2;
+                try {
+                    for (let start = 0; start < total; start += batchSize) {
+                        const slice = segs.slice(start, start + batchSize);
+                        const batch = new Array(slice.length);
+                        let cursor = 0;
+                        await Promise.all(Array.from({ length: Math.min(concurrency, slice.length) }, async () => {
+                            while (cursor < slice.length) {
+                                const idx = cursor++;
+                                const chunk = await fetchSeg(slice[idx]);
+                                batch[idx] = chunk;
+                                done++; totalBytes += chunk.byteLength;
+                                updateUi();
+                            }
+                        }));
+                        for (const c of batch) await writable.write(c);
+                    }
+                    await writable.close();
+                } catch(e) {
+                    await writable.abort().catch(() => {});
+                    throw e;
+                }
+            } else {
+                const chunks = new Array(total);
+                let cursor = 0;
+                await Promise.all(Array.from({ length: concurrency }, async () => {
+                    while (cursor < total) {
+                        const idx = cursor++;
+                        const chunk = await fetchSeg(segs[idx]);
+                        chunks[idx] = chunk;
+                        done++; totalBytes += chunk.byteLength;
+                        updateUi();
+                    }
+                }));
+                const blob = new Blob(chunks, { type: 'video/mp2t' });
+                const u2 = URL.createObjectURL(blob);
+                const a2 = document.createElement('a'); a2.href = u2; a2.download = outName; a2.click();
+                setTimeout(() => URL.revokeObjectURL(u2), 4000);
+            }
+
+            const finalMb = (totalBytes / 1048576).toFixed(1);
+            statusText.style.color = '#10b981';
+            statusText.innerText = `✓ โหลดสตรีม HLS เสร็จสมบูรณ์ (${finalMb} MB) → ${outName}`;
+            showToast(`โหลดเสร็จแล้ว (${finalMb} MB) → ${outName}`, 'ok');
+            showTempIcon(btnEl, SVGs.check, origHtml);
+            btnEl.disabled = false;
+            return true;
+        } catch(err) {
+            btnEl.disabled = false;
+            btnEl.innerHTML = origHtml;
+            if (String(err && err.message) === 'CSP_BLOCKED') return false;
+            statusText.style.color = '#ef4444';
+            statusText.innerText = '✗ ' + (err && err.message ? err.message : 'โหลดสตรีมไม่สำเร็จ');
+            showToast(err && err.message ? err.message : 'โหลดสตรีมไม่สำเร็จ', 'err');
+            return true;
+        }
+    };
+
     const sendToLocalCompanion = async (url, title = '', referer = window.location.href) => {
         try {
             const ctrl = new AbortController();
@@ -1021,7 +1183,7 @@
             let btnDl = document.createElement('button');
             const isM3U8Stream = s.includes('.m3u8') || s.includes('/hls/');
             btnDl.className = 'btn-icon btn-dl'; 
-            btnDl.title = isM3U8Stream ? 'เปิดโหลดสตรีมบน My Personal Space (8 เธรด)' : 'ดาวน์โหลด'; 
+            btnDl.title = isM3U8Stream ? 'ดาวน์โหลดสตรีม HLS ทันที (8 เธรด)' : 'ดาวน์โหลด'; 
             btnDl.innerHTML = SVGs.dl;
             btnDl.onclick = async () => {
                 if (isM3U8Stream || mediaType === 'youtube' || mediaType === 'social_video') {
@@ -1042,25 +1204,19 @@
                         }
                     }
 
-                    if (isM3U8Stream || mediaType === 'youtube' || mediaType === 'social_video') {
-                        if (isMobile && isM3U8Stream) {
-                            try { await navigator.clipboard.writeText(s); } catch(e){
-                                let t = document.createElement('textarea'); t.value = s; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t);
-                            }
-                            showTempIcon(btnDl, SVGs.check, SVGs.dl);
-                            if (navigator.share) {
-                                navigator.share({
-                                    title: pageTitle || 'Kirito Stream Download',
-                                    text: 'เปิดด้วย Seal หรือ My Personal Space เพื่อเริ่มดาวน์โหลด',
-                                    url: s
-                                }).catch(() => {});
-                            } else {
-                                showToast('คัดลอกลิงก์สตรีมแล้ว! นำไปวางใน My Personal Space หรือแอป Seal ได้เลย', 'ok');
-                            }
-                            return;
-                        }
+                    if (isM3U8Stream) {
+                        // Download HLS (.m3u8) directly from this overlay (8 threads + Disk Streaming) without leaving the page!
+                        const handled = await downloadHlsInOverlay(s, pageTitle, btnDl);
+                        if (handled) return;
+                        // Only if site CSP blocks both direct & Cloud Proxy, fall back to opening My Personal Space
+                        try { await navigator.clipboard.writeText(s); } catch(e){}
+                        const webParams = new URLSearchParams({ autodl: s, title: pageTitle || '', thumb: item.thumb || pageOgImage || '' });
+                        window.open(`https://prthachnu999.github.io/My-Personal-Space/?${webParams.toString()}#downloader`, '_blank');
+                        showToast('เว็บนี้ติด CSP — เปิดโหลดต่อใน My Personal Space ให้แล้วครับ', 'warn');
+                        return;
+                    }
 
-                        // Open directly in My Personal Space Web Downloader with URL + real title + real cover!
+                    if (mediaType === 'youtube' || mediaType === 'social_video') {
                         try { await navigator.clipboard.writeText(s); } catch(e){}
                         const webParams = new URLSearchParams({
                             autodl: s,
