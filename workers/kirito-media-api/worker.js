@@ -1,0 +1,319 @@
+// ==========================================
+// KIRITO CLOUD MEDIA API (Cloudflare Worker)
+// Pure-web media extractor & CORS-free download proxy
+// Supports: Facebook (/share/p/, /posts/, /reel/, /watch),
+//           Instagram (/reel/, /p/, /tv/), TikTok, & general websites
+// ==========================================
+
+const UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+};
+
+function jsonResp(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...CORS_HEADERS,
+    },
+  });
+}
+
+function unescapeStr(s) {
+  return (s || '')
+    .replace(/\\u0026/gi, '&')
+    .replace(/\\u002F/gi, '/')
+    .replace(/\\\//g, '/')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#x27;/gi, "'")
+    .trim();
+}
+
+function sanitizeFilename(name, fallbackExt = 'mp4') {
+  const cleaned = (name || 'kirito_media')
+    .replace(/[\\/:*?"<>|\r\n\t]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 72);
+  if (/\.[a-z0-9]{2,5}$/i.test(cleaned)) return cleaned;
+  return `${cleaned || 'kirito_media'}.${fallbackExt}`;
+}
+
+function getMetaValues(html, prop) {
+  const esc = prop.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const out = [];
+  const r1 = new RegExp(`property=["']${esc}["'][^>]*content=["']([^"']+)["']`, 'gi');
+  const r2 = new RegExp(`content=["']([^"']+)["'][^>]*property=["']${esc}["']`, 'gi');
+  const r3 = new RegExp(`name=["']${esc}["'][^>]*content=["']([^"']+)["']`, 'gi');
+  for (const r of [r1, r2, r3]) {
+    let m;
+    while ((m = r.exec(html)) !== null) {
+      const val = unescapeStr(m[1]);
+      if (val && !out.includes(val)) out.push(val);
+    }
+  }
+  return out;
+}
+
+async function fetchHtml(url) {
+  const res = await fetch(url, {
+    redirect: 'follow',
+    headers: {
+      'User-Agent': UA,
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      'Accept-Language': 'en-US,en;q=0.9,th;q=0.8',
+      'Sec-Fetch-Dest': 'document',
+      'Sec-Fetch-Mode': 'navigate',
+      'Sec-Fetch-Site': 'none',
+    },
+  });
+  const text = await res.text();
+  return { finalUrl: res.url || url, status: res.status, html: text };
+}
+
+function dedupeItems(items) {
+  const seen = new Set();
+  const out = [];
+  for (const item of items) {
+    if (!item?.url || !item.url.startsWith('http')) continue;
+    const key = item.kind + '|' + item.url.split('?')[0].split('/').pop();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+async function extractInstagram(url) {
+  const { html, finalUrl } = await fetchHtml(url);
+  const title = (getMetaValues(html, 'og:title')[0] || 'Instagram_Media').split(' on Instagram')[0];
+  const ogImg = getMetaValues(html, 'og:image')[0] || '';
+  const items = [];
+
+  // 1. Progressive MP4 from video_versions (contains both video + audio!)
+  const vvMatches = [...html.matchAll(/"video_versions"\s*:\s*\[([^\]]+)\]/g)];
+  for (const blk of vvMatches) {
+    const urls = [...blk[1].matchAll(/"url"\s*:\s*"(https:[^"]+)"/g)].map((m) => unescapeStr(m[1]));
+    for (const u of urls) {
+      if (u.startsWith('http')) {
+        items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+        break; // Best quality is first
+      }
+    }
+  }
+
+  // 2. Fallback: video_url or og:video
+  if (!items.some((i) => i.kind === 'video')) {
+    const vu = html.match(/"video_url"\s*:\s*"(https:[^"]+)"/);
+    if (vu) {
+      items.push({ url: unescapeStr(vu[1]), kind: 'video', ext: 'mp4', thumb: ogImg, title });
+    } else {
+      for (const v of getMetaValues(html, 'og:video')) {
+        items.push({ url: v, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+      }
+    }
+  }
+
+  // 3. High-res images (for /p/ photo posts or cover image)
+  const dispMatches = [...html.matchAll(/"display_url"\s*:\s*"(https:[^"]+)"/g)];
+  for (const m of dispMatches) {
+    const u = unescapeStr(m[1]);
+    if (u.startsWith('http')) items.push({ url: u, kind: 'image', ext: 'jpg', title });
+  }
+  if (ogImg) {
+    items.push({ url: ogImg, kind: 'image', ext: 'jpg', title });
+  }
+
+  return { platform: 'instagram', title, finalUrl, items: dedupeItems(items) };
+}
+
+async function extractFacebook(url) {
+  const { html, finalUrl } = await fetchHtml(url);
+  const title = getMetaValues(html, 'og:title')[0] || getMetaValues(html, 'twitter:title')[0] || 'Facebook_Media';
+  const ogImg = getMetaValues(html, 'og:image')[0] || '';
+  const items = [];
+
+  // 1. Direct HD / SD MP4 video URLs embedded in Facebook HTML payload
+  const vidPatterns = [
+    /"browser_native_hd_url"\s*:\s*"(https:[^"]+)"/g,
+    /"playable_url_quality_hd"\s*:\s*"(https:[^"]+)"/g,
+    /"browser_native_sd_url"\s*:\s*"(https:[^"]+)"/g,
+    /"playable_url"\s*:\s*"(https:[^"]+)"/g,
+  ];
+  for (const pat of vidPatterns) {
+    for (const m of html.matchAll(pat)) {
+      const u = unescapeStr(m[1]);
+      if (u.startsWith('http')) {
+        items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+      }
+    }
+    if (items.some((i) => i.kind === 'video')) break; // Stop once HD or SD is found
+  }
+  for (const v of getMetaValues(html, 'og:video')) {
+    items.push({ url: v, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+  }
+
+  // 2. High-res Post Images (og:image + multi-photo all_subattachments)
+  const addFbImg = (u) => {
+    if (!u || !u.startsWith('http')) return;
+    const low = u.toLowerCase();
+    if (low.includes('/t39.1997-6/') || low.includes('static.xx.fbcdn.net') || low.includes('emoji.php')) return;
+    if (/[?&]stp=[^&]*(?:s50x50|p50x50|p100x100|p160x160|s160x160|p200x200)/i.test(low)) return;
+    items.push({ url: u, kind: 'image', ext: 'jpg', title });
+  };
+
+  for (const u of [...getMetaValues(html, 'og:image'), ...getMetaValues(html, 'twitter:image')]) {
+    addFbImg(u);
+  }
+  for (const sub of html.matchAll(/"all_subattachments"\s*:\s*\{.{0,12000}?"nodes"\s*:\s*\[(.{0,25000}?)\]/g)) {
+    for (const m of sub[1].matchAll(/"(?:photo_image|viewer_image|image)"\s*:\s*\{[^{}]*?"uri"\s*:\s*"(https:\\\/\\\/scontent[^"]+)"/g)) {
+      addFbImg(unescapeStr(m[1]));
+    }
+  }
+
+  return { platform: 'facebook', title, finalUrl, items: dedupeItems(items) };
+}
+
+async function extractTikTok(url) {
+  const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&hd=1`;
+  const res = await fetch(apiUrl, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+  const data = await res.json();
+  const d = data?.data;
+  if (!d) return { platform: 'tiktok', title: 'TikTok', finalUrl: url, items: [] };
+  const title = d.title || d.author?.nickname || 'TikTok_Video';
+  const items = [];
+  const bestVid = d.hdplay || d.play;
+  if (bestVid) items.push({ url: bestVid, kind: 'video', ext: 'mp4', thumb: d.cover || '', title });
+  if (Array.isArray(d.images)) {
+    for (const img of d.images) {
+      items.push({ url: img, kind: 'image', ext: 'jpg', title });
+    }
+  }
+  if (d.music) items.push({ url: d.music, kind: 'audio', ext: 'mp3', title: `${title}_audio` });
+  return { platform: 'tiktok', title, finalUrl: url, items: dedupeItems(items) };
+}
+
+async function extractGeneral(url) {
+  const { html, finalUrl } = await fetchHtml(url);
+  const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+  const title = titleMatch ? unescapeStr(titleMatch[1]) : new URL(finalUrl).hostname;
+  const items = [];
+
+  for (const v of getMetaValues(html, 'og:video')) {
+    items.push({ url: v, kind: 'video', ext: 'mp4', title });
+  }
+  for (const img of getMetaValues(html, 'og:image')) {
+    items.push({ url: img, kind: 'image', ext: 'jpg', title });
+  }
+
+  const mediaRe = /(?:https?:\/\/|\/\/)[^\s"'<>`\\)]+?\.(?:jpg|jpeg|png|webp|gif|svg|mp4|webm|mov|m3u8|mp3|wav|m4a)(?:\?[^\s"'<>`\\)]*)?/gi;
+  for (const m of html.matchAll(mediaRe)) {
+    let u = unescapeStr(m[0]);
+    if (u.startsWith('//')) u = 'https:' + u;
+    const ext = u.split('?')[0].split('.').pop().toLowerCase();
+    const kind = ['mp4', 'webm', 'mov', 'm3u8'].includes(ext)
+      ? 'video'
+      : ['mp3', 'wav', 'm4a'].includes(ext)
+      ? 'audio'
+      : 'image';
+    items.push({ url: u, kind, ext, title });
+    if (items.length >= 120) break;
+  }
+
+  return { platform: 'web', title, finalUrl, items: dedupeItems(items) };
+}
+
+export default {
+  async fetch(request) {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    const reqUrl = new URL(request.url);
+
+    if (reqUrl.pathname === '/' || reqUrl.pathname === '/health') {
+      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.0' });
+    }
+
+    if (reqUrl.pathname === '/extract') {
+      try {
+        let target = reqUrl.searchParams.get('url') || '';
+        if (!target && request.method === 'POST') {
+          const body = await request.json().catch(() => ({}));
+          target = String(body.url || '').trim();
+        }
+        if (!target.startsWith('http://') && !target.startsWith('https://')) {
+          return jsonResp({ ok: false, error: 'กรุณาระบุ URL ที่ขึ้นต้นด้วย http:// หรือ https://' }, 400);
+        }
+
+        let result;
+        if (/instagram\.com/i.test(target)) {
+          result = await extractInstagram(target);
+        } else if (/(?:facebook\.com|fb\.com|fb\.watch)/i.test(target)) {
+          result = await extractFacebook(target);
+        } else if (/tiktok\.com/i.test(target)) {
+          result = await extractTikTok(target);
+        } else {
+          result = await extractGeneral(target);
+        }
+
+        return jsonResp({ ok: true, ...result });
+      } catch (err) {
+        return jsonResp({ ok: false, error: String(err?.message || err) }, 500);
+      }
+    }
+
+    if (reqUrl.pathname === '/proxy') {
+      const target = reqUrl.searchParams.get('url') || '';
+      const dl = reqUrl.searchParams.get('dl') === '1';
+      const filename = reqUrl.searchParams.get('filename') || '';
+      if (!target.startsWith('http://') && !target.startsWith('https://')) {
+        return jsonResp({ ok: false, error: 'Invalid proxy url' }, 400);
+      }
+      try {
+        const parsed = new URL(target);
+        const upstream = await fetch(target, {
+          redirect: 'follow',
+          headers: {
+            'User-Agent': UA,
+            Referer: `${parsed.origin}/`,
+            Accept: '*/*',
+          },
+        });
+        if (!upstream.ok) {
+          return jsonResp({ ok: false, error: `Upstream HTTP ${upstream.status}` }, upstream.status);
+        }
+        const headers = new Headers(CORS_HEADERS);
+        const ctype = upstream.headers.get('Content-Type') || 'application/octet-stream';
+        headers.set('Content-Type', ctype);
+        const clen = upstream.headers.get('Content-Length');
+        if (clen) headers.set('Content-Length', clen);
+        if (dl) {
+          const ext = ctype.includes('mp4')
+            ? 'mp4'
+            : ctype.includes('png')
+            ? 'png'
+            : ctype.includes('webp')
+            ? 'webp'
+            : ctype.includes('mpeg')
+            ? 'mp3'
+            : 'jpg';
+          const safeName = sanitizeFilename(filename || 'kirito_media', ext);
+          headers.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+        }
+        headers.set('Cache-Control', 'public, max-age=600');
+        return new Response(upstream.body, { status: 200, headers });
+      } catch (err) {
+        return jsonResp({ ok: false, error: String(err?.message || err) }, 502);
+      }
+    }
+
+    return jsonResp({ ok: false, error: 'Not found' }, 404);
+  },
+};

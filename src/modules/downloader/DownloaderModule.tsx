@@ -21,6 +21,8 @@ import { exportAsZip } from '../../utils/export';
 import { todayStamp, uid } from '../../utils/format';
 import { SlidingTabs } from '../../components/SlidingTabs';
 
+const CLOUD_API_URL = 'https://kirito-media-api.kirito-studio.workers.dev';
+
 interface MediaItem {
   id: string;
   url: string;
@@ -30,6 +32,15 @@ interface MediaItem {
   selected: boolean;
   width?: number;
   height?: number;
+  thumb?: string;
+  title?: string;
+}
+
+function buildCloudProxyUrl(targetUrl: string, dl = false, filename = ''): string {
+  const qs = new URLSearchParams({ url: targetUrl });
+  if (dl) qs.set('dl', '1');
+  if (filename) qs.set('filename', filename);
+  return `${CLOUD_API_URL}/proxy?${qs.toString()}`;
 }
 
 const IMG_EXT = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'avif'];
@@ -98,7 +109,7 @@ async function fetchMediaBlob(item: MediaItem): Promise<Blob | null> {
     const res = await fetch(item.url);
     return res.blob();
   }
-  const candidates = [item.url];
+  const candidates = [buildCloudProxyUrl(item.url), item.url];
   if (item.kind === 'image') {
     candidates.push(`https://images.weserv.nl/?url=${encodeURIComponent(item.url)}`);
   }
@@ -109,10 +120,10 @@ async function fetchMediaBlob(item: MediaItem): Promise<Blob | null> {
 
   for (const target of candidates) {
     try {
-      const res = await fetch(target, { signal: AbortSignal.timeout(9000) });
+      const res = await fetch(target, { signal: AbortSignal.timeout(15000) });
       if (res.ok) {
         const blob = await res.blob();
-        if (blob.size > 0) return blob;
+        if (blob.size > 0 && !blob.type.includes('text/html')) return blob;
       }
     } catch {
       // try next proxy
@@ -224,66 +235,52 @@ export const DownloaderModule: React.FC = () => {
     }
     setScanning(true);
     try {
+      // 1. Primary: Pure-Web Cloud Media API (Cloudflare Worker — works on Web & Mobile without .bat!)
+      try {
+        const res = await fetch(`${CLOUD_API_URL}/extract`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: target }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
+            const extracted: MediaItem[] = data.items.map(
+              (it: { url: string; kind: 'image' | 'video' | 'audio'; ext?: string; thumb?: string; title?: string }) => ({
+                id: uid('dl'),
+                url: it.url,
+                kind: it.kind || 'image',
+                ext: it.ext || (it.kind === 'video' ? 'mp4' : it.kind === 'audio' ? 'mp3' : 'jpg'),
+                thumb: it.thumb,
+                title: it.title || data.title,
+                selected: true,
+              })
+            );
+            setItems(extracted);
+            notify(`ดึงสื่อสำเร็จ ${extracted.length} รายการ (Cloud Web API)`, 'success');
+            return;
+          }
+        }
+      } catch {
+        // fall through to fallbacks
+      }
+
+      // 2. Fallback: Local Engine if running on PC (for private/YouTube/login-required links)
       const isSocial = /(?:facebook\.com|fb\.com|fb\.watch|instagram\.com|tiktok\.com|youtube\.com|youtu\.be|x\.com|twitter\.com)/i.test(
         target
       );
-      const isDirectSocialVideo = /(?:instagram\.com\/(?:reel|tv)\/|facebook\.com\/(?:reel|watch|share\/[rv]\/|.*\/videos\/)|fb\.watch\/|tiktok\.com\/|youtube\.com\/(?:watch|shorts)|youtu\.be\/)/i.test(
-        target
-      );
-
-      // If it's a social URL, prefer Local Companion Engine (/scan or /download) over CORS proxies
       if (isSocial) {
         const online = compOnline || (await pollCompanion(true));
         if (online) {
-          if (isDirectSocialVideo) {
-            await sendToCompanion(target);
-            return;
-          }
-          try {
-            const sr = await fetch(`${companionUrl.replace(/\/$/, '')}/scan`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ url: target }),
-              signal: AbortSignal.timeout(18000),
-            });
-            if (sr.ok) {
-              const sdata = await sr.json();
-              const foundItems: MediaItem[] = [
-                ...(sdata.videos || []).map((u: string) => ({
-                  id: uid('dl'),
-                  url: u,
-                  kind: 'video' as const,
-                  ext: 'mp4',
-                  selected: true,
-                })),
-                ...(sdata.images || []).map((u: string) => ({
-                  id: uid('dl'),
-                  url: u,
-                  kind: 'image' as const,
-                  ext: guessMediaKind(u)?.ext || 'jpg',
-                  selected: true,
-                })),
-              ];
-              if (foundItems.length > 0) {
-                setItems(foundItems);
-                notify(`แกะสื่อจากโพสต์ Social สำเร็จ (${foundItems.length} รายการ)`, 'success');
-                return;
-              }
-            }
-          } catch {
-            // fall through to companion download hint
-          }
-          notify('ไม่พบรูปสาธารณะในโพสต์นี้ — ลองกดปุ่ม "ส่งให้ yt-dlp" หรือใช้ Bookmarklet FULL บนหน้าเว็บแทนครับ', 'warning');
-          return;
-        } else {
-          notify(
-            'ลิงก์ Facebook / IG / TikTok / YouTube บล็อก CORS Proxy — กรุณาเปิด เปิด_Local_Downloader.bat แล้วกด "ส่งให้ yt-dlp" หรือสแกนใหม่ครับ',
-            'warning'
-          );
+          await sendToCompanion(target);
           return;
         }
+        notify('ไม่พบสื่อสาธารณะในลิงก์นี้ (อาจเป็นโพสต์ส่วนตัว/ติดล็อกอิน — ลองใช้ Bookmarklet FULL บนหน้าเว็บแทนได้ครับ)', 'warning');
+        return;
       }
 
+      // 3. Fallback for general websites via public CORS proxies
       const proxies = [
         `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`,
         `https://corsproxy.io/?${encodeURIComponent(target)}`,
@@ -300,7 +297,7 @@ export const DownloaderModule: React.FC = () => {
           // try next proxy
         }
       }
-      if (!html) throw new Error('ไม่สามารถดึงหน้าเว็บผ่าน Proxy ได้ แนะนำใช้โหมด Manual หรือ Bookmarklet');
+      if (!html) throw new Error('ไม่สามารถดึงหน้าเว็บได้ แนะนำใช้โหมด Manual หรือ Bookmarklet');
       const extracted = extractMediaFromText(html, target);
       setItems(extracted);
       notify(`สแกนพบสื่อทั้งหมด ${extracted.length} รายการ`, extracted.length ? 'success' : 'warning');
@@ -352,13 +349,30 @@ export const DownloaderModule: React.FC = () => {
   const downloadSingleItem = async (item: MediaItem, idx: number) => {
     setDownloadingId(item.id);
     try {
+      const baseName = item.title
+        ? `${item.title.slice(0, 48).replace(/[\\/:*?"<>|]/g, '_')}.${item.ext}`
+        : `kirito_${String(idx + 1).padStart(3, '0')}.${item.ext}`;
+
+      // Stream videos/audio directly through Cloud Proxy so browser saves without RAM overhead or CORS issues
+      if (!item.isBase64 && (item.kind === 'video' || item.kind === 'audio')) {
+        const a = document.createElement('a');
+        a.href = buildCloudProxyUrl(item.url, true, baseName);
+        a.download = baseName;
+        a.rel = 'noopener noreferrer';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        notify('กำลังดาวน์โหลดไฟล์ลงเครื่องผ่าน Cloud API...', 'success');
+        return;
+      }
+
       const blob = await fetchMediaBlob(item);
       if (blob) {
-        saveAs(blob, `kirito_${String(idx + 1).padStart(3, '0')}.${item.ext}`);
+        saveAs(blob, baseName);
         notify('ดาวน์โหลดไฟล์เรียบร้อย', 'success');
       } else {
-        window.open(item.url, '_blank', 'noopener,noreferrer');
-        notify('เว็บต้นทางบล็อก CORS จึงเปิดไฟล์ในแท็บใหม่ให้บันทึกแทนครับ', 'warning');
+        window.open(buildCloudProxyUrl(item.url, true, baseName), '_blank', 'noopener,noreferrer');
+        notify('เปิดลิงก์ดาวน์โหลดผ่าน Cloud Proxy แล้วครับ', 'info');
       }
     } finally {
       setDownloadingId(null);
@@ -446,12 +460,12 @@ export const DownloaderModule: React.FC = () => {
           <h1 className="font-display text-xl font-bold flex items-center gap-2">
             <CloudDownload size={20} className="text-red-400" />
             Kirito Downloader
-            <span className="text-xs font-normal text-[var(--text-muted)]">
-              Media Puller & Local Engine V10.5
+            <span className="text-xs font-normal text-emerald-400">
+              Cloud Web API • ใช้บนเว็บได้เลย
             </span>
           </h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            สแกนดึงสื่อจาก URL / โค้ด HTML / Bookmarklet และส่งคิวให้ Local Engine (DoH + 8-Thread + yt-dlp)
+            วางลิงก์ Facebook / Instagram Reel / TikTok หรือเว็บทั่วไปแล้วกดสแกนเพื่อโหลดลงเครื่องได้ทันทีบนเว็บ (ไม่ต้องเปิดโปรแกรมเสริม)
           </p>
         </div>
 
@@ -776,7 +790,7 @@ export const DownloaderModule: React.FC = () => {
                 >
                   {item.kind === 'image' ? (
                     <img
-                      src={item.url}
+                      src={item.isBase64 ? item.url : buildCloudProxyUrl(item.url)}
                       alt=""
                       referrerPolicy="no-referrer"
                       loading="lazy"
@@ -794,6 +808,21 @@ export const DownloaderModule: React.FC = () => {
                       }}
                       className="max-w-full max-h-full object-contain rounded"
                     />
+                  ) : item.thumb ? (
+                    <div className="relative w-full h-full flex items-center justify-center">
+                      <img
+                        src={buildCloudProxyUrl(item.thumb)}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        className="max-w-full max-h-full object-contain rounded opacity-80"
+                      />
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <div className="w-10 h-10 rounded-full bg-black/70 border border-white/20 flex items-center justify-center text-red-400">
+                          <Play size={18} />
+                        </div>
+                      </div>
+                    </div>
                   ) : (
                     <div className="flex flex-col items-center gap-1 text-red-400">
                       <Play size={26} />
