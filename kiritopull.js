@@ -145,8 +145,9 @@
                          document.querySelector('meta[name="twitter:image"]')?.content ||
                          document.querySelector('link[rel="image_src"]')?.href;
 
-    // Helper: Extract real HD MP4 + real thumbnail directly from Facebook page HTML (same-origin, CSP-safe!)
+    // Helper: Extract real HD MP4 + real thumbnail directly from Facebook / Instagram page HTML (same-origin, CSP-safe!)
     const isFbPage = /(?:^|\.)facebook\.com$/i.test(location.hostname);
+    const isIgPage = /(?:^|\.)instagram\.com$/i.test(location.hostname);
     const fbTargetId = isFbPage ? (
         location.href.match(/\/(?:reel|videos)\/(\d+)/i)?.[1] ||
         location.href.match(/[?&]v=(\d+)/i)?.[1] ||
@@ -160,8 +161,11 @@
         const vidPats = [
             /"browser_native_hd_url"\s*:\s*"(https:[^"]+)"/,
             /"playable_url_quality_hd"\s*:\s*"(https:[^"]+)"/,
+            /"progressive_url"\s*:\s*"(https:[^"]+)"/,
             /"browser_native_sd_url"\s*:\s*"(https:[^"]+)"/,
-            /"playable_url"\s*:\s*"(https:[^"]+)"/
+            /"playable_url"\s*:\s*"(https:[^"]+)"/,
+            /"hd_src"\s*:\s*"(https:[^"]+)"/,
+            /"sd_src"\s*:\s*"(https:[^"]+)"/
         ];
         const thumbPat = /"preferred_thumbnail"\s*:\s*\{\s*"image"\s*:\s*\{\s*"uri"\s*:\s*"(https:[^"]+)"/;
         const findInSlice = (sl) => {
@@ -188,6 +192,17 @@
         }
         return findInSlice(rawHtml);
     };
+    const extractIgDirectVideo = (rawHtml) => {
+        if (!rawHtml) return null;
+        const vv = rawHtml.match(/"video_versions"\s*:\s*\[([^\]]+)\]/);
+        if (vv) {
+            const m = vv[1].match(/"url"\s*:\s*"(https:[^"]+)"/);
+            if (m && m[1]) return { videoUrl: unescFb(m[1]), thumb: pageOgImage || null };
+        }
+        const vu = rawHtml.match(/"video_url"\s*:\s*"(https:[^"]+)"/);
+        if (vu && vu[1]) return { videoUrl: unescFb(vu[1]), thumb: pageOgImage || null };
+        return null;
+    };
     const capturePlayingVideoFrame = () => {
         try {
             const vids = Array.from(document.querySelectorAll('video')).filter(v => v.videoWidth > 0 && v.videoHeight > 0);
@@ -211,11 +226,18 @@
             addMedia(fbHit.videoUrl, 'video', fbThumb, document.title || 'Facebook_Video', true);
             fbDirectFound = true;
         }
+    } else if (isIgPage && currentPageType === 'social_video') {
+        const igHit = extractIgDirectVideo(rawDocHtml);
+        if (igHit && igHit.videoUrl) {
+            const igThumb = igHit.thumb || pageOgImage || capturePlayingVideoFrame();
+            addMedia(igHit.videoUrl, 'video', igThumb, document.title || 'Instagram_Video', true);
+            fbDirectFound = true;
+        }
     }
 
     // Include current page itself if it's a Social Video/Post (and we haven't already extracted its direct MP4)
     if (!fbDirectFound && (currentPageType === 'youtube' || currentPageType === 'social_video')) {
-        const fallbackThumb = pageOgImage || (isFbPage ? capturePlayingVideoFrame() : null);
+        const fallbackThumb = pageOgImage || ((isFbPage || isIgPage) ? capturePlayingVideoFrame() : null);
         addMedia(window.location.href, currentPageType, fallbackThumb, document.title || 'Current Page', true);
     }
 
@@ -314,7 +336,10 @@
             if(h) {
                 let type = guessType(h.toLowerCase());
                 if (type === 'youtube' || type === 'social_video') {
-                    // On Facebook video/reel pages, skip nav bar, notifications, and sidebar links without thumbnails
+                    // On a dedicated FB/IG video/reel page, don't pollute with background feed/nav/notification links
+                    if ((isFbPage && fbTargetId) || (isIgPage && currentPageType === 'social_video')) {
+                        return;
+                    }
                     if (isFbPage && (e.closest('[role="banner"], [role="navigation"], [role="dialog"], [role="menu"]') || !e.querySelector('img'))) {
                         return;
                     }
@@ -1781,13 +1806,21 @@
             applyVisualFilters(); 
             }, 300);
 
-            // Same-origin Facebook SPA upgrade: if Reel/Video was opened via SPA without reload,
-            // fetch(location.href) (allowed by FB CSP) to upgrade the card to real HD MP4 + thumbnail in-place!
-            if (isFbPage && !fbDirectFound && (currentPageType === 'social_video' || fbTargetId)) {
-                fetch(location.href, { credentials: 'include' })
-                    .then(r => r.text())
-                    .then(txt => {
-                        const hit = extractFbDirectVideo(txt, fbTargetId);
+            // Same-origin Facebook/Instagram upgrade:
+            // Try credentials:'omit' FIRST (returns public SSR HTML containing browser_native_hd_url even while logged in!),
+            // then fall back to credentials:'include' (for private/friends-only videos).
+            if ((isFbPage || isIgPage) && !fbDirectFound && (currentPageType === 'social_video' || fbTargetId)) {
+                (async () => {
+                    try {
+                        let hit = null;
+                        for (const cred of ['omit', 'include']) {
+                            try {
+                                const resp = await fetch(location.href, { credentials: cred });
+                                const txt = await resp.text();
+                                hit = isFbPage ? extractFbDirectVideo(txt, fbTargetId) : extractIgDirectVideo(txt);
+                                if (hit && hit.videoUrl) break;
+                            } catch(e) {}
+                        }
                         if (!hit || !hit.videoUrl) return;
                         const mainCard = shadow.querySelector('.media-card[data-type="social_video"]');
                         if (!mainCard) return;
@@ -1822,9 +1855,9 @@
                             existingImg.src = hit.thumb;
                         }
                         applyVisualFilters();
-                        showToast('ดึงไฟล์ MP4 ความชัดสูงจาก Facebook สำเร็จ — กดดูและโหลดในหน้านี้ได้เลย!', 'ok');
-                    })
-                    .catch(() => {});
+                        showToast('ดึงไฟล์ MP4 ความชัดสูงสำเร็จ — กดดูและโหลดในหน้านี้ได้เลย!', 'ok');
+                    } catch(e) {}
+                })();
             }
         }
     }
@@ -1993,9 +2026,9 @@
                 lbImg.src = item.thumb;
                 lbImg.style.display = 'block';
                 activeLbElement = lbImgStack || lbImg;
-                lbImg.onclick = () => window.open(src, '_blank');
+                lbImg.onclick = null;
             } else {
-                window.open(src, '_blank');
+                showToast('กำลังดึงไฟล์คลิป กรุณารอสักครู่หรือกดปุ่มดาวน์โหลดสีฟ้าครับ', 'warn');
                 return;
             }
         } else if (type === 'video') {
