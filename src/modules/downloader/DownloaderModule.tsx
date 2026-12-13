@@ -19,6 +19,7 @@ import {
 import { useApp } from '../../store/AppContext';
 import { exportAsZip } from '../../utils/export';
 import { todayStamp, uid } from '../../utils/format';
+import { downloadHlsToDevice, inspectHlsPlaylist } from '../../utils/hlsDownload';
 import { SlidingTabs } from '../../components/SlidingTabs';
 
 const CLOUD_API_URL = 'https://kirito-media-api.kirito-studio.workers.dev';
@@ -34,6 +35,7 @@ interface MediaItem {
   height?: number;
   thumb?: string;
   title?: string;
+  hlsMeta?: string;
 }
 
 function buildCloudProxyUrl(targetUrl: string, dl = false, filename = ''): string {
@@ -235,6 +237,44 @@ export const DownloaderModule: React.FC = () => {
     }
     setScanning(true);
     try {
+      // 0. Direct media URL shortcut (.m3u8, .mp4, .mp3, .jpg, etc.) — no HTML scraping needed!
+      const directGuess = guessMediaKind(target);
+      if (directGuess) {
+        const cleanStem = target.split('?')[0].split('/').pop() || `media.${directGuess.ext}`;
+        const directItem: MediaItem = {
+          id: uid('dl'),
+          url: target,
+          kind: directGuess.kind,
+          ext: directGuess.ext,
+          isBase64: directGuess.isBase64,
+          title: cleanStem,
+          selected: true,
+        };
+        if (directGuess.ext === 'm3u8' || target.includes('.m3u8')) {
+          try {
+            const info = await inspectHlsPlaylist(target, CLOUD_API_URL);
+            const mins = Math.round(info.totalDurationSec / 60);
+            const resLabel = info.resolution ? `${info.resolution} • ` : '';
+            directItem.hlsMeta = `${resLabel}${info.segments.length} ส่วน${mins > 0 ? ` • ~${mins} นาที` : ''}`;
+            if (info.encrypted) directItem.hlsMeta += ' (DRM)';
+            setItems([directItem]);
+            notify(`พบสตรีม HLS (${directItem.hlsMeta}) — กดปุ่ม "โหลด" ได้เลย!`, 'success');
+            return;
+          } catch (hlsErr) {
+            directItem.hlsMeta = 'HLS Stream';
+            setItems([directItem]);
+            notify(
+              `พบลิงก์ .m3u8 แล้ว (${(hlsErr as Error).message}) — ลองกดโหลดหรือส่งให้ Local Engine ได้ครับ`,
+              'warning'
+            );
+            return;
+          }
+        }
+        setItems([directItem]);
+        notify(`พบไฟล์สื่อโดยตรง (${directGuess.ext.toUpperCase()}) พร้อมดาวน์โหลด`, 'success');
+        return;
+      }
+
       // 1. Primary: Pure-Web Cloud Media API (Cloudflare Worker — works on Web & Mobile without .bat!)
       try {
         const res = await fetch(`${CLOUD_API_URL}/extract`, {
@@ -353,7 +393,33 @@ export const DownloaderModule: React.FC = () => {
         ? `${item.title.slice(0, 48).replace(/[\\/:*?"<>|]/g, '_')}.${item.ext}`
         : `kirito_${String(idx + 1).padStart(3, '0')}.${item.ext}`;
 
-      // Stream videos/audio directly through Cloud Proxy so browser saves without RAM overhead or CORS issues
+      // HLS (.m3u8) Fast Parallel Downloader (8 threads + disk streaming via showSaveFilePicker!)
+      if (!item.isBase64 && (item.ext === 'm3u8' || item.url.includes('.m3u8'))) {
+        const taskId = startTask('กำลังโหลดสตรีม HLS (8 เธรด)', 'downloader');
+        try {
+          const result = await downloadHlsToDevice(item.url, {
+            proxyBase: CLOUD_API_URL,
+            filename: baseName,
+            concurrency: 8,
+            onProgress: (p) => {
+              const mb = (p.bytes / (1024 * 1024)).toFixed(1);
+              updateTask(taskId, {
+                progress: p.pct,
+                detail: `${p.done}/${p.total} ส่วน • ${mb} MB (${p.speedMBs} MB/s)`,
+              });
+            },
+          });
+          const mb = (result.savedBytes / (1024 * 1024)).toFixed(1);
+          finishTask(taskId, 'done', `สำเร็จ ${result.segments} ส่วน (${mb} MB)`);
+          notify(`โหลดสตรีม HLS เสร็จสมบูรณ์ (${mb} MB) → ${result.filename}`, 'success');
+        } catch (err) {
+          finishTask(taskId, 'error', (err as Error).message);
+          notify((err as Error).message, 'error');
+        }
+        return;
+      }
+
+      // Stream direct videos/audio through Cloud Proxy so browser saves without RAM overhead or CORS issues
       if (!item.isBase64 && (item.kind === 'video' || item.kind === 'audio')) {
         const a = document.createElement('a');
         a.href = buildCloudProxyUrl(item.url, true, baseName);
@@ -824,9 +890,12 @@ export const DownloaderModule: React.FC = () => {
                       </div>
                     </div>
                   ) : (
-                    <div className="flex flex-col items-center gap-1 text-red-400">
+                    <div className="flex flex-col items-center gap-1 text-red-400 px-2 text-center">
                       <Play size={26} />
                       <span className="text-[11px] font-mono-code uppercase">{item.ext}</span>
+                      {item.hlsMeta && (
+                        <span className="text-[9px] text-cyan-300 leading-tight">{item.hlsMeta}</span>
+                      )}
                     </div>
                   )}
 

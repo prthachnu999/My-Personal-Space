@@ -238,7 +238,7 @@ export default {
     const reqUrl = new URL(request.url);
 
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/health') {
-      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.0' });
+      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.1' });
     }
 
     if (reqUrl.pathname === '/extract') {
@@ -250,6 +250,38 @@ export default {
         }
         if (!target.startsWith('http://') && !target.startsWith('https://')) {
           return jsonResp({ ok: false, error: 'กรุณาระบุ URL ที่ขึ้นต้นด้วย http:// หรือ https://' }, 400);
+        }
+
+        // Direct media URL shortcut (.m3u8, .mp4, .mp3, .jpg, etc.)
+        const cleanPath = new URL(target).pathname.toLowerCase();
+        const directExt = cleanPath.split('.').pop() || '';
+        const stem = cleanPath.split('/').pop() || 'kirito_media';
+        if (['m3u8', 'mp4', 'webm', 'mov', 'm4v'].includes(directExt)) {
+          return jsonResp({
+            ok: true,
+            platform: directExt === 'm3u8' ? 'hls' : 'direct',
+            title: stem,
+            finalUrl: target,
+            items: [{ url: target, kind: 'video', ext: directExt, title: stem }],
+          });
+        }
+        if (['mp3', 'wav', 'm4a', 'flac', 'aac'].includes(directExt)) {
+          return jsonResp({
+            ok: true,
+            platform: 'direct',
+            title: stem,
+            finalUrl: target,
+            items: [{ url: target, kind: 'audio', ext: directExt, title: stem }],
+          });
+        }
+        if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg', 'avif'].includes(directExt)) {
+          return jsonResp({
+            ok: true,
+            platform: 'direct',
+            title: stem,
+            finalUrl: target,
+            items: [{ url: target, kind: 'image', ext: directExt, title: stem }],
+          });
         }
 
         let result;
@@ -273,6 +305,7 @@ export default {
       const target = reqUrl.searchParams.get('url') || '';
       const dl = reqUrl.searchParams.get('dl') === '1';
       const filename = reqUrl.searchParams.get('filename') || '';
+      const customReferer = reqUrl.searchParams.get('referer') || '';
       if (!target.startsWith('http://') && !target.startsWith('https://')) {
         return jsonResp({ ok: false, error: 'Invalid proxy url' }, 400);
       }
@@ -282,7 +315,7 @@ export default {
           redirect: 'follow',
           headers: {
             'User-Agent': UA,
-            Referer: `${parsed.origin}/`,
+            Referer: customReferer || `${parsed.origin}/`,
             Accept: '*/*',
           },
         });

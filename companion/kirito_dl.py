@@ -365,7 +365,104 @@ def _run_ytdlp_once(url: str, out_tmpl: str, referer: str = "", browser_cookies:
     return proc.returncode, errors
 
 
+def download_hls_fast(m3u8_url: str, title: str = "", referer: str = "") -> bool:
+    """Download non-encrypted HLS (.m3u8) with 8-thread parallel segments + ffmpeg remux (zero quality loss)."""
+    if not shutil.which("ffmpeg"):
+        return False
+    try:
+        headers = {"User-Agent": UA, "Referer": referer or m3u8_url}
+        with urllib.request.urlopen(urllib.request.Request(m3u8_url, headers=headers), timeout=20) as r:
+            text = r.read().decode("utf-8", errors="ignore")
+        cur_url = m3u8_url
+        if "#EXT-X-STREAM-INF" in text:
+            variants = []
+            lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+            for i, ln in enumerate(lines):
+                if ln.startswith("#EXT-X-STREAM-INF") and i + 1 < len(lines) and not lines[i + 1].startswith("#"):
+                    m_bw = re.search(r"BANDWIDTH=(\d+)", ln)
+                    bw = int(m_bw.group(1)) if m_bw else 0
+                    variants.append((bw, urllib.parse.urljoin(cur_url, lines[i + 1])))
+            if not variants:
+                return False
+            variants.sort(reverse=True)
+            cur_url = variants[0][1]
+            with urllib.request.urlopen(urllib.request.Request(cur_url, headers=headers), timeout=20) as r2:
+                text = r2.read().decode("utf-8", errors="ignore")
+
+        if "#EXT-X-KEY" in text and "METHOD=NONE" not in text:
+            return False
+
+        segs = [
+            urllib.parse.urljoin(cur_url, ln.strip())
+            for ln in text.splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        ]
+        if not segs:
+            return False
+
+        _add_log(f"⚡ HLS Fast Mode (8 เธรด): พบ {len(segs)} ชิ้นส่วน — กำลังดาวน์โหลด...")
+        chunks: list[bytes] = [b""] * len(segs)
+
+        def _fetch_seg(item: tuple[int, str]) -> tuple[int, bytes]:
+            idx, su = item
+            for _ in range(3):
+                try:
+                    with urllib.request.urlopen(urllib.request.Request(su, headers=headers), timeout=20) as sr:
+                        data = sr.read()
+                        if data:
+                            return idx, data
+                except Exception:
+                    time.sleep(0.3)
+            return idx, b""
+
+        done = 0
+        tot_bytes = 0
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for idx, data in pool.map(_fetch_seg, list(enumerate(segs))):
+                chunks[idx] = data
+                done += 1
+                tot_bytes += len(data)
+                if done % 15 == 0 or done == len(segs):
+                    pct = round((done / len(segs)) * 92.0, 1)
+                    _set_state(pct=pct, detail=f"HLS {done}/{len(segs)} ส่วน ({tot_bytes / (1024 * 1024):.1f} MB)")
+
+        if any(len(c) == 0 for c in chunks):
+            return False
+
+        name = sanitize_name(title) if title else f"kirito_hls_{int(time.time())}"
+        out_mp4 = os.path.join(DOWNLOAD_DIR, f"{name}.mp4")
+        if os.path.exists(out_mp4):
+            out_mp4 = os.path.join(DOWNLOAD_DIR, f"{name}_{int(time.time())}.mp4")
+        tmp_ts = out_mp4 + ".tmp.ts"
+        with open(tmp_ts, "wb") as f:
+            for c in chunks:
+                f.write(c)
+
+        _set_state(pct=96.0, detail="กำลังรวมชิ้นส่วนเป็น MP4 (ffmpeg -c copy)...")
+        res = subprocess.run(
+            ["ffmpeg", "-y", "-i", tmp_ts, "-c", "copy", "-bsf:a", "aac_adtstoasc", out_mp4],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            os.remove(tmp_ts)
+        except Exception:
+            pass
+        if res.returncode == 0 and os.path.exists(out_mp4):
+            _add_log(f"✓ HLS Fast Mode สำเร็จ: {os.path.basename(out_mp4)} ({os.path.getsize(out_mp4)/1024/1024:.1f} MB)")
+            return True
+        return False
+    except Exception as e:
+        _add_log(f"↪ HLS Fast Mode ข้ามไปใช้ yt-dlp แทน ({e})")
+        return False
+
+
 def download_with_ytdlp(url: str, title: str = "", referer: str = "", allow_social_fallback: bool = True) -> bool:
+    # Fast 8-thread HLS downloader for .m3u8 streams
+    if ".m3u8" in url.lower():
+        if download_hls_fast(url, title, referer):
+            return True
+
     # For Facebook/Instagram photo posts, try social photo extractor directly first if it's clearly a photo post
     if allow_social_fallback and is_social_photo_post_url(url):
         if download_social_post_media(url, title):
