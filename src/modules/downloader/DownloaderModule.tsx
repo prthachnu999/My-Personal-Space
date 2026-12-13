@@ -19,7 +19,13 @@ import {
 import { useApp } from '../../store/AppContext';
 import { exportAsZip } from '../../utils/export';
 import { todayStamp, uid } from '../../utils/format';
-import { downloadHlsToDevice, inspectHlsPlaylist } from '../../utils/hlsDownload';
+import {
+  captureDirectVideoThumbnail,
+  captureHlsThumbnail,
+  deriveClipTitle,
+  downloadHlsToDevice,
+  inspectHlsPlaylist,
+} from '../../utils/hlsDownload';
 import { SlidingTabs } from '../../components/SlidingTabs';
 
 const CLOUD_API_URL = 'https://kirito-media-api.kirito-studio.workers.dev';
@@ -100,6 +106,7 @@ function extractMediaFromText(raw: string, baseUrl: string): MediaItem[] {
       kind: g.kind,
       ext: g.ext,
       isBase64: g.isBase64,
+      title: g.isBase64 ? 'Base64 Image' : deriveClipTitle(url),
       selected: true,
     });
   }
@@ -192,7 +199,18 @@ export const DownloaderModule: React.FC = () => {
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.data && e.data.type === 'kirito_data' && typeof e.data.data === 'string') {
-        const extracted = extractMediaFromText(e.data.data, '');
+        const pageTitle = typeof e.data.pageTitle === 'string' ? e.data.pageTitle.trim() : '';
+        const pageThumb = typeof e.data.pageThumb === 'string' ? e.data.pageThumb.trim() : '';
+        const extracted = extractMediaFromText(e.data.data, '').map((it) => {
+          if (it.kind === 'video') {
+            return {
+              ...it,
+              title: pageTitle || it.title,
+              thumb: it.thumb || pageThumb || undefined,
+            };
+          }
+          return it;
+        });
         setManualCode(e.data.data);
         setItems(extracted);
         setTab('manual');
@@ -207,6 +225,85 @@ export const DownloaderModule: React.FC = () => {
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
   }, [notify]);
+
+  // Auto-capture real video thumbnails & HLS metadata in the background for videos without a thumb
+  const probedVideoIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const candidates = items
+      .filter((it) => it.kind === 'video' && !it.thumb && !probedVideoIdsRef.current.has(it.id))
+      .slice(0, 6);
+    if (!candidates.length) return;
+
+    let cancelled = false;
+    candidates.forEach((it) => probedVideoIdsRef.current.add(it.id));
+
+    (async () => {
+      for (const it of candidates) {
+        if (cancelled) break;
+        const isHls = it.ext === 'm3u8' || it.url.includes('.m3u8');
+        try {
+          if (isHls) {
+            const emptyCap: { thumb: string | null; width?: number; height?: number; duration?: number } = { thumb: null };
+            const [meta, cap] = await Promise.all([
+              it.hlsMeta ? Promise.resolve(null) : inspectHlsPlaylist(it.url, CLOUD_API_URL).catch(() => null),
+              captureHlsThumbnail(it.url, CLOUD_API_URL).catch(() => emptyCap),
+            ]);
+            if (cancelled) break;
+            const mins = meta ? Math.round(meta.totalDurationSec / 60) : 0;
+            const resLabel = meta?.resolution
+              ? `${meta.resolution} • `
+              : cap.width && cap.height
+              ? `${cap.width}×${cap.height} • `
+              : '';
+            const hlsMeta =
+              it.hlsMeta ||
+              (meta
+                ? `${resLabel}${meta.segments.length} ส่วน${mins > 0 ? ` • ~${mins} น.` : ''}${
+                    meta.encrypted ? ' (DRM)' : ''
+                  }`
+                : undefined);
+            setItems((prev) =>
+              prev.map((x) =>
+                x.id === it.id
+                  ? {
+                      ...x,
+                      thumb: cap.thumb || x.thumb,
+                      width: cap.width || x.width,
+                      height: cap.height || x.height,
+                      hlsMeta: hlsMeta || x.hlsMeta,
+                    }
+                  : x
+              )
+            );
+          } else if (['mp4', 'webm', 'mov', 'm4v'].includes(it.ext)) {
+            const emptyCap: { thumb: string | null; width?: number; height?: number; duration?: number } = { thumb: null };
+            const cap = await captureDirectVideoThumbnail(it.url, CLOUD_API_URL).catch(() => emptyCap);
+            if (cancelled) break;
+            if (cap.thumb || cap.width) {
+              setItems((prev) =>
+                prev.map((x) =>
+                  x.id === it.id
+                    ? {
+                        ...x,
+                        thumb: cap.thumb || x.thumb,
+                        width: cap.width || x.width,
+                        height: cap.height || x.height,
+                      }
+                    : x
+                )
+              );
+            }
+          }
+        } catch {
+          // ignore thumbnail probe errors
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [items]);
 
   const visibleItems = useMemo(() => {
     const seen = new Set<string>();
@@ -240,14 +337,14 @@ export const DownloaderModule: React.FC = () => {
       // 0. Direct media URL shortcut (.m3u8, .mp4, .mp3, .jpg, etc.) — no HTML scraping needed!
       const directGuess = guessMediaKind(target);
       if (directGuess) {
-        const cleanStem = target.split('?')[0].split('/').pop() || `media.${directGuess.ext}`;
+        const smartTitle = deriveClipTitle(target);
         const directItem: MediaItem = {
           id: uid('dl'),
           url: target,
           kind: directGuess.kind,
           ext: directGuess.ext,
           isBase64: directGuess.isBase64,
-          title: cleanStem,
+          title: smartTitle,
           selected: true,
         };
         if (directGuess.ext === 'm3u8' || target.includes('.m3u8')) {
@@ -478,7 +575,7 @@ export const DownloaderModule: React.FC = () => {
   const bookmarkletLiteCode = useMemo(
     () =>
       `javascript:${encodeURIComponent(
-        `(function(){var f=new Set();function a(u){if(!u||typeof u!=='string')return;if(u.startsWith('data:')&&!u.startsWith('data:image/'))return;if(u.startsWith('//'))u='https:'+u;else if(u.startsWith('/'))u=location.origin+u;else if(!u.startsWith('http')&&!u.startsWith('blob:'))try{u=new URL(u,location.href).href;}catch(e){return;}var e=u.split(/[?#]/)[0].split('.').pop().toLowerCase();if(['jpg','jpeg','png','webp','gif','svg','mp4','webm','mov','mp3','wav','m4a','m3u8'].includes(e)||u.startsWith('data:image/'))f.add(u);}document.querySelectorAll('img,video,audio,source').forEach(function(el){a(el.currentSrc||el.src||el.getAttribute('data-src')||el.getAttribute('data-original')||el.poster);});document.querySelectorAll('*').forEach(function(el){var bg=getComputedStyle(el).backgroundImage;if(bg&&bg.startsWith('url(')){var m=bg.match(/url\\(['"]?([^'"]+)['"]?\\)/);if(m)a(m[1]);}});var r=/(https?:)?\\/\\/[^\\s"'<>;&\\\\]+\\.(jpg|jpeg|png|gif|webp|svg|mp4|webm|mp3|wav|m4a|m3u8)/gi,m,h=document.documentElement.innerHTML;while((m=r.exec(h))!==null)a(m[0]);if(f.size===0){alert('ไม่พบมีเดียบนหน้านี้ครับ');return;}var l=Array.from(f).join('\\n');try{navigator.clipboard.writeText(l);}catch(e){}var w=window.open('${targetDlUrl}','_blank');if(w){var n=0,iv=setInterval(function(){w.postMessage({type:'kirito_data',data:l},'*');if(++n>30)clearInterval(iv);},500);window.addEventListener('message',function(ev){if(ev.data==='kirito_received')clearInterval(iv);});}else{alert('คัดลอก '+f.size+' ลิงก์เข้า Clipboard แล้ว! นำไปวางในแท็บ Manual Code ได้เลย');}})();`
+        `(function(){var f=new Set();function a(u){if(!u||typeof u!=='string')return;if(u.startsWith('data:')&&!u.startsWith('data:image/'))return;if(u.startsWith('//'))u='https:'+u;else if(u.startsWith('/'))u=location.origin+u;else if(!u.startsWith('http')&&!u.startsWith('blob:'))try{u=new URL(u,location.href).href;}catch(e){return;}var e=u.split(/[?#]/)[0].split('.').pop().toLowerCase();if(['jpg','jpeg','png','webp','gif','svg','mp4','webm','mov','mp3','wav','m4a','m3u8'].includes(e)||u.startsWith('data:image/'))f.add(u);}document.querySelectorAll('img,video,audio,source').forEach(function(el){a(el.currentSrc||el.src||el.getAttribute('data-src')||el.getAttribute('data-original')||el.poster);});document.querySelectorAll('*').forEach(function(el){var bg=getComputedStyle(el).backgroundImage;if(bg&&bg.startsWith('url(')){var m=bg.match(/url\\(['"]?([^'"]+)['"]?\\)/);if(m)a(m[1]);}});var r=/(https?:)?\\/\\/[^\\s"'<>;&\\\\]+\\.(jpg|jpeg|png|gif|webp|svg|mp4|webm|mp3|wav|m4a|m3u8)/gi,m,h=document.documentElement.innerHTML;while((m=r.exec(h))!==null)a(m[0]);if(f.size===0){alert('ไม่พบมีเดียบนหน้านี้ครับ');return;}var l=Array.from(f).join('\\n');var pt=(document.title||'').trim();var og=document.querySelector('meta[property="og:image"]');var thumb=og?og.content:'';try{navigator.clipboard.writeText(l);}catch(e){}var w=window.open('${targetDlUrl}','_blank');if(w){var n=0,iv=setInterval(function(){w.postMessage({type:'kirito_data',data:l,pageTitle:pt,pageThumb:thumb},'*');if(++n>30)clearInterval(iv);},500);window.addEventListener('message',function(ev){if(ev.data==='kirito_received')clearInterval(iv);});}else{alert('คัดลอก '+f.size+' ลิงก์เข้า Clipboard แล้ว! นำไปวางในแท็บ Manual Code ได้เลย');}})();`
       )}`,
     [targetDlUrl]
   );
@@ -877,17 +974,22 @@ export const DownloaderModule: React.FC = () => {
                   ) : item.thumb ? (
                     <div className="relative w-full h-full flex items-center justify-center">
                       <img
-                        src={buildCloudProxyUrl(item.thumb)}
+                        src={item.thumb.startsWith('data:') ? item.thumb : buildCloudProxyUrl(item.thumb)}
                         alt=""
                         referrerPolicy="no-referrer"
                         loading="lazy"
-                        className="max-w-full max-h-full object-contain rounded opacity-80"
+                        className="max-w-full max-h-full object-contain rounded opacity-90"
                       />
                       <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="w-10 h-10 rounded-full bg-black/70 border border-white/20 flex items-center justify-center text-red-400">
+                        <div className="w-10 h-10 rounded-full bg-black/70 border border-white/25 flex items-center justify-center text-red-400 shadow-lg">
                           <Play size={18} />
                         </div>
                       </div>
+                      {item.hlsMeta && (
+                        <span className="absolute bottom-1.5 left-1.5 text-[9px] font-mono-code px-1.5 py-0.5 rounded bg-black/80 text-cyan-300 max-w-[90%] truncate">
+                          {item.hlsMeta}
+                        </span>
+                      )}
                     </div>
                   ) : (
                     <div className="flex flex-col items-center gap-1 text-red-400 px-2 text-center">
@@ -921,6 +1023,16 @@ export const DownloaderModule: React.FC = () => {
                     </span>
                   )}
                 </div>
+
+                {/* Clip / Media Title */}
+                {item.title && (
+                  <div
+                    className="px-2 pt-1.5 text-[11px] font-medium text-[var(--text-primary)] truncate"
+                    title={item.title}
+                  >
+                    {item.title}
+                  </div>
+                )}
 
                 {/* Per-item Action Bar: Download, Copy Link, Open / yt-dlp */}
                 <div className="p-2 flex items-center gap-1.5 text-[11px]">

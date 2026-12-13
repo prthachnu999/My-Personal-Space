@@ -7,6 +7,8 @@
 // - Automatic Cloud Proxy fallback for CORS-blocked streams
 // ==========================================
 
+import Hls from 'hls.js';
+
 export interface HlsInspectResult {
   mediaPlaylistUrl: string;
   segments: string[];
@@ -283,4 +285,221 @@ export async function downloadHlsToDevice(
   setTimeout(() => URL.revokeObjectURL(objUrl), 5000);
 
   return { savedBytes: totalBytes, segments: total, mode, filename: outFilename };
+}
+
+// ==========================================
+// Smart Clip Title Derivation & Video Thumbnail Capture
+// ==========================================
+
+export function deriveClipTitle(url: string, fallback = 'Video Clip'): string {
+  try {
+    const parsed = new URL(url);
+    const parts = parsed.pathname.split('/').filter(Boolean);
+    const rawLast = decodeURIComponent(parts[parts.length - 1] || '');
+    const stem = rawLast.replace(/\.(m3u8|mp4|webm|mov|m4v|mp3|wav|m4a|jpg|jpeg|png|webp)$/i, '');
+
+    // If the filename is a generic name or a long hex hash (e.g. 2b0804db7b419096...), try parent folder or host
+    const isGeneric = /^(master|index|playlist|video|stream|chunklist|media|\d{3,4}p)$/i.test(stem);
+    const isHash = /^[a-f0-9]{16,}$/i.test(stem);
+    if (!stem || isGeneric || isHash) {
+      for (let i = parts.length - 2; i >= 0; i--) {
+        const seg = decodeURIComponent(parts[i]);
+        if (seg.length >= 3 && !/^[a-f0-9]{16,}$/i.test(seg) && !/^(hls|videos?|stream|media|v\d+|o\d+)$/i.test(seg)) {
+          return seg.replace(/[-_]+/g, ' ').trim();
+        }
+      }
+      const host = parsed.hostname.replace(/^www\./i, '');
+      const shortId = stem ? stem.slice(0, 8) : '';
+      return shortId ? `${host} (${shortId})` : host || fallback;
+    }
+    return stem.replace(/[-_]+/g, ' ').trim();
+  } catch {
+    return fallback;
+  }
+}
+
+function snapVideoFrame(video: HTMLVideoElement): string | null {
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return null;
+  const maxW = 480;
+  const scale = vw > maxW ? maxW / vw : 1;
+  const w = Math.max(1, Math.round(vw * scale));
+  const h = Math.max(1, Math.round(vh * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(video, 0, 0, w, h);
+  try {
+    return canvas.toDataURL('image/jpeg', 0.8);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Capture a real preview frame from an HLS (.m3u8) stream using hls.js through the Cloud Proxy.
+ * Automatically seeks ~3-5s in to skip black intro frames, then destroys the Hls instance immediately.
+ */
+export async function captureHlsThumbnail(
+  m3u8Url: string,
+  proxyBase: string,
+  timeoutMs = 14000
+): Promise<{ thumb: string | null; width?: number; height?: number; duration?: number }> {
+  if (!Hls.isSupported()) {
+    return { thumb: null };
+  }
+
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.crossOrigin = 'anonymous';
+    video.preload = 'auto';
+
+    // Subclass default loader so hls.js resolves relative segment URLs against the real m3u8 origin,
+    // while every actual XHR fetch goes through our CORS-free Cloud Proxy.
+    const BaseLoader = Hls.DefaultConfig.loader;
+    class ProxyLoader extends BaseLoader {
+      load(
+        context: Parameters<InstanceType<typeof BaseLoader>['load']>[0],
+        config: Parameters<InstanceType<typeof BaseLoader>['load']>[1],
+        callbacks: Parameters<InstanceType<typeof BaseLoader>['load']>[2]
+      ) {
+        const origUrl = context.url;
+        if (origUrl && !origUrl.startsWith(proxyBase)) {
+          context.url = buildProxyUrl(proxyBase, origUrl);
+        }
+        super.load(context, config, callbacks);
+      }
+    }
+
+    const hls = new Hls({
+      loader: ProxyLoader as unknown as typeof Hls.DefaultConfig.loader,
+      enableWorker: false,
+      maxBufferLength: 6,
+      maxMaxBufferLength: 10,
+      startPosition: 3,
+    });
+
+    let settled = false;
+    const finish = (res: { thumb: string | null; width?: number; height?: number; duration?: number }) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      try {
+        hls.destroy();
+      } catch {
+        // ignore
+      }
+      video.removeAttribute('src');
+      video.load();
+      resolve(res);
+    };
+
+    const timer = window.setTimeout(() => {
+      const thumb = snapVideoFrame(video);
+      finish({
+        thumb,
+        width: video.videoWidth || undefined,
+        height: video.videoHeight || undefined,
+        duration: Number.isFinite(video.duration) ? video.duration : undefined,
+      });
+    }, timeoutMs);
+
+    let sought = false;
+    video.onloadeddata = () => {
+      const dur = Number.isFinite(video.duration) ? video.duration : 0;
+      const targetTime = dur > 10 ? Math.min(8, dur * 0.05) : dur > 2 ? 1.5 : 0;
+      if (!sought && targetTime > 0.5 && Math.abs(video.currentTime - targetTime) > 1) {
+        sought = true;
+        try {
+          video.currentTime = targetTime;
+          return;
+        } catch {
+          // capture immediately if seek fails
+        }
+      }
+      const thumb = snapVideoFrame(video);
+      finish({
+        thumb,
+        width: video.videoWidth || undefined,
+        height: video.videoHeight || undefined,
+        duration: dur || undefined,
+      });
+    };
+
+    video.onseeked = () => {
+      const thumb = snapVideoFrame(video);
+      finish({
+        thumb,
+        width: video.videoWidth || undefined,
+        height: video.videoHeight || undefined,
+        duration: Number.isFinite(video.duration) ? video.duration : undefined,
+      });
+    };
+
+    hls.on(Hls.Events.ERROR, (_ev, data) => {
+      if (data.fatal) {
+        finish({ thumb: null });
+      }
+    });
+
+    hls.attachMedia(video);
+    hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+      hls.loadSource(m3u8Url);
+    });
+  });
+}
+
+/**
+ * Capture a preview frame from a direct MP4/WebM video URL through the Cloud Proxy.
+ */
+export async function captureDirectVideoThumbnail(
+  videoUrl: string,
+  proxyBase: string,
+  timeoutMs = 10000
+): Promise<{ thumb: string | null; width?: number; height?: number; duration?: number }> {
+  return new Promise((resolve) => {
+    const video = document.createElement('video');
+    video.muted = true;
+    video.playsInline = true;
+    video.crossOrigin = 'anonymous';
+    video.preload = 'metadata';
+
+    let settled = false;
+    const finish = (res: { thumb: string | null; width?: number; height?: number; duration?: number }) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      video.removeAttribute('src');
+      video.load();
+      resolve(res);
+    };
+
+    const timer = window.setTimeout(() => finish({ thumb: snapVideoFrame(video) }), timeoutMs);
+
+    video.onloadedmetadata = () => {
+      const dur = Number.isFinite(video.duration) ? video.duration : 0;
+      try {
+        video.currentTime = dur > 4 ? Math.min(3, dur * 0.1) : 0.2;
+      } catch {
+        // wait for loadeddata
+      }
+    };
+
+    video.onseeked = () => {
+      finish({
+        thumb: snapVideoFrame(video),
+        width: video.videoWidth || undefined,
+        height: video.videoHeight || undefined,
+        duration: Number.isFinite(video.duration) ? video.duration : undefined,
+      });
+    };
+
+    video.onerror = () => finish({ thumb: null });
+    video.src = buildProxyUrl(proxyBase, videoUrl);
+  });
 }
