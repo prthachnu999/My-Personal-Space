@@ -384,15 +384,29 @@
         if (/(?:^|[-_/])(?:ufabet|ufa\d+|ufaza|ufagaol|ufafat|ufanance|ufac\d+|pgslot|pigpgslot|sagame|sa168\d*|sexygame\d*|sexy365|sexy355|baccarat|sbobet|bet168|bet888|lotto\d+|slot\d+|mahagame\d*|ssgame\d*|kingdom66|pgk44|pgw44)(?:[-_./]|$)/i.test(clean)) return true;
         return false;
     };
+    const isUiJunkImage = (u) => {
+        if (!u) return false;
+        if (u.startsWith('data:image/svg+xml')) return true;
+        const clean = u.toLowerCase().split('?')[0].split('#')[0];
+        if (/(?:^|\/)(?:favicon(?:[-_.][^/]*)?\.(?:ico|png|svg|webp)|apple-touch-icon[^/]*\.(?:png|jpg|webp)|close-sticky[^/]*\.(?:png|svg|webp|jpg|gif)|0\.gif)$/i.test(clean)) return true;
+        return false;
+    };
     try {
         const curHost = (location.hostname || '').replace(/^www\./i, '').toLowerCase();
         const isAggregatorHost = /(?:^|\.)(?:google\.|bing\.|yahoo\.|duckduckgo\.|pinterest\.|reddit\.|facebook\.|instagram\.|x\.com|twitter\.com|youtube\.com)/i.test(curHost);
-        const adHrefRe = /(?:^|\/\/|\.)(?:cutt\.ly|bit\.ly|ibit\.ly|t\.ly|tinyurl\.com|rebrand\.ly|cutly\.cloud|s\.id|rb\.gy|shorturl\.at|lin\.ee|is\.gd|v\.gd|short\.link|go\.skimresources)|utm_medium=(?:banner|ad|cpc|affiliate)/i;
+        const adHrefRe = /(?:^|\/\/|\.)(?:cutt\.ly|bit\.ly|ibit\.ly|t\.ly|tinyurl\.com|rebrand\.ly|cutly\.cloud|cutly\.ink|shorturl\.asia|shorturl\.at|urll\.to|sclink\.cc|s\.id|rb\.gy|lin\.ee|is\.gd|v\.gd|short\.link|go\.skimresources)|utm_medium=(?:banner|ad|cpc|affiliate)|\/register\?(?:[^"'\s]*&)?(?:refer|invite|affiliate)=|[?&](?:affiliate|refer)=/i;
         const adDomRe = /(?:^|[-_\s])(?:ad|ads|adsense|advert|advertisement|ad-banner|banner-ad|sponsor|sponsored|promo-banner|floating-ad|sticky-ad|popup-ad|banner_ads?)(?:$|[-_\s])/i;
 
         Array.from(document.images).forEach(imgEl => {
-            const u = imgEl.currentSrc || imgEl.src;
-            if (!u || u.startsWith('data:')) return;
+            const rawCandidates = [
+                imgEl.currentSrc,
+                imgEl.src,
+                imgEl.getAttribute('data-lazy-src'),
+                imgEl.getAttribute('data-src'),
+                imgEl.getAttribute('data-original')
+            ].filter(v => v && typeof v === 'string' && !v.startsWith('data:'));
+            if (rawCandidates.length === 0) return;
+
             let flagged = false;
             const aEl = imgEl.closest('a[href]');
             if (aEl) {
@@ -419,7 +433,15 @@
                     if (adDomRe.test(cls)) { flagged = true; break; }
                 }
             }
-            if (flagged) suspectedAdUrls.add(u);
+            if (flagged) {
+                rawCandidates.forEach(c => {
+                    try {
+                        const abs = c.startsWith('//') ? ('https:' + c) : (c.startsWith('/') ? (location.origin + c) : c);
+                        suspectedAdUrls.add(abs);
+                        try { suspectedAdUrls.add(decodeURIComponent(abs)); } catch(e) {}
+                    } catch(e) {}
+                });
+            }
         });
     } catch(e) {}
     let currentLbIndex = 0;
@@ -1198,7 +1220,7 @@
             if (show && hideBroken && card.classList.contains('broken-card')) {
                 show = false;
             }
-            if (show && hideTiny && mediaType === 'image' && ((width > 0 && width < 100) || (height > 0 && height < 100))) {
+            if (show && hideTiny && mediaType === 'image' && (card.classList.contains('ui-junk-card') || (width > 0 && width < 100) || (height > 0 && height < 100))) {
                 show = false;
             }
             if (show && filterDupes && card.classList.contains('duplicate-card')) {
@@ -1482,6 +1504,9 @@
                 const pairedOverlayUrl = overlayByBaseUrl.get(s);
                 if (suspectedAdUrls.has(s) || isAdBannerUrl(s)) {
                     card.classList.add('ad-card');
+                }
+                if (isUiJunkImage(s)) {
+                    card.classList.add('ui-junk-card');
                 }
                 typeBadge.innerText = pairedOverlayUrl ? ('รวมเลเยอร์ • ' + extLabel) : extLabel; 
                 typeBadge.style.background = pairedOverlayUrl ? 'rgba(6, 182, 212, 0.85)' : 'rgba(40, 167, 69, 0.7)';
