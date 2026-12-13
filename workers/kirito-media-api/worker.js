@@ -28,10 +28,23 @@ function unescapeStr(s) {
   return (s || '')
     .replace(/\\u0026/gi, '&')
     .replace(/\\u002F/gi, '/')
+    .replace(/\\u0025/gi, '%')
+    .replace(/\\u003D/gi, '=')
     .replace(/\\\//g, '/')
     .replace(/&amp;/gi, '&')
     .replace(/&quot;/gi, '"')
-    .replace(/&#x27;/gi, "'")
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : _;
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : _;
+    })
     .trim();
 }
 
@@ -134,29 +147,70 @@ async function extractInstagram(url) {
 }
 
 async function extractFacebook(url) {
-  const { html, finalUrl } = await fetchHtml(url);
+  let targetUrl = url;
+  // Resolve /share/r/, /share/v/, /share/p/ via manual 302 redirect first so FB doesn't bounce to /login/
+  if (/facebook\.com\/share\//i.test(targetUrl)) {
+    try {
+      const r = await fetch(targetUrl, {
+        redirect: 'manual',
+        headers: { 'User-Agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)' },
+      });
+      const loc = r.headers.get('location');
+      if (loc && loc.startsWith('http') && !loc.includes('/login')) {
+        targetUrl = loc;
+      }
+    } catch {}
+  }
+  const { html, finalUrl } = await fetchHtml(targetUrl);
   const title = getMetaValues(html, 'og:title')[0] || getMetaValues(html, 'twitter:title')[0] || 'Facebook_Media';
   const ogImg = getMetaValues(html, 'og:image')[0] || '';
   const items = [];
 
   // 1. Direct HD / SD MP4 video URLs embedded in Facebook HTML payload
+  // Note: Facebook Reel pages embed 5+ recommended next Reels in the same HTML payload.
+  // Pick ONLY the primary video for this URL (match target reel/video ID first, else first match).
+  const targetVidId =
+    finalUrl.match(/\/(?:reel|videos)\/(\d+)/i)?.[1] ||
+    finalUrl.match(/[?&]v=(\d+)/i)?.[1] ||
+    null;
+
   const vidPatterns = [
     /"browser_native_hd_url"\s*:\s*"(https:[^"]+)"/g,
     /"playable_url_quality_hd"\s*:\s*"(https:[^"]+)"/g,
     /"browser_native_sd_url"\s*:\s*"(https:[^"]+)"/g,
     /"playable_url"\s*:\s*"(https:[^"]+)"/g,
   ];
+
+  // Try scoping around the target video/reel ID first so we never grab a recommended feed Reel
+  let scopedHtml = html;
+  if (targetVidId) {
+    const idPos = html.indexOf(`"${targetVidId}"`);
+    if (idPos !== -1) {
+      const slice = html.slice(Math.max(0, idPos - 2500), Math.min(html.length, idPos + 15000));
+      if (vidPatterns.some((p) => { p.lastIndex = 0; return p.test(slice); })) {
+        scopedHtml = slice;
+      }
+    }
+  }
+
+  let pickedPrimaryVideo = false;
   for (const pat of vidPatterns) {
-    for (const m of html.matchAll(pat)) {
+    pat.lastIndex = 0;
+    const m = pat.exec(scopedHtml);
+    if (m && m[1]) {
       const u = unescapeStr(m[1]);
       if (u.startsWith('http')) {
         items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+        pickedPrimaryVideo = true;
+        break;
       }
     }
-    if (items.some((i) => i.kind === 'video')) break; // Stop once HD or SD is found
   }
-  for (const v of getMetaValues(html, 'og:video')) {
-    items.push({ url: v, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+  if (!pickedPrimaryVideo) {
+    for (const v of getMetaValues(html, 'og:video')) {
+      items.push({ url: v, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+      break;
+    }
   }
 
   // 2. High-res Post Images (og:image + multi-photo all_subattachments)
@@ -273,7 +327,7 @@ export default {
     const reqUrl = new URL(request.url);
 
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/health') {
-      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.2' });
+      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.4' });
     }
 
     if (reqUrl.pathname === '/extract') {
