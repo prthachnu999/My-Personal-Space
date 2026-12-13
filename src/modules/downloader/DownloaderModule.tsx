@@ -946,7 +946,9 @@ export const DownloaderModule: React.FC = () => {
                 }`}
               >
                 <div
-                  className="relative h-36 bg-black/50 flex items-center justify-center cursor-zoom-in overflow-hidden p-1.5"
+                  className={`relative h-36 bg-black/50 flex items-center justify-center cursor-zoom-in overflow-hidden ${
+                    item.kind === 'video' && item.thumb ? 'p-0' : 'p-1.5'
+                  }`}
                   onClick={() => setLightbox({ url: item.url, title: item.url, kind: item.kind })}
                 >
                   {item.kind === 'image' ? (
@@ -970,32 +972,24 @@ export const DownloaderModule: React.FC = () => {
                       className="max-w-full max-h-full object-contain rounded"
                     />
                   ) : item.thumb ? (
-                    <div className="relative w-full h-full flex items-center justify-center">
+                    <div className="relative w-full h-full">
                       <img
                         src={item.thumb.startsWith('data:') ? item.thumb : buildCloudProxyUrl(item.thumb)}
                         alt=""
                         referrerPolicy="no-referrer"
                         loading="lazy"
-                        className="max-w-full max-h-full object-contain rounded opacity-90"
+                        className="w-full h-full object-cover"
                       />
-                      <div className="absolute inset-0 flex items-center justify-center">
-                        <div className="w-10 h-10 rounded-full bg-black/70 border border-white/25 flex items-center justify-center text-red-400 shadow-lg">
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20 flex items-center justify-center">
+                        <div className="w-10 h-10 rounded-full bg-black/65 border border-white/25 flex items-center justify-center text-red-400 shadow-lg backdrop-blur-xs">
                           <Play size={18} />
                         </div>
                       </div>
-                      {item.hlsMeta && (
-                        <span className="absolute bottom-1.5 left-1.5 text-[9px] font-mono-code px-1.5 py-0.5 rounded bg-black/80 text-cyan-300 max-w-[90%] truncate">
-                          {item.hlsMeta}
-                        </span>
-                      )}
                     </div>
                   ) : (
                     <div className="flex flex-col items-center gap-1 text-red-400 px-2 text-center">
                       <Play size={26} />
                       <span className="text-[11px] font-mono-code uppercase">{item.ext}</span>
-                      {item.hlsMeta && (
-                        <span className="text-[9px] text-cyan-300 leading-tight">{item.hlsMeta}</span>
-                      )}
                     </div>
                   )}
 
@@ -1022,13 +1016,22 @@ export const DownloaderModule: React.FC = () => {
                   )}
                 </div>
 
-                {/* Clip / Media Title */}
-                {item.title && (
-                  <div
-                    className="px-2 pt-1.5 text-[11px] font-medium text-[var(--text-primary)] truncate"
-                    title={item.title}
-                  >
-                    {item.title}
+                {/* Clip / Media Title & Stream Meta */}
+                {(item.title || item.hlsMeta) && (
+                  <div className="px-2 pt-1.5 space-y-0.5">
+                    {item.title && (
+                      <div
+                        className="text-[11px] font-medium text-[var(--text-primary)] truncate"
+                        title={item.title}
+                      >
+                        {item.title}
+                      </div>
+                    )}
+                    {item.hlsMeta && (
+                      <div className="text-[10px] font-mono-code text-cyan-400/90 truncate" title={item.hlsMeta}>
+                        {item.hlsMeta}
+                      </div>
+                    )}
                   </div>
                 )}
 
