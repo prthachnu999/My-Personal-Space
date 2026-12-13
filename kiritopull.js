@@ -374,6 +374,54 @@
         }
     } catch(e) {}
     const hasLayeredImages = overlayByBaseUrl.size > 0;
+
+    // Detect likely ad / banner images (non-destructive: toggleable via "ซ่อนโฆษณา" checkbox)
+    const suspectedAdUrls = new Set();
+    const isAdBannerUrl = (u) => {
+        if (!u || u.startsWith('data:')) return false;
+        const clean = u.toLowerCase().split('?')[0].split('#')[0];
+        if (/(?:^|[-_/])(?:728x90|728x200|728x100|468x60|320x100|320x50|970x90|970x250|160x600|120x600)(?:[-_./]|$)/i.test(clean)) return true;
+        if (/(?:^|[-_/])(?:ufabet|ufa\d+|ufaza|ufagaol|ufafat|ufanance|ufac\d+|pgslot|pigpgslot|sagame|sa168\d*|sexygame\d*|sexy365|sexy355|baccarat|sbobet|bet168|bet888|lotto\d+|slot\d+|mahagame\d*|ssgame\d*|kingdom66|pgk44|pgw44)(?:[-_./]|$)/i.test(clean)) return true;
+        return false;
+    };
+    try {
+        const curHost = (location.hostname || '').replace(/^www\./i, '').toLowerCase();
+        const isAggregatorHost = /(?:^|\.)(?:google\.|bing\.|yahoo\.|duckduckgo\.|pinterest\.|reddit\.|facebook\.|instagram\.|x\.com|twitter\.com|youtube\.com)/i.test(curHost);
+        const adHrefRe = /(?:^|\/\/|\.)(?:cutt\.ly|bit\.ly|ibit\.ly|t\.ly|tinyurl\.com|rebrand\.ly|cutly\.cloud|s\.id|rb\.gy|shorturl\.at|lin\.ee|is\.gd|v\.gd|short\.link|go\.skimresources)|utm_medium=(?:banner|ad|cpc|affiliate)/i;
+        const adDomRe = /(?:^|[-_\s])(?:ad|ads|adsense|advert|advertisement|ad-banner|banner-ad|sponsor|sponsored|promo-banner|floating-ad|sticky-ad|popup-ad|banner_ads?)(?:$|[-_\s])/i;
+
+        Array.from(document.images).forEach(imgEl => {
+            const u = imgEl.currentSrc || imgEl.src;
+            if (!u || u.startsWith('data:')) return;
+            let flagged = false;
+            const aEl = imgEl.closest('a[href]');
+            if (aEl) {
+                const href = aEl.getAttribute('href') || '';
+                if (adHrefRe.test(href)) {
+                    flagged = true;
+                } else if (!isAggregatorHost && /^https?:\/\//i.test(href)) {
+                    try {
+                        const targetHost = new URL(href).hostname.replace(/^www\./i, '').toLowerCase();
+                        if (targetHost && targetHost !== curHost) {
+                            const w = imgEl.naturalWidth || parseInt(imgEl.getAttribute('width') || 0) || Math.round(imgEl.getBoundingClientRect().width);
+                            const h = imgEl.naturalHeight || parseInt(imgEl.getAttribute('height') || 0) || Math.round(imgEl.getBoundingClientRect().height);
+                            if ((w >= 400 && h > 0 && h <= 260 && (w / h) >= 2.6) || (h >= 400 && w > 0 && w <= 220 && (h / w) >= 2.6)) {
+                                flagged = true;
+                            }
+                        }
+                    } catch(e) {}
+                }
+            }
+            if (!flagged) {
+                let p = imgEl.parentElement;
+                for (let d = 0; d < 4 && p; d++, p = p.parentElement) {
+                    const cls = (typeof p.className === 'string' ? p.className : '') + ' ' + (p.id || '');
+                    if (adDomRe.test(cls)) { flagged = true; break; }
+                }
+            }
+            if (flagged) suspectedAdUrls.add(u);
+        });
+    } catch(e) {}
     let currentLbIndex = 0;
 
     const wrapper = document.createElement('div');
@@ -586,6 +634,9 @@
                 <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
                     <label id="krt-merge-layers-wrap" style="font-size:12px; color:#22d3ee; font-weight:600; cursor:pointer; display:${hasLayeredImages ? 'flex' : 'none'}; align-items:center; gap:6px;" title="รวมภาพหลัก + เลเยอร์คำแปลซ้อนกันเป็นภาพเดียว (เอาติ๊กออกเพื่อแยกไฟล์)">
                         <input type="checkbox" id="krt-merge-layers" checked style="accent-color:#06b6d4;"> รวมภาพซ้อน (${overlayByBaseUrl.size} คู่)
+                    </label>
+                    <label style="font-size:12px; color:#a1a1aa; cursor:pointer; display:flex; align-items:center; gap:6px;" title="ซ่อนแบนเนอร์โฆษณา / ป้ายเว็บพนัน (เอาติ๊กออกเพื่อดูทั้งหมด)">
+                        <input type="checkbox" id="krt-hide-ads" checked style="accent-color:#06b6d4;"> ซ่อนโฆษณา
                     </label>
                     <label style="font-size:12px; color:#a1a1aa; cursor:pointer; display:flex; align-items:center; gap:6px;" title="ซ่อนรูปที่โหลดไม่ขึ้น (!)">
                         <input type="checkbox" id="krt-hide-broken" checked style="accent-color:#06b6d4;"> ซ่อนรูปเสีย
@@ -1073,6 +1124,8 @@
         const hideTiny = hideTinyEl ? hideTinyEl.checked : false;
         const hideBrokenEl = shadow.getElementById('krt-hide-broken');
         const hideBroken = hideBrokenEl ? hideBrokenEl.checked : true;
+        const hideAdsEl = shadow.getElementById('krt-hide-ads');
+        const hideAds = hideAdsEl ? hideAdsEl.checked : true;
         const mergeOn = isMergeLayersOn();
         const searchEl = shadow.getElementById('krt-search-input');
         const rawQuery = (searchEl ? searchEl.value : '').trim().toLowerCase();
@@ -1139,6 +1192,9 @@
                     if (currentDurationFilter === 'long' && duration <= 180) show = false;
                 }
             }
+            if (show && hideAds && card.classList.contains('ad-card')) {
+                show = false;
+            }
             if (show && hideBroken && card.classList.contains('broken-card')) {
                 show = false;
             }
@@ -1172,6 +1228,8 @@
     if (hideTinyChk) hideTinyChk.addEventListener('change', () => applyVisualFilters());
     const hideBrokenChk = shadow.getElementById('krt-hide-broken');
     if (hideBrokenChk) hideBrokenChk.addEventListener('change', () => applyVisualFilters());
+    const hideAdsChk = shadow.getElementById('krt-hide-ads');
+    if (hideAdsChk) hideAdsChk.addEventListener('change', () => applyVisualFilters());
     const mergeLayersChk = shadow.getElementById('krt-merge-layers');
     if (mergeLayersChk) mergeLayersChk.addEventListener('change', () => applyVisualFilters());
     const searchInputEl = shadow.getElementById('krt-search-input');
@@ -1422,6 +1480,9 @@
 
             } else {
                 const pairedOverlayUrl = overlayByBaseUrl.get(s);
+                if (suspectedAdUrls.has(s) || isAdBannerUrl(s)) {
+                    card.classList.add('ad-card');
+                }
                 typeBadge.innerText = pairedOverlayUrl ? ('รวมเลเยอร์ • ' + extLabel) : extLabel; 
                 typeBadge.style.background = pairedOverlayUrl ? 'rgba(6, 182, 212, 0.85)' : 'rgba(40, 167, 69, 0.7)';
                 let img = document.createElement('img');
@@ -1459,6 +1520,13 @@
                     card.setAttribute('data-height', this.naturalHeight);
                     infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">${this.naturalWidth}x${this.naturalHeight}</span>`;
                     if (this.naturalWidth < 100 || this.naturalHeight < 100) {
+                        clearTimeout(window.__krtFilterTimer);
+                        window.__krtFilterTimer = setTimeout(applyVisualFilters, 150);
+                    } else if (
+                        (this.naturalWidth >= 450 && this.naturalHeight <= 220 && (this.naturalWidth / this.naturalHeight) >= 3.2) ||
+                        (this.naturalHeight >= 450 && this.naturalWidth <= 180 && (this.naturalHeight / this.naturalWidth) >= 3.2)
+                    ) {
+                        card.classList.add('ad-card');
                         clearTimeout(window.__krtFilterTimer);
                         window.__krtFilterTimer = setTimeout(applyVisualFilters, 150);
                     }
