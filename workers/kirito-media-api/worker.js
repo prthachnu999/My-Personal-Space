@@ -273,6 +273,104 @@ async function extractTikTok(url) {
   return { platform: 'tiktok', title, finalUrl: url, items: dedupeItems(items) };
 }
 
+async function extractTwitter(url) {
+  const m = url.match(/(?:x\.com|twitter\.com)\/([^/?#]+)\/status\/(\d+)/i);
+  if (!m) return extractGeneral(url);
+  const [, user, id] = m;
+  const items = [];
+  let title = `X_${user}_${id}`;
+
+  // Try api.fxtwitter.com first, then api.vxtwitter.com
+  try {
+    const res = await fetch(`https://api.fxtwitter.com/${user}/status/${id}`, {
+      headers: { 'User-Agent': UA, Accept: 'application/json' },
+    });
+    if (res.ok) {
+      const data = await res.json();
+      const tw = data?.tweet;
+      if (tw) {
+        title = (tw.text || title).replace(/\s+/g, ' ').trim().slice(0, 72) || title;
+        const media = tw.media || {};
+        for (const v of media.videos || []) {
+          const best = v.url || v.variants?.find((x) => x.content_type === 'video/mp4')?.url;
+          if (best) items.push({ url: best, kind: 'video', ext: 'mp4', thumb: v.thumbnail_url || '', title });
+        }
+        for (const p of media.photos || []) {
+          if (p.url) items.push({ url: p.url, kind: 'image', ext: 'jpg', title });
+        }
+      }
+    }
+  } catch {}
+
+  if (items.length === 0) {
+    try {
+      const res = await fetch(`https://api.vxtwitter.com/${user}/status/${id}`, {
+        headers: { 'User-Agent': UA, Accept: 'application/json' },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        title = (data?.text || title).replace(/\s+/g, ' ').trim().slice(0, 72) || title;
+        for (const med of data?.media_extended || []) {
+          if (med.type === 'video' || med.type === 'gif') {
+            if (med.url) items.push({ url: med.url, kind: 'video', ext: 'mp4', thumb: med.thumbnail_url || '', title });
+          } else if (med.url) {
+            items.push({ url: med.url, kind: 'image', ext: 'jpg', title });
+          }
+        }
+      }
+    } catch {}
+  }
+
+  return { platform: 'twitter', title, finalUrl: url, items: dedupeItems(items) };
+}
+
+async function extractYouTube(url) {
+  const m =
+    url.match(/[?&]v=([A-Za-z0-9_-]{11})/) ||
+    url.match(/youtu\.be\/([A-Za-z0-9_-]{11})/) ||
+    url.match(/youtube\.com\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})/i);
+  if (!m) return extractGeneral(url);
+  const videoId = m[1];
+  const thumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  const items = [];
+  let title = `YouTube_${videoId}`;
+
+  try {
+    const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+      },
+      body: JSON.stringify({
+        videoId,
+        context: {
+          client: { clientName: 'ANDROID_VR', clientVersion: '1.60.19', hl: 'en', gl: 'US' },
+        },
+      }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.videoDetails?.title) title = data.videoDetails.title;
+      const fmts = data?.streamingData?.formats || [];
+      // Pick highest quality progressive MP4 (video + audio)
+      const mp4s = fmts.filter((f) => f.url && /mp4/i.test(f.mimeType || '')).sort((a, b) => (b.height || 0) - (a.height || 0));
+      if (mp4s[0]?.url) {
+        items.push({ url: mp4s[0].url, kind: 'video', ext: 'mp4', thumb, title });
+      }
+      // Also offer best M4A audio track if available
+      const afmts = data?.streamingData?.adaptiveFormats || [];
+      const audios = afmts.filter((f) => f.url && /audio\/mp4/i.test(f.mimeType || '')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
+      if (audios[0]?.url) {
+        items.push({ url: audios[0].url, kind: 'audio', ext: 'm4a', thumb, title: `${title}_audio` });
+      }
+    }
+  } catch {}
+
+  items.push({ url: thumb, kind: 'image', ext: 'jpg', title });
+  return { platform: 'youtube', title, finalUrl: url, items: dedupeItems(items) };
+}
+
 const AD_BLACKLIST_RE =
   /(?:doubleclick|googlesyndication|googleads|adnxs|adsterra|exoclick|juicyads|trafficjunky|popads|propeller|tsyndicate|darkadv|betup|bet168|creativecdn|adform|statcounter|histats|gravatar\.com|facebook\.com\/tr|\/ads?\/|\/banners?\/|\/logo[._-]|favicon)/i;
 
@@ -347,7 +445,7 @@ export default {
     const reqUrl = new URL(request.url);
 
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/health') {
-      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.5' });
+      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.6' });
     }
 
     if (reqUrl.pathname === '/extract') {
@@ -409,6 +507,10 @@ export default {
           result = await extractFacebook(target);
         } else if (/tiktok\.com/i.test(target)) {
           result = await extractTikTok(target);
+        } else if (/(?:x\.com|twitter\.com)\/[^/]+\/status\/\d+/i.test(target)) {
+          result = await extractTwitter(target);
+        } else if (/(?:youtube\.com|youtu\.be)/i.test(target)) {
+          result = await extractYouTube(target);
         } else {
           result = await extractGeneral(target);
         }
