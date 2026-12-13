@@ -54,6 +54,16 @@
         return null; 
     };
 
+    const isFbPage = /(?:^|\.)facebook\.com$/i.test(location.hostname);
+    const isIgPage = /(?:^|\.)instagram\.com$/i.test(location.hostname);
+    const fbTargetId = isFbPage ? (
+        location.href.match(/\/(?:reel|videos)\/(\d+)/i)?.[1] ||
+        location.href.match(/[?&]v=(\d+)/i)?.[1] ||
+        null
+    ) : null;
+    const currentPageType = guessType(window.location.href);
+    const isDedicatedSocialVideoPage = (isFbPage && !!fbTargetId) || (isIgPage && currentPageType === 'social_video');
+
     const addMedia = function(s, forceType = null, altThumb = null, altTitle = null, isMain = false) {
         if(!s || typeof s !== 'string') return;
         s = s.trim()
@@ -99,6 +109,9 @@
         let type = forceType || guessType(uL);
         if(!type && !uL.match(/\.(jpg|jpeg|png|webp|gif|svg|tiff|heic|ico)$/i)) return;
         if(!type) type = 'image'; 
+
+        // On a dedicated FB/IG video/reel page, block background/feed/meta social_video links so only the current video appears
+        if (type === 'social_video' && !isMain && isDedicatedSocialVideoPage) return;
 
         // If this is the main video of the page, ensure only ONE main video card exists!
         if (isMain && type === 'video') {
@@ -146,17 +159,10 @@
                          document.querySelector('link[rel="image_src"]')?.href;
 
     // Helper: Extract real HD MP4 + real thumbnail directly from Facebook / Instagram page HTML (same-origin, CSP-safe!)
-    const isFbPage = /(?:^|\.)facebook\.com$/i.test(location.hostname);
-    const isIgPage = /(?:^|\.)instagram\.com$/i.test(location.hostname);
-    const fbTargetId = isFbPage ? (
-        location.href.match(/\/(?:reel|videos)\/(\d+)/i)?.[1] ||
-        location.href.match(/[?&]v=(\d+)/i)?.[1] ||
-        null
-    ) : null;
     const unescFb = (u) => (u || '')
         .replace(/\\u0026/gi, '&').replace(/\\u002F/gi, '/').replace(/\\u0025/gi, '%')
         .replace(/\\u003D/gi, '=').replace(/\\\//g, '/').replace(/&amp;/gi, '&').trim();
-    const extractFbDirectVideo = (rawHtml, targetId) => {
+    const extractFbDirectVideo = (rawHtml, targetId, allowFallback = true) => {
         if (!rawHtml) return null;
         const vidPats = [
             /"browser_native_hd_url"\s*:\s*"(https:[^"]+)"/,
@@ -190,7 +196,7 @@
                 idx += needle.length;
             }
         }
-        return findInSlice(rawHtml);
+        return allowFallback ? findInSlice(rawHtml) : null;
     };
     const extractIgDirectVideo = (rawHtml) => {
         if (!rawHtml) return null;
@@ -218,9 +224,9 @@
 
     const rawDocHtml = document.documentElement.innerHTML;
     let fbDirectFound = false;
-    const currentPageType = guessType(window.location.href);
     if (isFbPage && (currentPageType === 'social_video' || fbTargetId)) {
-        const fbHit = extractFbDirectVideo(rawDocHtml, fbTargetId);
+        // Strict match on current DOM so SPA navigation never grabs an old feed video!
+        const fbHit = extractFbDirectVideo(rawDocHtml, fbTargetId, !fbTargetId);
         if (fbHit && fbHit.videoUrl) {
             const fbThumb = fbHit.thumb || pageOgImage || capturePlayingVideoFrame();
             addMedia(fbHit.videoUrl, 'video', fbThumb, document.title || 'Facebook_Video', true);
