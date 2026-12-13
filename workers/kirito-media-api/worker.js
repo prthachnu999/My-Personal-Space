@@ -110,15 +110,35 @@ async function extractInstagram(url) {
   const items = [];
 
   // 1. Progressive MP4 from video_versions (contains both video + audio!)
-  const vvMatches = [...html.matchAll(/"video_versions"\s*:\s*\[([^\]]+)\]/g)];
+  // On /reel/ or /reels/, Instagram embeds 7+ recommended Reels in the same HTML -> pick ONLY the primary Reel!
+  const igShortcode = finalUrl.match(/\/(?:reels?|p|tv)\/([A-Za-z0-9_-]+)/i)?.[1] || null;
+  const isSingleReel = /\/reels?\//i.test(finalUrl);
+  let igScopedHtml = html;
+  if (igShortcode && isSingleReel) {
+    let idx = 0;
+    const needle = `"${igShortcode}"`;
+    while ((idx = html.indexOf(needle, idx)) !== -1) {
+      const slice = html.slice(Math.max(0, idx - 2500), Math.min(html.length, idx + 18000));
+      if (/"video_versions"\s*:\s*\[/.test(slice)) {
+        igScopedHtml = slice;
+        break;
+      }
+      idx += needle.length;
+    }
+  }
+
+  const vvMatches = [...igScopedHtml.matchAll(/"video_versions"\s*:\s*\[([^\]]+)\]/g)];
   for (const blk of vvMatches) {
     const urls = [...blk[1].matchAll(/"url"\s*:\s*"(https:[^"]+)"/g)].map((m) => unescapeStr(m[1]));
+    let added = false;
     for (const u of urls) {
       if (u.startsWith('http')) {
         items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+        added = true;
         break; // Best quality is first
       }
     }
+    if (added && isSingleReel) break; // Stop after primary Reel video
   }
 
   // 2. Fallback: video_url or og:video
@@ -327,7 +347,7 @@ export default {
     const reqUrl = new URL(request.url);
 
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/health') {
-      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.4' });
+      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.5' });
     }
 
     if (reqUrl.pathname === '/extract') {
