@@ -691,12 +691,13 @@ export const DownloaderModule: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
-    fetch(`${baseFolder}kiritopull.js?v=${Date.now()}`)
-      .then((r) => (r.ok ? r.text() : ''))
+    const v = Date.now();
+    fetch(`${baseFolder}kiritopull.min.js?v=${v}`)
+      .then((r) => (r.ok ? r.text() : fetch(`${baseFolder}kiritopull.js?v=${v}`).then((r2) => (r2.ok ? r2.text() : ''))))
       .then((jsContent) => {
         if (!cancelled && jsContent && jsContent.length > 500) {
           const standalone =
-            'javascript:' + encodeURIComponent('(function(){' + jsContent + '})();');
+            'javascript:' + encodeURI(jsContent).replace(/#/g, '%23');
           setStandaloneFullCode(standalone);
           setStandaloneReady(true);
         }
@@ -906,18 +907,21 @@ export const DownloaderModule: React.FC = () => {
                   {standaloneReady ? 'Kirito Pull (FULL)' : 'กำลังโหลด Standalone...'}
                 </a>
                 <button
+                  disabled={!standaloneReady}
                   onClick={() => {
-                    navigator.clipboard.writeText(activeFullCode);
+                    if (!standaloneReady || !standaloneFullCode) {
+                      notify('กำลังโหลดโค้ด Standalone กรุณารอสักครู่ครับ', 'warning');
+                      return;
+                    }
+                    navigator.clipboard.writeText(standaloneFullCode);
                     notify(
-                      standaloneReady
-                        ? 'คัดลอกโค้ด FULL (Standalone รองรับ FB/IG) แล้ว'
-                        : 'คัดลอกโค้ด FULL แล้ว',
+                      'คัดลอกโค้ด FULL (Standalone บีบอัดแล้ว ไม่ติด CSP) เรียบร้อย!',
                       'success'
                     );
                   }}
-                  className="studio-btn text-xs"
+                  className="studio-btn text-xs disabled:opacity-50"
                 >
-                  <Copy size={13} /> คัดลอกโค้ด (Standalone)
+                  <Copy size={13} /> {standaloneReady ? 'คัดลอกโค้ด (Standalone)' : 'กำลังเตรียม Standalone...'}
                 </button>
               </div>
             </div>
