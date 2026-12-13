@@ -158,6 +158,7 @@ export const DownloaderModule: React.FC = () => {
   const [dedupe, setDedupe] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
   const [standaloneReady, setStandaloneReady] = useState(false);
   const [standaloneFullCode, setStandaloneFullCode] = useState<string | null>(null);
   const [compOnline, setCompOnline] = useState(false);
@@ -575,11 +576,14 @@ export const DownloaderModule: React.FC = () => {
       // HLS (.m3u8) Fast Parallel Downloader (8 threads + disk streaming via showSaveFilePicker!)
       if (!item.isBase64 && (item.ext === 'm3u8' || item.url.includes('.m3u8'))) {
         const taskId = startTask('กำลังโหลดสตรีม HLS (8 เธรด)', 'downloader');
+        const ctrl = new AbortController();
+        activeAbortRef.current = ctrl;
         try {
           const result = await downloadHlsToDevice(item.url, {
             proxyBase: CLOUD_API_URL,
             filename: baseName,
             concurrency: 8,
+            signal: ctrl.signal,
             onProgress: (p) => {
               const mb = (p.bytes / (1024 * 1024)).toFixed(1);
               updateTask(taskId, {
@@ -592,8 +596,11 @@ export const DownloaderModule: React.FC = () => {
           finishTask(taskId, 'done', `สำเร็จ ${result.segments} ส่วน (${mb} MB)`);
           notify(`โหลดสตรีม HLS เสร็จสมบูรณ์ (${mb} MB) → ${result.filename}`, 'success');
         } catch (err) {
-          finishTask(taskId, 'error', (err as Error).message);
-          notify((err as Error).message, 'error');
+          const msg = ctrl.signal.aborted ? 'ยกเลิกการดาวน์โหลดแล้ว' : (err as Error).message;
+          finishTask(taskId, 'error', msg);
+          notify(msg, ctrl.signal.aborted ? 'warning' : 'error');
+        } finally {
+          activeAbortRef.current = null;
         }
         return;
       }
@@ -1143,19 +1150,29 @@ export const DownloaderModule: React.FC = () => {
 
                 {/* Per-item Action Bar: Download, Copy Link, Open / yt-dlp */}
                 <div className="p-2 flex items-center gap-1.5 text-[11px]">
-                  <button
-                    onClick={() => downloadSingleItem(item, idx)}
-                    disabled={downloadingId === item.id}
-                    className="studio-btn studio-btn-primary !py-1 !px-2 text-[10px] flex-1"
-                    title="ดาวน์โหลดไฟล์นี้ทันที"
-                  >
-                    {downloadingId === item.id ? (
-                      <Loader2 size={11} className="animate-spin" />
-                    ) : (
-                      <Download size={11} />
-                    )}
-                    โหลด
-                  </button>
+                  {downloadingId === item.id && activeAbortRef.current ? (
+                    <button
+                      onClick={() => activeAbortRef.current?.abort()}
+                      className="studio-btn !py-1 !px-2 text-[10px] flex-1 !border-red-500/50 !bg-red-500/20 !text-red-300 hover:!bg-red-500/35"
+                      title="ยกเลิกการดาวน์โหลดและลบไฟล์ชั่วคราว"
+                    >
+                      ✕ ยกเลิก
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => downloadSingleItem(item, idx)}
+                      disabled={downloadingId === item.id}
+                      className="studio-btn studio-btn-primary !py-1 !px-2 text-[10px] flex-1"
+                      title="ดาวน์โหลดไฟล์นี้ทันที"
+                    >
+                      {downloadingId === item.id ? (
+                        <Loader2 size={11} className="animate-spin" />
+                      ) : (
+                        <Download size={11} />
+                      )}
+                      โหลด
+                    </button>
+                  )}
 
                   <button
                     onClick={() => {

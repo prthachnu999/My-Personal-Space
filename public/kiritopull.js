@@ -495,7 +495,10 @@
             </div>
 
             <div class="info-text">
-                <span id="status-text">กำลังรวบรวมข้อมูล...</span>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span id="status-text">กำลังรวบรวมข้อมูล...</span>
+                    <button id="krt-cancel-dl" style="display:none; padding:3px 10px; font-size:11px; border-radius:8px; background:rgba(239,68,68,0.18); color:#fca5a5; border:1px solid rgba(239,68,68,0.45);">✕ ยกเลิกโหลด</button>
+                </div>
                 <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
                     <label style="font-size:12px; color:#a1a1aa; cursor:pointer; display:flex; align-items:center; gap:6px;" title="ซ่อนรูปที่โหลดไม่ขึ้น (!)">
                         <input type="checkbox" id="krt-hide-broken" checked style="accent-color:#06b6d4;"> ซ่อนรูปเสีย
@@ -561,20 +564,34 @@
 
     const CLOUD_PROXY_BASE = 'https://kirito-media-api.kirito-studio.workers.dev/proxy?url=';
 
-    // Persistent download state across overlay close/re-open + floating mini pill
+    // Persistent download state across overlay close/re-open + floating mini pill with Cancel button
+    const cancelActiveDownload = () => {
+        if (window.__KIRITO_ACTIVE_DL__ && window.__KIRITO_ACTIVE_DL__.abortCtrl) {
+            try { window.__KIRITO_ACTIVE_DL__.abortCtrl.abort(); } catch(e) {}
+        }
+    };
+
     const ensureMiniPill = () => {
         let pill = document.getElementById('krt-mini-dl-pill');
         if (!pill) {
             pill = document.createElement('div');
             pill.id = 'krt-mini-dl-pill';
-            pill.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:2147483646;background:rgba(15,15,20,0.95);color:#22d3ee;border:1px solid rgba(6,182,212,0.55);border-radius:12px;padding:10px 14px;font:600 12px/1.35 "Segoe UI",sans-serif;box-shadow:0 10px 30px rgba(0,0,0,0.6);backdrop-filter:blur(10px);max-width:360px;display:none;pointer-events:auto;';
+            pill.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:2147483646;background:rgba(15,15,20,0.95);color:#22d3ee;border:1px solid rgba(6,182,212,0.55);border-radius:12px;padding:10px 14px;font:600 12px/1.35 "Segoe UI",sans-serif;box-shadow:0 10px 30px rgba(0,0,0,0.6);backdrop-filter:blur(10px);max-width:420px;display:none;pointer-events:auto;align-items:center;gap:10px;';
+            const txt = document.createElement('span');
+            txt.id = 'krt-mini-dl-text';
+            const btn = document.createElement('button');
+            btn.id = 'krt-mini-dl-cancel';
+            btn.textContent = '✕ ยกเลิก';
+            btn.style.cssText = 'background:rgba(239,68,68,0.2);color:#fca5a5;border:1px solid rgba(239,68,68,0.5);border-radius:8px;padding:4px 9px;font:700 11px "Segoe UI",sans-serif;cursor:pointer;white-space:nowrap;';
+            btn.onclick = () => cancelActiveDownload();
+            pill.append(txt, btn);
             document.body.appendChild(pill);
         }
         return pill;
     };
 
     const syncDownloadStatusUI = (text, color = '#22d3ee', isDone = false) => {
-        if (!window.__KIRITO_ACTIVE_DL__) window.__KIRITO_ACTIVE_DL__ = { active: false, text: '', color: '#22d3ee' };
+        if (!window.__KIRITO_ACTIVE_DL__) window.__KIRITO_ACTIVE_DL__ = { active: false, text: '', color: '#22d3ee', abortCtrl: null };
         window.__KIRITO_ACTIVE_DL__.text = text;
         window.__KIRITO_ACTIVE_DL__.color = color;
         window.__KIRITO_ACTIVE_DL__.active = !isDone;
@@ -582,29 +599,43 @@
         // Update whichever Kirito Pull overlay is currently open (even if re-opened!)
         const activeWrap = document.getElementById('krt-sys-wrapper');
         const activeStatus = activeWrap && activeWrap.shadowRoot ? activeWrap.shadowRoot.getElementById('status-text') : null;
+        const activeCancel = activeWrap && activeWrap.shadowRoot ? activeWrap.shadowRoot.getElementById('krt-cancel-dl') : null;
         if (activeStatus) {
             activeStatus.style.color = color;
             activeStatus.innerText = text;
         }
+        if (activeCancel) {
+            activeCancel.style.display = !isDone ? 'inline-flex' : 'none';
+        }
 
         const pill = ensureMiniPill();
+        const pillTxt = pill.querySelector('#krt-mini-dl-text');
+        const pillBtn = pill.querySelector('#krt-mini-dl-cancel');
+        if (pillTxt) {
+            pillTxt.style.color = color;
+            pillTxt.textContent = text;
+        }
+        if (pillBtn) {
+            pillBtn.style.display = !isDone ? 'inline-block' : 'none';
+        }
         if (!isDone) {
-            pill.style.color = color;
-            pill.textContent = text;
-            // Show floating pill whenever the main overlay is closed so progress is never lost
-            pill.style.display = activeWrap ? 'none' : 'block';
+            pill.style.display = activeWrap ? 'none' : 'flex';
         } else {
-            pill.style.color = color;
-            pill.textContent = text;
-            pill.style.display = activeWrap ? 'none' : 'block';
-            setTimeout(() => { if (pill && !window.__KIRITO_ACTIVE_DL__?.active) pill.remove(); }, 5000);
+            pill.style.display = activeWrap ? 'none' : 'flex';
+            setTimeout(() => { if (pill && !window.__KIRITO_ACTIVE_DL__?.active) pill.remove(); }, 4500);
         }
     };
+
+    const overlayCancelBtn = shadow.getElementById('krt-cancel-dl');
+    if (overlayCancelBtn) {
+        overlayCancelBtn.onclick = () => cancelActiveDownload();
+    }
 
     // If a download is already running in the background when re-opening overlay, restore its live status immediately!
     if (window.__KIRITO_ACTIVE_DL__ && window.__KIRITO_ACTIVE_DL__.active) {
         statusText.style.color = window.__KIRITO_ACTIVE_DL__.color || '#22d3ee';
         statusText.innerText = window.__KIRITO_ACTIVE_DL__.text || 'กำลังดาวน์โหลดอยู่ในพื้นหลัง...';
+        if (overlayCancelBtn) overlayCancelBtn.style.display = 'inline-flex';
         const existingPill = document.getElementById('krt-mini-dl-pill');
         if (existingPill) existingPill.style.display = 'none';
     }
@@ -637,6 +668,9 @@
         };
 
         const origHtml = btnEl.innerHTML;
+        const abortCtrl = new AbortController();
+        if (!window.__KIRITO_ACTIVE_DL__) window.__KIRITO_ACTIVE_DL__ = { active: false, text: '', color: '#22d3ee', abortCtrl: null };
+        window.__KIRITO_ACTIVE_DL__.abortCtrl = abortCtrl;
         btnEl.disabled = true;
         btnEl.innerHTML = SVGs.spin;
         syncDownloadStatusUI('กำลังอ่านรายการสตรีม (.m3u8)...', '#22d3ee', false);
@@ -699,13 +733,16 @@
             const fetchSeg = async (u) => {
                 const target = useProxy ? CLOUD_PROXY_BASE + encodeURIComponent(u) : u;
                 for (let attempt = 0; attempt < 3; attempt++) {
+                    if (abortCtrl.signal.aborted) throw new Error('CANCELLED_BY_USER');
                     try {
-                        const r = await fetch(target);
+                        const r = await fetch(target, { signal: abortCtrl.signal });
                         if (r.ok) {
                             const buf = await r.arrayBuffer();
                             if (buf.byteLength > 0) return new Uint8Array(buf);
                         }
-                    } catch(e) {}
+                    } catch(e) {
+                        if (abortCtrl.signal.aborted) throw new Error('CANCELLED_BY_USER');
+                    }
                     await new Promise(r => setTimeout(r, 300 * (attempt + 1)));
                 }
                 throw new Error('โหลดชิ้นส่วนล้มเหลว');
@@ -773,9 +810,15 @@
         } catch(err) {
             btnEl.disabled = false;
             btnEl.innerHTML = origHtml;
+            if (window.__KIRITO_ACTIVE_DL__) window.__KIRITO_ACTIVE_DL__.abortCtrl = null;
             if (String(err && err.message) === 'CSP_BLOCKED') {
                 if (window.__KIRITO_ACTIVE_DL__) window.__KIRITO_ACTIVE_DL__.active = false;
                 return false;
+            }
+            if (String(err && err.message) === 'CANCELLED_BY_USER' || abortCtrl.signal.aborted) {
+                syncDownloadStatusUI('ยกเลิกการดาวน์โหลดแล้ว (ลบไฟล์ชั่วคราวเรียบร้อย)', '#f59e0b', true);
+                showToast('ยกเลิกการดาวน์โหลดแล้ว', 'warn');
+                return true;
             }
             syncDownloadStatusUI('✗ ' + (err && err.message ? err.message : 'โหลดสตรีมไม่สำเร็จ'), '#ef4444', true);
             showToast(err && err.message ? err.message : 'โหลดสตรีมไม่สำเร็จ', 'err');
@@ -1426,8 +1469,9 @@
             wrapper.remove();
             if (window.__KIRITO_ACTIVE_DL__ && window.__KIRITO_ACTIVE_DL__.active) {
                 const pill = ensureMiniPill();
-                pill.textContent = window.__KIRITO_ACTIVE_DL__.text;
-                pill.style.display = 'block';
+                const pillTxt = pill.querySelector('#krt-mini-dl-text');
+                if (pillTxt) pillTxt.textContent = window.__KIRITO_ACTIVE_DL__.text;
+                pill.style.display = 'flex';
             }
         }, 250);
         if (!fromPopstate && history.state && history.state.kiritoPullOpen) {
