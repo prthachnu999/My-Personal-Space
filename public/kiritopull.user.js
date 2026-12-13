@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kirito Pull (FULL + LITE) — Studio OS V10
 // @namespace    https://prthachnu999.github.io/My-Personal-Space/
-// @version      10.0.4
+// @version      10.0.5
 // @description  เปิดแกลเลอรีดูดสื่อ Kirito Pull (FULL & LITE) ได้ทุกเว็บทั้งมือถือและคอม ไม่ติด CSP อัปเดตอัตโนมัติ
 // @author       Kirito Studio
 // @match        *://*/*
@@ -13,12 +13,14 @@
 // @grant        GM_deleteValue
 // @connect      prthachnu999.github.io
 // @run-at       document-idle
+// @noframes
 // @downloadURL  https://prthachnu999.github.io/My-Personal-Space/kiritopull.user.js
 // @updateURL    https://prthachnu999.github.io/My-Personal-Space/kiritopull.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
+  if (window.top !== window.self) return;
 
   const BASE_URL = 'https://prthachnu999.github.io/My-Personal-Space/';
   const SCRIPT_URL = BASE_URL + 'kiritopull.min.js';
