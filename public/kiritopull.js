@@ -589,7 +589,9 @@
         times: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
         check: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg>',
         spin: '<svg viewBox="0 0 24 24" width="16" height="16" stroke="currentColor" stroke-width="2" fill="none" class="icon-spin"><circle cx="12" cy="12" r="10" stroke-opacity="0.25"></circle><path d="M12 2a10 10 0 0 1 10 10"></path></svg>',
-        rocket: '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2l.5-.5a10.4 10.4 0 0 0 7.7-7.7A10.4 10.4 0 0 0 16.5 4.5l-.5.5A10.4 10.4 0 0 0 4.5 16.5z"></path></svg>'
+        rocket: '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2l.5-.5a10.4 10.4 0 0 0 7.7-7.7A10.4 10.4 0 0 0 16.5 4.5l-.5.5A10.4 10.4 0 0 0 4.5 16.5z"></path></svg>',
+        zap: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>',
+        refresh: '<svg viewBox="0 0 24 24" width="15" height="15" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>'
     };
 
     setHtml(shadow, `
@@ -705,6 +707,8 @@
                 <div class="btn-group">
                     <button id="btn-select-all" class="btn-select">${SVGs.checkSq} เลือกทั้งหมด</button>
                     <button id="btn-copy-all" class="btn-select">${SVGs.link} คัดลอกลิงก์</button>
+                    <button id="btn-send-lite" class="btn-select" style="border-color:rgba(245,158,11,0.45); color:#fbbf24;" title="ส่งลิงก์ที่เลือกเข้าหน้าเว็บ My Personal Space (LITE)">${SVGs.zap} ส่งเข้าเว็บ</button>
+                    <button id="btn-rescan-latest" class="btn-select" style="border-color:rgba(168,85,247,0.45); color:#d8b4fe;" title="ดึงโค้ดเวอร์ชันล่าสุดจาก GitHub และสแกนหน้านี้อีกครั้ง">${SVGs.refresh} อัปเดต/สแกนใหม่</button>
                     <button id="btn-dl-all" class="btn-select" style="border-color:rgba(16,185,129,0.4); color:#6ee7b7;" title="โหลดทุกไฟล์ที่เลือกลง Downloads โดยตรง ไม่ต้องขอสิทธิ์โฟลเดอร์">${SVGs.dl} โหลดทั้งหมด</button>
                     <button id="btn-folder" class="btn-select" style="display:none; border-color:rgba(6,182,212,0.45); color:#22d3ee;" title="บันทึกตรงลงโฟลเดอร์ที่เลือก (Chrome จะถามสิทธิ์ Allow 1 ครั้ง)">${SVGs.dl} ลงโฟลเดอร์</button>
                     <button id="btn-zip" class="btn-zip">${SVGs.box} โหลด ZIP</button>
@@ -2394,6 +2398,76 @@
             statusText.style.color = '#22d3ee';
             setHtml(btnFolder, `${SVGs.check} สำเร็จ (${saved})`);
             setTimeout(() => { btnFolder.disabled = false; setHtml(btnFolder, origText); }, 2500);
+        };
+    }
+
+    // === Send Selected Media to My Personal Space (LITE) ===
+    const btnSendLite = shadow.getElementById('btn-send-lite');
+    if (btnSendLite) {
+        btnSendLite.onclick = () => {
+            const urls = Array.from(shadow.querySelectorAll('.media-card:not(.hidden-by-filter) .chk-select:checked'))
+                .map(c => c.getAttribute('data-url'))
+                .filter(Boolean);
+            if (typeof window.__KIRITO_OPEN_LITE__ === 'function') {
+                showToast(`⚡ กำลังส่ง ${urls.length || 'หน้านี้'} เข้าเว็บ My Personal Space...`, 'ok');
+                window.__KIRITO_OPEN_LITE__(urls);
+                return;
+            }
+            const base = 'https://prthachnu999.github.io/My-Personal-Space/';
+            const href = location.href;
+            const pt = (document.title || '').trim();
+            const og = document.querySelector('meta[property="og:image"]');
+            const thumb = og ? og.content : '';
+            if (/(?:facebook\.com\/(?:.*\/videos\/|reels?\/|watch|share\/|posts\/)|fb\.watch\/|instagram\.com\/(?:reels?|p|tv)\/|tiktok\.com\/|(?:x\.com|twitter\.com)\/[^/]+\/status\/\d+|youtube\.com\/(?:watch|shorts|live)|youtu\.be\/)/i.test(href)) {
+                const p = new URLSearchParams({ autodl: href, title: pt, thumb: thumb });
+                window.open(base + '?' + p.toString() + '#downloader', '_blank');
+                return;
+            }
+            if (!urls.length) return showToast('กรุณาเลือกไฟล์อย่างน้อย 1 รายการครับ', 'warn');
+            const list = urls.join('\n');
+            try { navigator.clipboard.writeText(list); } catch (e) {}
+            const w = window.open(base + '#downloader', '_blank');
+            if (w) {
+                let n = 0;
+                const iv = setInterval(() => {
+                    w.postMessage({ type: 'kirito_data', data: list, pageTitle: pt, pageThumb: thumb }, '*');
+                    if (++n > 30) clearInterval(iv);
+                }, 500);
+                window.addEventListener('message', ev => { if (ev.data === 'kirito_received') clearInterval(iv); });
+                showToast(`⚡ ส่ง ${urls.length} ลิงก์เข้าเว็บเรียบร้อย`, 'ok');
+            } else {
+                showToast(`คัดลอก ${urls.length} ลิงก์แล้ว — นำไปวางในเว็บได้เลย`, 'warn');
+            }
+        };
+    }
+
+    // === Force-Fetch Latest Version & Re-scan Current Page ===
+    const btnRescanLatest = shadow.getElementById('btn-rescan-latest');
+    if (btnRescanLatest) {
+        btnRescanLatest.onclick = async () => {
+            btnRescanLatest.disabled = true;
+            setHtml(btnRescanLatest, `${SVGs.spin} กำลังอัปเดต...`);
+            if (typeof window.__KIRITO_RELOAD_LATEST__ === 'function') {
+                if (typeof cleanup === 'function') cleanup();
+                wrapper.remove();
+                window.__KIRITO_RELOAD_LATEST__();
+                return;
+            }
+            try {
+                const res = await fetch('https://prthachnu999.github.io/My-Personal-Space/kiritopull.min.js?v=' + Date.now(), { cache: 'no-store' });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const code = await res.text();
+                if (code && code.length > 500) {
+                    if (typeof cleanup === 'function') cleanup();
+                    wrapper.remove();
+                    (new Function(code))();
+                    return;
+                }
+            } catch (e) {
+                showToast('เว็บนี้ติด CSP ดึงอัปเดตตรงไม่ได้ — แนะนำใช้ผ่าน Tampermonkey ครับ', 'warn');
+                btnRescanLatest.disabled = false;
+                setHtml(btnRescanLatest, `${SVGs.refresh} อัปเดต/สแกนใหม่`);
+            }
         };
     }
 })();

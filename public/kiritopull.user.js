@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kirito Pull (FULL + LITE) — Studio OS V10
 // @namespace    https://prthachnu999.github.io/My-Personal-Space/
-// @version      10.0.3
+// @version      10.0.4
 // @description  เปิดแกลเลอรีดูดสื่อ Kirito Pull (FULL & LITE) ได้ทุกเว็บทั้งมือถือและคอม ไม่ติด CSP อัปเดตอัตโนมัติ
 // @author       Kirito Studio
 // @match        *://*/*
@@ -60,6 +60,44 @@
 
   function runCode(code) {
     try {
+      window.__KIRITO_RELOAD_LATEST__ = function () {
+        cachedCode = '';
+        launchKiritoPull();
+      };
+      window.__KIRITO_OPEN_LITE__ = function (customUrls) {
+        const href = location.href;
+        const pt = (document.title || '').trim();
+        const og = document.querySelector('meta[property="og:image"]');
+        const thumb = og ? og.content : '';
+        if (/(?:facebook\.com\/(?:.*\/videos\/|reels?\/|watch|share\/|posts\/)|fb\.watch\/|instagram\.com\/(?:reels?|p|tv)\/|tiktok\.com\/|(?:x\.com|twitter\.com)\/[^/]+\/status\/\d+|youtube\.com\/(?:watch|shorts|live)|youtu\.be\/)/i.test(href)) {
+          const p = new URLSearchParams({ autodl: href, title: pt, thumb: thumb });
+          openStudioTab(BASE_URL + '?' + p.toString() + '#downloader');
+          return;
+        }
+        if (Array.isArray(customUrls) && customUrls.length > 0) {
+          const targetDlUrl = BASE_URL + '#downloader';
+          const list = customUrls.join('\n');
+          try { navigator.clipboard.writeText(list); } catch (e) {}
+          if (typeof GM_setValue === 'function') {
+            GM_setValue('kirito_pending_lite', JSON.stringify({ data: list, pageTitle: pt, pageThumb: thumb, ts: Date.now() }));
+            openStudioTab(targetDlUrl);
+          } else {
+            const w = window.open(targetDlUrl, '_blank');
+            if (w) {
+              let n = 0;
+              const iv = setInterval(function () {
+                w.postMessage({ type: 'kirito_data', data: list, pageTitle: pt, pageThumb: thumb }, '*');
+                if (++n > 30) clearInterval(iv);
+              }, 500);
+              window.addEventListener('message', function (ev) {
+                if (ev.data === 'kirito_received') clearInterval(iv);
+              });
+            }
+          }
+          return;
+        }
+        launchKiritoLite();
+      };
       const fn = new Function(code);
       fn();
     } catch (e) {
