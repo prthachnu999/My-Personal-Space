@@ -350,15 +350,21 @@
     finalMedia.sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0));
     const mediaArray = finalMedia;
 
-    // 3) URL-structure pair matching (e.g. .../image/2026/.../2.webp <-> .../thai/2026/.../2.webp)
+    // 3) CSS multiple background-image: url(overlay), url(base) in HTML/<style> & URL-structure pair matching
     try {
+        const multiBgRe = /background-image\s*:\s*url\(\s*['"]?(https?:\/\/[^'")\s]+)['"]?\s*\)\s*,\s*url\(\s*['"]?(https?:\/\/[^'")\s]+)['"]?\s*\)/gi;
+        let mbm;
+        while ((mbm = multiBgRe.exec(htmlCode)) !== null) {
+            // In CSS background-image: url(top), url(bottom) -> first is overlay, second is base
+            registerLayerPair(mbm[2].replace(/&amp;/gi, '&'), mbm[1].replace(/&amp;/gi, '&'));
+        }
         const baseBySuffix = new Map();
         const overBySuffix = new Map();
         for (const m of mediaArray) {
             if (m.type !== 'image' || !m.url || m.url.startsWith('data:')) continue;
             const clean = m.url.split('?')[0].split('#')[0];
             const mOver = clean.match(/\/(?:thai|overlay|text|trans|tl)\/(.+)$/i);
-            const mBase = clean.match(/\/(?:image|images|img|pages?|raw|orig|original)\/(.+)$/i);
+            const mBase = clean.match(/\/(?:clean|image|images|img|pages?|raw|orig|original)\/(.+)$/i);
             if (mOver) overBySuffix.set(mOver[1].toLowerCase(), m.url);
             else if (mBase) baseBySuffix.set(mBase[1].toLowerCase(), m.url);
         }
