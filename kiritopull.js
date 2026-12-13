@@ -151,15 +151,23 @@
         addMedia(window.location.href, currentPageType, pageOgImage, document.title || 'Current Page', true);
     }
 
-    // Detect stacked/layered image pairs on the page (e.g. base manga image + transparent translation overlay)
+    // Detect stacked/layered image pairs on the page (DOM img-on-img, img-on-bgImage, and URL pair matching)
     const overlayByBaseUrl = new Map();
     const overlayUrlSet = new Set();
+    const registerLayerPair = (baseU, overU) => {
+        if (!baseU || !overU || baseU === overU) return;
+        if (!overlayByBaseUrl.has(baseU)) {
+            overlayByBaseUrl.set(baseU, overU);
+            overlayUrlSet.add(overU);
+        }
+    };
     try {
+        // 1) DOM: stacked <img> over <img> (lower threshold to 80px to cover board thumbnails too)
         const visibleImgs = Array.from(document.images).filter(el => {
             const u = el.currentSrc || el.src;
             if (!u || u.startsWith('data:')) return false;
             const r = el.getBoundingClientRect();
-            return r.width >= 180 && r.height >= 180;
+            return r.width >= 80 && r.height >= 80;
         });
         for (let i = 0; i < visibleImgs.length; i++) {
             const a = visibleImgs[i];
@@ -182,15 +190,21 @@
                     const bLooksOverlay = /\/(?:thai|overlay|text|trans|tl)\//i.test(ub) || (sb.position === 'absolute' && sa.position !== 'absolute');
                     let baseU = ua, overU = ub;
                     if (aLooksOverlay && !bLooksOverlay) { baseU = ub; overU = ua; }
-                    if (!overlayByBaseUrl.has(baseU)) {
-                        overlayByBaseUrl.set(baseU, overU);
-                        overlayUrlSet.add(overU);
-                    }
+                    registerLayerPair(baseU, overU);
+                }
+            }
+            // 2) DOM: <img> inside a parent/ancestor with CSS background-image
+            let p = a.parentElement;
+            for (let depth = 0; depth < 3 && p; depth++, p = p.parentElement) {
+                const bg = window.getComputedStyle(p).backgroundImage;
+                const m = bg && bg.match(/url\(['"]?(https?:[^'")]+)['"]?\)/i);
+                if (m && m[1] && m[1] !== ua) {
+                    registerLayerPair(m[1], ua);
+                    break;
                 }
             }
         }
     } catch(e) {}
-    const hasLayeredImages = overlayByBaseUrl.size > 0;
 
     Array.from(document.images).forEach(e => {
         if (e.currentSrc) addMedia(e.currentSrc, 'image', null, e.alt);
@@ -335,6 +349,25 @@
 
     finalMedia.sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0));
     const mediaArray = finalMedia;
+
+    // 3) URL-structure pair matching (e.g. .../image/2026/.../2.webp <-> .../thai/2026/.../2.webp)
+    try {
+        const baseBySuffix = new Map();
+        const overBySuffix = new Map();
+        for (const m of mediaArray) {
+            if (m.type !== 'image' || !m.url || m.url.startsWith('data:')) continue;
+            const clean = m.url.split('?')[0].split('#')[0];
+            const mOver = clean.match(/\/(?:thai|overlay|text|trans|tl)\/(.+)$/i);
+            const mBase = clean.match(/\/(?:image|images|img|pages?|raw|orig|original)\/(.+)$/i);
+            if (mOver) overBySuffix.set(mOver[1].toLowerCase(), m.url);
+            else if (mBase) baseBySuffix.set(mBase[1].toLowerCase(), m.url);
+        }
+        for (const [suf, overU] of overBySuffix.entries()) {
+            const baseU = baseBySuffix.get(suf);
+            if (baseU) registerLayerPair(baseU, overU);
+        }
+    } catch(e) {}
+    const hasLayeredImages = overlayByBaseUrl.size > 0;
     let currentLbIndex = 0;
 
     const wrapper = document.createElement('div');
