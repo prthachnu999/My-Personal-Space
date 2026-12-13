@@ -195,6 +195,78 @@ export const DownloaderModule: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companionUrl, compStatus?.running]);
 
+  // Auto-load URL handed off via ?autodl=...&title=...&thumb=... from Kirito Pull FULL
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const autoUrl = params.get('autodl')?.trim();
+    if (!autoUrl) return;
+    const passedTitle = params.get('title')?.trim() || '';
+    const passedThumb = params.get('thumb')?.trim() || '';
+    setScanUrl(autoUrl);
+    setTab('auto');
+
+    // Clean query string so refreshing doesn't re-trigger
+    try {
+      const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+    } catch {
+      // ignore
+    }
+
+    const g = guessMediaKind(autoUrl);
+    if (g) {
+      const item: MediaItem = {
+        id: uid('dl'),
+        url: autoUrl,
+        kind: g.kind,
+        ext: g.ext,
+        isBase64: g.isBase64,
+        title: passedTitle || deriveClipTitle(autoUrl),
+        thumb: passedThumb || undefined,
+        selected: true,
+      };
+      setItems([item]);
+      notify(`รับลิงก์ "${item.title}" จาก Kirito Pull แล้ว — กดปุ่ม "โหลด" ได้เลย!`, 'success');
+    } else {
+      // Trigger Cloud API extraction for social URLs (FB / IG / TikTok)
+      (async () => {
+        setScanning(true);
+        try {
+          const res = await fetch(`${CLOUD_API_URL}/extract`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: autoUrl }),
+            signal: AbortSignal.timeout(20000),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
+              setItems(
+                data.items.map(
+                  (it: { url: string; kind: 'image' | 'video' | 'audio'; ext?: string; thumb?: string; title?: string }) => ({
+                    id: uid('dl'),
+                    url: it.url,
+                    kind: it.kind || 'video',
+                    ext: it.ext || 'mp4',
+                    thumb: it.thumb || passedThumb || undefined,
+                    title: passedTitle || it.title || data.title,
+                    selected: true,
+                  })
+                )
+              );
+              notify(`ดึงสื่อจาก Kirito Pull สำเร็จ (${data.items.length} รายการ)`, 'success');
+            }
+          }
+        } catch {
+          notify('รับลิงก์แล้ว กดปุ่ม "สแกนหาไฟล์สื่อ" เพื่อดึงข้อมูลได้เลยครับ', 'info');
+        } finally {
+          setScanning(false);
+        }
+      })();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // Listen for Kirito Pull LITE postMessage handoff from external tabs
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
@@ -230,7 +302,11 @@ export const DownloaderModule: React.FC = () => {
   const probedVideoIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     const candidates = items
-      .filter((it) => it.kind === 'video' && !it.thumb && !probedVideoIdsRef.current.has(it.id))
+      .filter((it) => {
+        if (it.kind !== 'video' || probedVideoIdsRef.current.has(it.id)) return false;
+        const isHls = it.ext === 'm3u8' || it.url.includes('.m3u8');
+        return !it.thumb || (isHls && !it.hlsMeta);
+      })
       .slice(0, 6);
     if (!candidates.length) return;
 
@@ -245,7 +321,9 @@ export const DownloaderModule: React.FC = () => {
           if (isHls) {
             const emptyCap: { thumb: string | null; width?: number; height?: number; duration?: number } = { thumb: null };
             const meta = await inspectHlsPlaylist(it.url, CLOUD_API_URL).catch(() => null);
-            const cap = await captureHlsThumbnail(it.url, CLOUD_API_URL, 15000, meta).catch(() => emptyCap);
+            const cap = it.thumb
+              ? emptyCap
+              : await captureHlsThumbnail(it.url, CLOUD_API_URL, 15000, meta).catch(() => emptyCap);
             if (cancelled) break;
             const mins = meta ? Math.round(meta.totalDurationSec / 60) : 0;
             const resLabel = meta?.resolution

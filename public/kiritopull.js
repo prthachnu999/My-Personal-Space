@@ -1021,7 +1021,7 @@
             let btnDl = document.createElement('button');
             const isM3U8Stream = s.includes('.m3u8') || s.includes('/hls/');
             btnDl.className = 'btn-icon btn-dl'; 
-            btnDl.title = isM3U8Stream ? 'คัดลอกคำสั่งดาวน์โหลดสตรีม (YT-DLP)' : 'ดาวน์โหลด'; 
+            btnDl.title = isM3U8Stream ? 'เปิดโหลดสตรีมบน My Personal Space (8 เธรด)' : 'ดาวน์โหลด'; 
             btnDl.innerHTML = SVGs.dl;
             btnDl.onclick = async () => {
                 if (isM3U8Stream || mediaType === 'youtube' || mediaType === 'social_video') {
@@ -1042,33 +1042,37 @@
                         }
                     }
 
-                    if (isM3U8Stream) {
-                        if (isMobile) {
+                    if (isM3U8Stream || mediaType === 'youtube' || mediaType === 'social_video') {
+                        if (isMobile && isM3U8Stream) {
                             try { await navigator.clipboard.writeText(s); } catch(e){
                                 let t = document.createElement('textarea'); t.value = s; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t);
                             }
                             showTempIcon(btnDl, SVGs.check, SVGs.dl);
                             if (navigator.share) {
                                 navigator.share({
-                                    title: 'Kirito Stream Download',
-                                    text: 'เปิดด้วย Seal เพื่อเริ่มดาวน์โหลด',
+                                    title: pageTitle || 'Kirito Stream Download',
+                                    text: 'เปิดด้วย Seal หรือ My Personal Space เพื่อเริ่มดาวน์โหลด',
                                     url: s
                                 }).catch(() => {});
                             } else {
-                                alert('⚡ คัดลอกลิงก์สตรีมแล้ว!\n\nเปิดแอป Seal แล้วกดปุ่ม Download เพื่อเริ่มโหลดได้ทันทีครับ');
+                                showToast('คัดลอกลิงก์สตรีมแล้ว! นำไปวางใน My Personal Space หรือแอป Seal ได้เลย', 'ok');
                             }
-                        } else {
-                            const cmd = `yt-dlp "${s}" --referer "${window.location.href}" -f "bv*+ba/b" --merge-output-format mp4 -o "D:\\Downloads\\${pageTitle}_%(id)s.%(ext)s"`;
-                            try { navigator.clipboard.writeText(cmd); } catch(e){}
-                            const protoUrl = `kirito://download?url=${encodeURIComponent(s)}&title=${encodeURIComponent(pageTitle)}&referer=${encodeURIComponent(window.location.href)}`;
-                            window.location.href = protoUrl;
-                            showTempIcon(btnDl, SVGs.check, SVGs.dl);
+                            return;
                         }
+
+                        // Open directly in My Personal Space Web Downloader with URL + real title + real cover!
+                        try { await navigator.clipboard.writeText(s); } catch(e){}
+                        const webParams = new URLSearchParams({
+                            autodl: s,
+                            title: pageTitle || '',
+                            thumb: item.thumb || pageOgImage || ''
+                        });
+                        const webUrl = `https://prthachnu999.github.io/My-Personal-Space/?${webParams.toString()}#downloader`;
+                        window.open(webUrl, '_blank');
+                        showTempIcon(btnDl, SVGs.check, SVGs.dl);
+                        showToast('ส่งเข้าหน้าเว็บ My Personal Space พร้อมชื่อคลิปและภาพปกแล้ว!', 'ok');
                         return;
                     }
-
-                    showToast('Local Engine ปิดอยู่ — เปิด เปิด_Local_Downloader.bat เพื่อโหลดคลิปตรงๆ ได้ครับ', 'warn');
-                    return window.open(s, '_blank');
                 }
                 if (s.startsWith('blob:')) return window.open(s, '_blank'); 
                 
