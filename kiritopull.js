@@ -452,12 +452,18 @@
         return;
     }
 
-    // Deduplicate media items so the exact same video stream or ID is not duplicated
+    // Deduplicate media items so the exact same video stream, YouTube videoId, or ID is not duplicated
     const finalMedia = [];
     const seenVideoKeys = new Set();
     
     for (let m of allMedia) {
-        if (m.type === 'video') {
+        if (m.type === 'youtube') {
+            const ym = m.url.match(/[?&]v=([^&#]+)/) || m.url.match(/youtu\.be\/([^?#]+)/) || m.url.match(/shorts\/([^?#]+)/);
+            if (!ym || !ym[1]) continue;
+            const ytKey = 'yt_' + ym[1];
+            if (seenVideoKeys.has(ytKey)) continue;
+            seenVideoKeys.add(ytKey);
+        } else if (m.type === 'video') {
             let baseId = m.url.match(/(mv\d+|video[_\-\d]+|[a-f0-9]{16,})/i)?.[1] || m.url;
             if (m.isMain) baseId = '__MAIN_VIDEO__';
             if (seenVideoKeys.has(baseId)) continue;
@@ -808,7 +814,7 @@
                 </div>
                 <video id="lb-vid" class="lb-media" style="display:none; max-width:90%; max-height:85%;" controls></video>
                 <audio id="lb-aud" class="lb-media" style="display:none; width:80%;" controls></audio>
-                <iframe id="lb-iframe" class="lb-media" style="display:none; width:90%; height:85%; border:none; border-radius:12px; background:#000;" allowfullscreen allow="autoplay"></iframe>
+                <iframe id="lb-iframe" class="lb-media" style="display:none; width:90%; height:85%; border:none; border-radius:12px; background:#000;" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen allow="autoplay; encrypted-media; picture-in-picture"></iframe>
             </div>
             <div id="lb-next" class="lb-nav lb-next">&#10095;</div>
             <div class="lb-hint">
@@ -2037,9 +2043,9 @@
         sc = 1; tx = 0; ty = 0; 
 
         if (type === 'youtube') {
-            let vidId = src.match(/[?&]v=([^&]+)/) || src.match(/youtu\.be\/([^?]+)/) || src.match(/shorts\/([^?]+)/);
+            let vidId = src.match(/[?&]v=([^&#]+)/) || src.match(/youtu\.be\/([^?#]+)/) || src.match(/shorts\/([^?#]+)/);
             if(vidId && vidId[1]) {
-                lbIframe.src = `https://www.youtube.com/embed/${vidId[1]}?autoplay=1`;
+                lbIframe.src = `https://www.youtube.com/embed/${vidId[1]}?autoplay=1&rel=0&origin=${encodeURIComponent(location.origin)}`;
                 lbIframe.style.display = 'block'; 
                 activeLbElement = lbIframe;
             } else {
