@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Kirito Pull (FULL Overlay) — Studio OS V10
 // @namespace    https://prthachnu999.github.io/My-Personal-Space/
-// @version      10.0.1
+// @version      10.0.2
 // @description  เปิดแกลเลอรีดูดสื่อ Kirito Pull (FULL) ได้ทุกเว็บทั้งมือถือและคอม ไม่ติด CSP อัปเดตอัตโนมัติ
 // @author       Kirito Studio
 // @match        *://*/*
@@ -63,9 +63,80 @@
     }
   }
 
-  // Register menu button inside Tampermonkey / Violentmonkey
+  function launchKiritoLite() {
+    const baseFolder = 'https://prthachnu999.github.io/My-Personal-Space/';
+    const targetDlUrl = baseFolder + '#downloader';
+    const href = location.href;
+    if (/(?:facebook\.com\/(?:.*\/videos\/|reels?\/|watch|share\/|posts\/)|fb\.watch\/|instagram\.com\/(?:reels?|p|tv)\/|tiktok\.com\/|(?:x\.com|twitter\.com)\/[^/]+\/status\/\d+|youtube\.com\/(?:watch|shorts|live)|youtu\.be\/)/i.test(href)) {
+      const pt = (document.title || '').trim();
+      const og = document.querySelector('meta[property="og:image"]');
+      const thumb = og ? og.content : '';
+      const p = new URLSearchParams({ autodl: href, title: pt, thumb: thumb });
+      window.open(baseFolder + '?' + p.toString() + '#downloader', '_blank');
+      return;
+    }
+    const f = new Set();
+    function addU(u) {
+      if (!u || typeof u !== 'string') return;
+      if (u.startsWith('data:image/svg+xml')) return;
+      if (u.startsWith('data:') && !u.startsWith('data:image/')) return;
+      if (u.startsWith('//')) u = 'https:' + u;
+      else if (u.startsWith('/')) u = location.origin + u;
+      else if (!u.startsWith('http') && !u.startsWith('blob:')) {
+        try { u = new URL(u, location.href).href; } catch (e) { return; }
+      }
+      const ext = u.split(/[?#]/)[0].split('.').pop().toLowerCase();
+      if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg', 'mp4', 'webm', 'mov', 'mp3', 'wav', 'm4a', 'm3u8'].includes(ext) || u.includes('.m3u8') || u.startsWith('data:image/')) {
+        f.add(u);
+      }
+    }
+    try {
+      performance.getEntriesByType('resource').forEach(function (r) {
+        if (r.name && (r.name.includes('.m3u8') || r.name.includes('/hls/'))) addU(r.name);
+      });
+    } catch (e) {}
+    document.querySelectorAll('img,video,audio,source').forEach(function (el) {
+      addU(el.currentSrc || el.src || el.getAttribute('data-src') || el.getAttribute('data-lazy-src') || el.getAttribute('data-original') || el.poster);
+    });
+    document.querySelectorAll('*').forEach(function (el) {
+      const bg = getComputedStyle(el).backgroundImage;
+      if (bg && bg.startsWith('url(')) {
+        const m = bg.match(/url\(['"]?([^'"]+)['"]?\)/);
+        if (m) addU(m[1]);
+      }
+    });
+    const r = /(https?:)?\/\/[^\s"'<>;&\\]+\.(jpg|jpeg|png|gif|webp|svg|mp4|webm|mp3|wav|m4a|m3u8)/gi;
+    const h = document.documentElement.innerHTML;
+    let m;
+    while ((m = r.exec(h)) !== null) addU(m[0]);
+    if (f.size === 0) {
+      alert('ไม่พบมีเดียบนหน้านี้ครับ');
+      return;
+    }
+    const list = Array.from(f).join('\n');
+    const pt = (document.title || '').trim();
+    const og = document.querySelector('meta[property="og:image"]');
+    const thumb = og ? og.content : '';
+    try { navigator.clipboard.writeText(list); } catch (e) {}
+    const w = window.open(targetDlUrl, '_blank');
+    if (w) {
+      let n = 0;
+      const iv = setInterval(function () {
+        w.postMessage({ type: 'kirito_data', data: list, pageTitle: pt, pageThumb: thumb }, '*');
+        if (++n > 30) clearInterval(iv);
+      }, 500);
+      window.addEventListener('message', function (ev) {
+        if (ev.data === 'kirito_received') clearInterval(iv);
+      });
+    } else {
+      alert('คัดลอก ' + f.size + ' ลิงก์เข้า Clipboard แล้ว! นำไปวางในแท็บ Manual Code ได้เลย');
+    }
+  }
+
+  // Register menu buttons inside Tampermonkey / Violentmonkey
   if (typeof GM_registerMenuCommand === 'function') {
     GM_registerMenuCommand('🚀 เปิด Kirito Pull (FULL)', launchKiritoPull);
+    GM_registerMenuCommand('⚡ ส่งลิงก์เข้าเว็บ (LITE)', launchKiritoLite);
   }
 
   // Keyboard shortcut on desktop: Alt + K

@@ -319,8 +319,10 @@
     } catch(e) {}
 
     Array.from(document.images).forEach(e => {
+        const lazySrc = e.getAttribute('data-src') || e.getAttribute('data-lazy-src') || e.getAttribute('data-original');
         if (e.currentSrc) addMedia(e.currentSrc, 'image', null, e.alt);
         if (e.src && e.src !== e.currentSrc) addMedia(e.src, 'image', null, e.alt);
+        if (lazySrc && lazySrc !== e.src && lazySrc !== e.currentSrc) addMedia(lazySrc, 'image', null, e.alt);
     });
     Array.from(document.querySelectorAll('picture source[srcset], picture source[data-srcset]')).forEach(srcEl => {
         const ss = srcEl.getAttribute('srcset') || srcEl.getAttribute('data-srcset') || '';
