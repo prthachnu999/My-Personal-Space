@@ -48,7 +48,7 @@
         if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg', 'tiff', 'heic', 'ico', 'bmp'].includes(ext)) return 'image';
         
         if (u.match(/(youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)/i)) return 'youtube';
-        if (u.match(/(facebook\.com\/(?:.*\/videos\/|reel\/|watch|share\/[rvp]\/)|fb\.watch\/|tiktok\.com\/|instagram\.com\/(?:reel|p|tv)\/)/i)) return 'social_video';
+        if (u.match(/(facebook\.com\/(?:.*\/videos\/|reels?\/|watch|share\/[rvp]\/)|fb\.watch\/|tiktok\.com\/|instagram\.com\/(?:reels?|p|tv)\/)/i)) return 'social_video';
         if (u.includes('.m3u8') || u.includes('/hls/')) return 'video';
         if (u.startsWith('data:image/')) return 'image';
         return null; 
@@ -112,6 +112,8 @@
 
         // On a dedicated FB/IG video/reel page, block background/feed/meta social_video links so only the current video appears
         if (type === 'social_video' && !isMain && isDedicatedSocialVideoPage) return;
+        // On FB/IG feed pages, skip empty-thumbnail social_video links (e.g. hidden menu/meta "media_file" links)
+        if (type === 'social_video' && !isMain && (isFbPage || isIgPage) && !altThumb) return;
 
         // If this is the main video of the page, ensure only ONE main video card exists!
         if (isMain && type === 'video') {
@@ -812,6 +814,9 @@
 
     const showToast = (msg, type = 'info') => {
         if (!toastBox) return;
+        // Prevent stacking identical toast messages
+        const existing = Array.from(toastBox.children).find(c => c.innerText === msg);
+        if (existing) existing.remove();
         const el = document.createElement('div');
         el.className = 'krt-toast ' + (type === 'warn' || type === 'err' || type === 'ok' ? type : '');
         el.innerText = msg;
@@ -2034,7 +2039,7 @@
                 activeLbElement = lbImgStack || lbImg;
                 lbImg.onclick = null;
             } else {
-                showToast('กำลังดึงไฟล์คลิป กรุณารอสักครู่หรือกดปุ่มดาวน์โหลดสีฟ้าครับ', 'warn');
+                showToast('กดปุ่มดาวน์โหลดสีฟ้าเพื่อดึงและโหลดคลิปนี้ครับ', 'warn');
                 return;
             }
         } else if (type === 'video') {
