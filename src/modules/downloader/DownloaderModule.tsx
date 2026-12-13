@@ -928,6 +928,15 @@ export const DownloaderModule: React.FC = () => {
                 >
                   <Copy size={13} /> {standaloneReady ? 'คัดลอกโค้ด (Standalone)' : 'กำลังเตรียม Standalone...'}
                 </button>
+                <a
+                  href={`${baseFolder}kiritopull.user.js`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="studio-btn text-xs !border-emerald-500/40 !text-emerald-300"
+                  title="สำหรับ Tampermonkey / Violentmonkey ทั้งมือถือ (Firefox/Lemur) และคอม — ไม่ติด CSP อัปเดตอัตโนมัติ"
+                >
+                  <ExternalLink size={13} /> ติดตั้ง Userscript (มือถือ+คอม)
+                </a>
               </div>
             </div>
           </div>
