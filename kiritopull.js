@@ -10,6 +10,20 @@
         document.getElementById('krt-sys-wrapper').remove();
     }
 
+    // Trusted Types support (required by YouTube, Gmail, Google Docs, etc.)
+    const krtPolicy = (() => {
+        try {
+            if (window.trustedTypes && typeof window.trustedTypes.createPolicy === 'function') {
+                return window.trustedTypes.createPolicy('kiritoPullUI_' + Date.now(), { createHTML: s => s });
+            }
+        } catch(e) {}
+        return null;
+    })();
+    const setHtml = (el, s) => {
+        if (!el) return;
+        el.innerHTML = krtPolicy ? krtPolicy.createHTML(String(s)) : s;
+    };
+
     const cleanK = function(u) {
         try {
             if (u.includes('.m3u8')) {
@@ -570,7 +584,7 @@
         rocket: '<svg viewBox="0 0 24 24" width="20" height="20" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2l.5-.5a10.4 10.4 0 0 0 7.7-7.7A10.4 10.4 0 0 0 16.5 4.5l-.5.5A10.4 10.4 0 0 0 4.5 16.5z"></path></svg>'
     };
 
-    shadow.innerHTML += `
+    setHtml(shadow, `
         <style>
             * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
             @keyframes krtFadeIn { from { opacity: 0; transform: scale(0.98); } to { opacity: 1; transform: scale(1); } }
@@ -802,7 +816,7 @@
                 <span>↔️ ปัดเพื่อเปลี่ยน</span>
             </div>
         </div>
-    `;
+    `);
 
     const gallery = shadow.getElementById('gallery');
     const lightbox = shadow.getElementById('lightbox');
@@ -829,8 +843,8 @@
     };
 
     const showTempIcon = (btn, tempSvg, origSvg) => {
-        btn.innerHTML = tempSvg; btn.style.background = '#28a745';
-        setTimeout(() => { btn.innerHTML = origSvg; btn.style.background = ''; }, 2000);
+        setHtml(btn, tempSvg); btn.style.background = '#28a745';
+        setTimeout(() => { setHtml(btn, origSvg); btn.style.background = ''; }, 2000);
     };
 
     const CLOUD_PROXY_BASE = 'https://kirito-media-api.kirito-studio.workers.dev/proxy?url=';
@@ -943,7 +957,7 @@
         if (!window.__KIRITO_ACTIVE_DL__) window.__KIRITO_ACTIVE_DL__ = { active: false, text: '', color: '#22d3ee', abortCtrl: null };
         window.__KIRITO_ACTIVE_DL__.abortCtrl = abortCtrl;
         btnEl.disabled = true;
-        btnEl.innerHTML = SVGs.spin;
+        setHtml(btnEl, SVGs.spin);
         syncDownloadStatusUI('กำลังอ่านรายการสตรีม (.m3u8)...', '#22d3ee', false);
 
         try {
@@ -994,7 +1008,7 @@
                 } catch(e) {
                     if (e && e.name === 'AbortError') {
                         syncDownloadStatusUI('ยกเลิกการดาวน์โหลด', '#a1a1aa', true);
-                        btnEl.disabled = false; btnEl.innerHTML = origHtml;
+                        btnEl.disabled = false; setHtml(btnEl, origHtml);
                         return true;
                     }
                     writable = null;
@@ -1080,7 +1094,7 @@
             return true;
         } catch(err) {
             btnEl.disabled = false;
-            btnEl.innerHTML = origHtml;
+            setHtml(btnEl, origHtml);
             if (window.__KIRITO_ACTIVE_DL__) window.__KIRITO_ACTIVE_DL__.abortCtrl = null;
             if (String(err && err.message) === 'CSP_BLOCKED') {
                 if (window.__KIRITO_ACTIVE_DL__) window.__KIRITO_ACTIVE_DL__.active = false;
@@ -1527,9 +1541,9 @@
                 
                 let playIcon = document.createElement('div');
                 playIcon.className = "play-overlay";
-                playIcon.innerHTML = "▶️";
+                setHtml(playIcon, "▶️");
 
-                infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Link</span>`;
+                setHtml(infoContainer, `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Link</span>`);
                 imgContainer.appendChild(playIcon);
 
             } else if (mediaType === 'video') {
@@ -1540,7 +1554,7 @@
                 
                 let playIcon = document.createElement('div');
                 playIcon.className = "play-overlay";
-                playIcon.innerHTML = isM3U8 ? "📡" : "▶️";
+                setHtml(playIcon, isM3U8 ? "📡" : "▶️");
 
                 let thumbUrl = item.thumb;
                 if (!thumbUrl && item.isMain) {
@@ -1564,7 +1578,7 @@
                         this.remove();
                         if (isM3U8) {
                             let streamIcon = document.createElement('div');
-                            streamIcon.innerHTML = "📡";
+                            setHtml(streamIcon, "📡");
                             streamIcon.style.fontSize = "3.5rem";
                             streamIcon.style.opacity = "0.9";
                             imgContainer.appendChild(streamIcon);
@@ -1572,14 +1586,14 @@
                     };
                     imgContainer.appendChild(img);
                     imgContainer.appendChild(playIcon);
-                    infoContainer.innerHTML = `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="background:${item.isMain ? '#e11d48' : '#8b5cf6'}">${item.isMain ? 'MAIN' : (isM3U8 ? 'M3U8' : 'VIDEO')}</span>`;
+                    setHtml(infoContainer, `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="background:${item.isMain ? '#e11d48' : '#8b5cf6'}">${item.isMain ? 'MAIN' : (isM3U8 ? 'M3U8' : 'VIDEO')}</span>`);
                 } else if (isM3U8) {
                     let streamIcon = document.createElement('div');
-                    streamIcon.innerHTML = "📡";
+                    setHtml(streamIcon, "📡");
                     streamIcon.style.fontSize = "3.5rem";
                     streamIcon.style.opacity = "0.9";
                     imgContainer.appendChild(streamIcon);
-                    infoContainer.innerHTML = `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="background:#8b5cf6">M3U8</span>`;
+                    setHtml(infoContainer, `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="background:#8b5cf6">M3U8</span>`);
                 } else {
                     let vid = document.createElement('video');
                     vid.src = s; vid.preload = 'metadata'; vid.muted = true;
@@ -1587,14 +1601,14 @@
                     vid.onloadedmetadata = function() {
                         card.setAttribute('data-width', this.videoWidth);
                         card.setAttribute('data-duration', this.duration);
-                        infoContainer.innerHTML = `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`;
+                        setHtml(infoContainer, `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`);
                     };
-                    vid.onerror = function() { infoContainer.innerHTML = `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="color:#ff3333">Protected</span>`; };
+                    vid.onerror = function() { setHtml(infoContainer, `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="color:#ff3333">Protected</span>`); };
                     
                     card.onmouseenter = () => { let p = vid.play(); if(p!==undefined) p.then(()=>playIcon.style.opacity='0').catch(e=>{}); };
                     card.onmouseleave = () => { vid.pause(); playIcon.style.opacity='1'; };
 
-                    infoContainer.innerHTML = `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions">Video...</span>`;
+                    setHtml(infoContainer, `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions">Video...</span>`);
                     imgContainer.append(vid, playIcon);
                 }
 
@@ -1604,16 +1618,16 @@
                 aud.src = s; aud.preload = 'metadata';
                 
                 let musicIcon = document.createElement('div');
-                musicIcon.innerHTML = "🎵"; musicIcon.style.fontSize = "4rem"; musicIcon.style.transition = "0.3s";
+                setHtml(musicIcon, "🎵"); musicIcon.style.fontSize = "4rem"; musicIcon.style.transition = "0.3s";
                 
                 aud.onloadedmetadata = function() {
                     card.setAttribute('data-width', 0);
                     card.setAttribute('data-duration', this.duration);
-                    infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">${formatTime(this.duration)}</span>`;
+                    setHtml(infoContainer, `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">${formatTime(this.duration)}</span>`);
                 };
                 aud.onerror = function() { card.style.display = 'none'; };
 
-                infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Audio...</span>`;
+                setHtml(infoContainer, `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Audio...</span>`);
                 card.appendChild(aud);
                 imgContainer.appendChild(musicIcon);
                 card.onmouseenter = () => musicIcon.style.transform = 'scale(1.2)';
@@ -1652,7 +1666,7 @@
                         this.title = 'โหลดภาพล้มเหลว';
                         card.classList.add('broken-card');
                         checkbox.checked = false;
-                        infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions" style="color:#f87171">โหลดไม่ได้</span>`;
+                        setHtml(infoContainer, `<span class="filename" title="${fname}">${fname}</span><span class="dimensions" style="color:#f87171">โหลดไม่ได้</span>`);
                         applyVisualFilters();
                     }
                 };
@@ -1662,7 +1676,7 @@
                     if(this.naturalWidth < 10 && !isDataUrl) { this.onerror(); return; }
                     card.setAttribute('data-width', this.naturalWidth);
                     card.setAttribute('data-height', this.naturalHeight);
-                    infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">${this.naturalWidth}x${this.naturalHeight}</span>`;
+                    setHtml(infoContainer, `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">${this.naturalWidth}x${this.naturalHeight}</span>`);
                     if (this.naturalWidth < 100 || this.naturalHeight < 100) {
                         clearTimeout(window.__krtFilterTimer);
                         window.__krtFilterTimer = setTimeout(applyVisualFilters, 150);
@@ -1676,7 +1690,7 @@
                     }
                 };
                 
-                infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Image...</span>`;
+                setHtml(infoContainer, `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Image...</span>`);
                 imgContainer.appendChild(img);
                 if (pairedOverlayUrl) {
                     let ovImg = document.createElement('img');
@@ -1696,7 +1710,7 @@
             const isM3U8Stream = s.includes('.m3u8') || s.includes('/hls/');
             btnDl.className = 'btn-icon btn-dl'; 
             btnDl.title = isM3U8Stream ? 'ดาวน์โหลดสตรีม HLS ทันที (8 เธรด)' : 'ดาวน์โหลด'; 
-            btnDl.innerHTML = SVGs.dl;
+            setHtml(btnDl, SVGs.dl);
             btnDl.onclick = async () => {
                 const liveUrl = checkbox.getAttribute('data-url') || s;
                 const liveType = card.getAttribute('data-type') || mediaType;
@@ -1769,7 +1783,7 @@
             };
 
             let btnCopyLink = document.createElement('button');
-            btnCopyLink.className = 'btn-icon btn-copy-link'; btnCopyLink.title = 'คัดลอกลิงก์'; btnCopyLink.innerHTML = SVGs.link;
+            btnCopyLink.className = 'btn-icon btn-copy-link'; btnCopyLink.title = 'คัดลอกลิงก์'; setHtml(btnCopyLink, SVGs.link);
             btnCopyLink.onclick = () => {
                 const liveCopyUrl = checkbox.getAttribute('data-url') || s;
                 let copyTextData = isDataUrl ? "ภาพแบบ Base64 (ไม่สามารถก๊อปเป็นลิงก์ได้)" : liveCopyUrl;
@@ -1781,7 +1795,7 @@
             };
 
             let btnCopyImg = document.createElement('button');
-            btnCopyImg.className = 'btn-icon btn-copy-img'; btnCopyImg.title = 'คัดลอกรูปลงคลิปบอร์ด'; btnCopyImg.innerHTML = SVGs.copy;
+            btnCopyImg.className = 'btn-icon btn-copy-img'; btnCopyImg.title = 'คัดลอกรูปลงคลิปบอร์ด'; setHtml(btnCopyImg, SVGs.copy);
             btnCopyImg.onclick = async () => {
                 if(mediaType !== 'image') return showToast('คลิปวิดีโอและเสียงไม่สามารถคัดลอกลงคลิปบอร์ดได้ กรุณากดโหลดแทนครับ', 'warn');
                 try {
@@ -2153,7 +2167,7 @@
 
         btn.disabled = true;
         let origBtnText = btn.innerHTML;
-        btn.innerHTML = `${SVGs.spin} เตรียมแพ็ก ZIP...`;
+        setHtml(btn, `${SVGs.spin} เตรียมแพ็ก ZIP...`);
         statusText.style.color = '#fff';
 
         const doZip = async () => {
@@ -2226,7 +2240,7 @@
             if(successCount === 0) {
                 statusText.innerText = 'ล้มเหลว: โดนบล็อก หรือเป็นไฟล์ติดลิขสิทธิ์เข้ารหัส (Blob)';
                 statusText.style.color = '#ff3333';
-                btn.disabled = false; btn.innerHTML = origBtnText;
+                btn.disabled = false; setHtml(btn, origBtnText);
                 return;
             }
 
@@ -2239,13 +2253,13 @@
                 setTimeout(()=>URL.revokeObjectURL(u2), 2000); 
                 statusText.innerText = `โหลด ZIP สำเร็จ (${successCount} ไฟล์)`;
                 statusText.style.color = '#28a745';
-                btn.innerHTML = `${SVGs.check} สำเร็จ!`;
+                setHtml(btn, `${SVGs.check} สำเร็จ!`);
             } catch(e) {
                 statusText.innerText = 'ZIP Error: แรมอาจเต็ม แนะนำให้โหลดแยกทีละคลิป';
                 statusText.style.color = '#ff3333';
                 btn.disabled = false;
             }
-            setTimeout(() => { btn.disabled = false; btn.innerHTML = origBtnText; }, 3000);
+            setTimeout(() => { btn.disabled = false; setHtml(btn, origBtnText); }, 3000);
         };
 
         if(typeof JSZip === 'undefined') {
@@ -2256,7 +2270,7 @@
             script.onerror = () => {
                 statusText.innerText = 'เว็บนี้บล็อก JSZip (CSP) — ใช้ปุ่ม "ลงโฟลเดอร์" แทนได้เลยครับ!';
                 statusText.style.color = '#f59e0b';
-                btn.disabled = false; btn.innerHTML = origBtnText;
+                btn.disabled = false; setHtml(btn, origBtnText);
             };
             document.head.appendChild(script);
         } else doZip();
@@ -2272,9 +2286,9 @@
             if (!urls.length) return showToast('กรุณาเลือกไฟล์อย่างน้อย 1 รายการครับ', 'warn');
             navigator.clipboard.writeText(urls.join('\n')).then(() => {
                 const orig = btnCopyAll.innerHTML;
-                btnCopyAll.innerHTML = `${SVGs.check} คัดลอกแล้ว (${urls.length})`;
+                setHtml(btnCopyAll, `${SVGs.check} คัดลอกแล้ว (${urls.length})`);
                 showToast(`คัดลอก ${urls.length} ลิงก์เรียบร้อย`, 'ok');
-                setTimeout(() => { btnCopyAll.innerHTML = orig; }, 2000);
+                setTimeout(() => { setHtml(btnCopyAll, orig); }, 2000);
             }).catch(() => showToast('คัดลอกไม่สำเร็จ', 'err'));
         };
     }
@@ -2287,7 +2301,7 @@
             if (!selected.length) return showToast('กรุณาเลือกไฟล์อย่างน้อย 1 รายการครับ', 'warn');
             const orig = btnDlAll.innerHTML;
             btnDlAll.disabled = true;
-            btnDlAll.innerHTML = `${SVGs.spin} กำลังโหลด...`;
+            setHtml(btnDlAll, `${SVGs.spin} กำลังโหลด...`);
             let ok = 0;
             for (let i = 0; i < selected.length; i++) {
                 const s = selected[i].getAttribute('data-url');
@@ -2315,8 +2329,8 @@
                 statusText.innerText = `กำลังโหลดไฟล์ ${i + 1}/${selected.length} (สำเร็จ ${ok})`;
             }
             showToast(`ดาวน์โหลดเสร็จสิ้น ${ok}/${selected.length} ไฟล์ลง Downloads`, 'ok');
-            btnDlAll.innerHTML = `${SVGs.check} สำเร็จ (${ok})`;
-            setTimeout(() => { btnDlAll.disabled = false; btnDlAll.innerHTML = orig; }, 2500);
+            setHtml(btnDlAll, `${SVGs.check} สำเร็จ (${ok})`);
+            setTimeout(() => { btnDlAll.disabled = false; setHtml(btnDlAll, orig); }, 2500);
         };
     }
 
@@ -2335,7 +2349,7 @@
             }
             const origText = btnFolder.innerHTML;
             btnFolder.disabled = true;
-            btnFolder.innerHTML = `${SVGs.spin} กำลังบันทึก...`;
+            setHtml(btnFolder, `${SVGs.spin} กำลังบันทึก...`);
             let saved = 0;
             let processed = 0;
             let cursor = 0;
@@ -2370,8 +2384,8 @@
             }));
             statusText.innerText = `บันทึกลงโฟลเดอร์สำเร็จ ${saved}/${selected.length} ไฟล์!`;
             statusText.style.color = '#22d3ee';
-            btnFolder.innerHTML = `${SVGs.check} สำเร็จ (${saved})`;
-            setTimeout(() => { btnFolder.disabled = false; btnFolder.innerHTML = origText; }, 2500);
+            setHtml(btnFolder, `${SVGs.check} สำเร็จ (${saved})`);
+            setTimeout(() => { btnFolder.disabled = false; setHtml(btnFolder, origText); }, 2500);
         };
     }
 })();
