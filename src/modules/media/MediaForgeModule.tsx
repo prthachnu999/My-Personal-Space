@@ -31,7 +31,18 @@ import { SplitCompare } from '../../components/SplitCompare';
 import { SendToMenu } from '../../components/SendToMenu';
 import { StudioSelect } from '../../components/StudioSelect';
 import { SlidingTabs } from '../../components/SlidingTabs';
-import { formatBytes, getBaseName, loadImageFromBlob, todayStamp, uid } from '../../utils/format';
+import { formatBytes, getBaseName, getExtension, loadImageFromBlob, todayStamp, uid } from '../../utils/format';
+import {
+  CompanionOfficeState,
+  OfficeInfo,
+  checkCompanionOffice,
+  compressOfficeFile,
+  computeResize,
+  extractOfficeImages,
+  getOfficeType,
+  inspectOfficeFile,
+  officeToPdfViaCompanion,
+} from '../../utils/officeDoc';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 import {
   AudioConvertFormat,
@@ -43,11 +54,28 @@ import {
   VideoConvertFormat,
 } from '../../utils/videoCompress';
 
+interface CompareEntry {
+  id: string;
+  name: string;
+  origUrl: string;
+  outUrl: string;
+  beforeSize: number;
+  afterSize: number;
+}
+
 interface MediaQueueItem {
   id: string;
   name: string;
   file: File;
-  kind: 'image' | 'video' | 'audio' | 'other';
+  kind: 'image' | 'video' | 'audio' | 'document' | 'other';
+  docInfo?: OfficeInfo;
+  /** Pictures replaced inside an Office file (for Before/After compare) */
+  docChanges?: CompareEntry[];
+  /** Which mode produced outBlob — percentages are only meaningful for 'compress' */
+  outMode?: 'convert' | 'compress';
+  /** Compression would have made the file bigger, so the original is passed through */
+  keptOriginal?: boolean;
+  outNote?: string;
   sourceTag: string;
   origUrl?: string;
   width?: number;
@@ -94,6 +122,109 @@ function readMediaDuration(file: File): Promise<number | null> {
   });
 }
 
+const EXT_BY_MIME: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/avif': 'avif',
+  'image/gif': 'gif',
+  'image/bmp': 'bmp',
+};
+
+/**
+ * canvas.toBlob silently falls back to PNG when a type is not supported
+ * (e.g. AVIF in Chrome), so the real blob.type decides the extension.
+ */
+async function encodeCanvas(
+  c: HTMLCanvasElement,
+  mime: string,
+  q?: number
+): Promise<{ blob: Blob; ext: string; mime: string; fellBack: boolean }> {
+  const tryEncode = (m: string) => new Promise<Blob | null>((res) => c.toBlob(res, m, q));
+  let blob = await tryEncode(mime);
+  let fellBack = false;
+  if (!blob || blob.type !== mime) {
+    fellBack = true;
+    const fallback = mime === 'image/webp' ? 'image/png' : 'image/webp';
+    const alt = await tryEncode(fallback);
+    if (alt) blob = alt;
+  }
+  if (!blob) throw new Error('เบราว์เซอร์เข้ารหัสรูปไม่สำเร็จ');
+  const realMime = blob.type || 'image/png';
+  return { blob, ext: EXT_BY_MIME[realMime] || 'png', mime: realMime, fellBack };
+}
+
+/** Real multi-size .ico (PNG-compressed entries, supported since Windows Vista). */
+async function buildIco(source: HTMLCanvasElement | HTMLImageElement, bg?: string): Promise<Blob> {
+  const sizes = [16, 32, 48, 64];
+  const pngs: Uint8Array[] = [];
+  for (const s of sizes) {
+    const c = document.createElement('canvas');
+    c.width = s;
+    c.height = s;
+    const ctx = c.getContext('2d')!;
+    if (bg) {
+      ctx.fillStyle = bg;
+      ctx.fillRect(0, 0, s, s);
+    }
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(source, 0, 0, s, s);
+    const b = await new Promise<Blob>((res) => c.toBlob((x) => res(x!), 'image/png'));
+    pngs.push(new Uint8Array(await b.arrayBuffer()));
+  }
+  const headerSize = 6 + 16 * sizes.length;
+  const total = headerSize + pngs.reduce((a, p) => a + p.length, 0);
+  const buf = new Uint8Array(total);
+  const dv = new DataView(buf.buffer);
+  dv.setUint16(0, 0, true); // reserved
+  dv.setUint16(2, 1, true); // type: icon
+  dv.setUint16(4, sizes.length, true);
+  let offset = headerSize;
+  sizes.forEach((s, i) => {
+    const e = 6 + i * 16;
+    buf[e] = s >= 256 ? 0 : s;
+    buf[e + 1] = s >= 256 ? 0 : s;
+    buf[e + 2] = 0; // palette
+    buf[e + 3] = 0; // reserved
+    dv.setUint16(e + 4, 1, true); // planes
+    dv.setUint16(e + 6, 32, true); // bpp
+    dv.setUint32(e + 8, pngs[i].length, true);
+    dv.setUint32(e + 12, offset, true);
+    buf.set(pngs[i], offset);
+    offset += pngs[i].length;
+  });
+  return new Blob([buf], { type: 'image/x-icon' });
+}
+
+async function renderPdfPages(
+  data: ArrayBuffer,
+  scale: number,
+  onPage: (canvas: HTMLCanvasElement, pageNo: number, total: number) => Promise<void>,
+  signal?: AbortSignal
+) {
+  const pdfjs = await import('pdfjs-dist');
+  pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
+  const pdf = await pdfjs.getDocument({ data }).promise;
+  try {
+    for (let p = 1; p <= pdf.numPages; p++) {
+      if (signal?.aborted) throw new DOMException('ยกเลิกโดยผู้ใช้', 'AbortError');
+      const page = await pdf.getPage(p);
+      const vp = page.getViewport({ scale });
+      const c = document.createElement('canvas');
+      c.width = Math.round(vp.width);
+      c.height = Math.round(vp.height);
+      const ctx = c.getContext('2d')!;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
+      await onPage(c, p, pdf.numPages);
+      page.cleanup();
+    }
+  } finally {
+    void pdf.destroy();
+  }
+}
+
 async function compressImageBlob(
   file: File,
   qualityPct: number,
@@ -102,76 +233,82 @@ async function compressImageBlob(
   targetKb?: number
 ): Promise<{ blob: Blob; ext: string }> {
   const img = await loadImageFromBlob(file);
-  let w = img.naturalWidth;
-  let h = img.naturalHeight;
-
-  if (resizeMode === '0.75') {
-    w = Math.round(w * 0.75);
-    h = Math.round(h * 0.75);
-  } else if (resizeMode === '0.5') {
-    w = Math.round(w * 0.5);
-    h = Math.round(h * 0.5);
-  } else if (resizeMode === 'fhd' && w > 1920) {
-    h = Math.round((h * 1920) / w);
-    w = 1920;
-  } else if (resizeMode === 'hd' && w > 1280) {
-    h = Math.round((h * 1280) / w);
-    w = 1280;
-  } else if (resizeMode === 'web' && w > 800) {
-    h = Math.round((h * 800) / w);
-    w = 800;
-  }
-
-  const c = document.createElement('canvas');
-  c.width = Math.max(1, w);
-  c.height = Math.max(1, h);
-  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
+  const { w, h } = computeResize(img.naturalWidth, img.naturalHeight, resizeMode);
 
   const mime =
     outMime === 'original'
       ? file.type || 'image/jpeg'
       : outMime === 'auto'
       ? 'image/webp'
-      : outMime === 'pdf' || outMime === 'docx' || outMime === 'pptx'
+      : outMime === 'pdf'
       ? 'image/jpeg'
       : outMime;
-  const ext = mime.includes('webp')
-    ? 'webp'
-    : mime.includes('png')
-    ? 'png'
-    : mime.includes('avif')
-    ? 'avif'
-    : 'jpg';
 
-  const encode = (q: number) =>
-    new Promise<Blob>((res) => c.toBlob((b) => res(b || file), mime, q));
+  const c = document.createElement('canvas');
+  const draw = (cw: number, ch: number) => {
+    c.width = Math.max(1, cw);
+    c.height = Math.max(1, ch);
+    const ctx = c.getContext('2d')!;
+    if (mime === 'image/jpeg') {
+      // JPEG has no alpha: paint white first, otherwise transparent areas turn black
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, c.width, c.height);
+    }
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+  };
+  draw(w, h);
 
   if (targetKb && targetKb > 0) {
+    const limit = targetKb * 1024;
+    if (mime === 'image/png') {
+      // PNG ignores quality, so shrink the dimensions until it fits
+      let scale = 1;
+      let best = await encodeCanvas(c, mime);
+      while (best.blob.size > limit && scale > 0.2) {
+        scale *= 0.85;
+        draw(Math.round(w * scale), Math.round(h * scale));
+        best = await encodeCanvas(c, mime);
+      }
+      return { blob: best.blob, ext: best.ext };
+    }
     let lo = 0.1;
     let hi = 0.95;
-    let best = await encode(0.1);
+    let best = await encodeCanvas(c, mime, 0.1);
     for (let step = 0; step < 6; step++) {
       const mid = (lo + hi) / 2;
-      const candidate = await encode(mid);
-      if (candidate.size <= targetKb * 1024) {
+      const candidate = await encodeCanvas(c, mime, mid);
+      if (candidate.blob.size <= limit) {
         best = candidate;
         lo = mid;
       } else {
         hi = mid;
       }
     }
-    return { blob: best, ext };
+    return { blob: best.blob, ext: best.ext };
   }
 
-  return { blob: await encode(qualityPct / 100), ext };
+  const res = await encodeCanvas(c, mime, qualityPct / 100);
+  return { blob: res.blob, ext: res.ext };
 }
 
+function revokeItemUrls(item: MediaQueueItem) {
+  if (item.origUrl) URL.revokeObjectURL(item.origUrl);
+  if (item.outUrl) URL.revokeObjectURL(item.outUrl);
+  item.docChanges?.forEach((d) => {
+    URL.revokeObjectURL(d.origUrl);
+    URL.revokeObjectURL(d.outUrl);
+  });
+}
+
+const LOSSY_AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wma'];
+
 export const MediaForgeModule: React.FC = () => {
-  const { consumeHandoff, notify, startTask, updateTask, finishTask, setLightbox } = useApp();
+  const { consumeHandoff, notify, startTask, updateTask, finishTask, setLightbox, companionUrl } = useApp();
 
   const [tab, setTab] = useState<ForgeTab>('convert');
   const [items, setItems] = useState<MediaQueueItem[]>([]);
   const [imageEstimates, setImageEstimates] = useState<Record<string, { size?: number; loading: boolean; error?: boolean }>>({});
+  const [convertImageEstimates, setConvertImageEstimates] = useState<Record<string, { size?: number; loading: boolean; error?: boolean }>>({});
   const [sortBy, setSortBy] = useState('import');
   const [busyMode, setBusyMode] = useState<'idle' | 'convert' | 'compress'>('idle');
   const busy = busyMode !== 'idle';
@@ -191,6 +328,9 @@ export const MediaForgeModule: React.FC = () => {
   const [vidConvHeight, setVidConvHeight] = useState(0);
   const [vidConvBitrate, setVidConvBitrate] = useState(1800000);
   const [audConvFormat, setAudConvFormat] = useState<AudioConvertFormat>('mp3');
+  const [docConvMode, setDocConvMode] = useState<'pdf' | 'pages' | 'extract'>('pdf');
+  const [docPageFormat, setDocPageFormat] = useState<'jpeg' | 'png' | 'webp'>('jpeg');
+  const [companionState, setCompanionState] = useState<CompanionOfficeState>('checking');
 
   // Compress settings
   const [preset, setPreset] = useState<PresetId>('balanced');
@@ -203,6 +343,7 @@ export const MediaForgeModule: React.FC = () => {
   const [vidBitrate, setVidBitrate] = useState(1200000);
   const [audCmpFormat, setAudCmpFormat] = useState<'mp3' | 'm4a' | 'ogg'>('mp3');
   const [audCmpBitrate, setAudCmpBitrate] = useState(128);
+  const [cmpPngToJpeg, setCmpPngToJpeg] = useState(true);
   const [compareId, setCompareId] = useState<string | null>(null);
   const [compareMode, setCompareMode] = useState<'single' | 'all'>('single');
   const [syncPos, setSyncPos] = useState(50);
@@ -237,10 +378,26 @@ export const MediaForgeModule: React.FC = () => {
       const lower = f.name.toLowerCase();
       updateTask(taskId, { progress: Math.round((i / files.length) * 100), detail: f.name });
 
-      if (lower.endsWith('.zip') || lower.endsWith('.docx') || lower.endsWith('.pptx') || lower.endsWith('.xlsx')) {
+      if (lower.endsWith('.docx') || lower.endsWith('.pptx') || lower.endsWith('.xlsx')) {
+        // Keep the Office file whole — each mode decides what to do with it
+        try {
+          const docInfo = await inspectOfficeFile(f);
+          added.push({
+            id: uid('mf'),
+            name: f.name,
+            file: f,
+            kind: 'document',
+            sourceTag: docInfo.type.toUpperCase(),
+            docInfo,
+            status: 'idle',
+          });
+        } catch {
+          notify(`เปิดไฟล์ ${f.name} ไม่สำเร็จ (ไฟล์อาจเสียหรือติดรหัสผ่าน)`, 'warning');
+        }
+      } else if (lower.endsWith('.zip')) {
         try {
           const zip = await JSZip.loadAsync(f);
-          const tag = lower.endsWith('.zip') ? 'ZIP' : 'OFFICE';
+          const tag = 'ZIP';
           for (const [path, entry] of Object.entries(zip.files)) {
             if (entry.dir) continue;
             if (/\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(path)) {
@@ -268,19 +425,7 @@ export const MediaForgeModule: React.FC = () => {
         }
       } else if (lower.endsWith('.pdf')) {
         try {
-          const pdfjs = await import('pdfjs-dist');
-          pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-            'pdfjs-dist/build/pdf.worker.min.mjs',
-            import.meta.url
-          ).toString();
-          const pdf = await pdfjs.getDocument({ data: await f.arrayBuffer() }).promise;
-          for (let p = 1; p <= pdf.numPages; p++) {
-            const page = await pdf.getPage(p);
-            const vp = page.getViewport({ scale: 1.8 });
-            const c = document.createElement('canvas');
-            c.width = vp.width;
-            c.height = vp.height;
-            await page.render({ canvasContext: c.getContext('2d')!, viewport: vp }).promise;
+          await renderPdfPages(await f.arrayBuffer(), 1.8, async (c, p) => {
             const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/jpeg', 0.92));
             if (blob) {
               const item = await pushImageFile(
@@ -291,7 +436,7 @@ export const MediaForgeModule: React.FC = () => {
               );
               if (item) added.push(item);
             }
-          }
+          });
         } catch {
           notify(`แยกหน้า PDF ${f.name} ไม่สำเร็จ`, 'warning');
         }
@@ -395,11 +540,22 @@ export const MediaForgeModule: React.FC = () => {
 
   // --- CONVERT ENGINE ---
   const imageItems = items.filter((i) => i.kind === 'image');
+  const docItems = items.filter((i) => i.kind === 'document');
   const imageEstimateItems = imageItems.filter((item) => item.status === 'idle' || item.status === 'error');
   const videoItems = items.filter((i) => i.kind === 'video');
   const audioItems = items.filter((i) => i.kind === 'audio');
-  const convertibleCount = imageItems.length + videoItems.length + audioItems.length;
+  const convertibleCount = imageItems.length + videoItems.length + audioItems.length + docItems.length;
   const imageEstimateKey = imageEstimateItems.map((item) => item.id).join('|');
+
+  useEffect(() => {
+    if (docItems.length === 0) return;
+    let active = true;
+    setCompanionState('checking');
+    void checkCompanionOffice(companionUrl).then((s) => active && setCompanionState(s));
+    return () => {
+      active = false;
+    };
+  }, [docItems.length > 0, companionUrl, tab]);
 
   useEffect(() => {
     if (tab !== 'compress' || busyMode !== 'idle' || imageEstimateItems.length === 0) return;
@@ -459,7 +615,7 @@ export const MediaForgeModule: React.FC = () => {
     c.width = w;
     c.height = h;
     const ctx = c.getContext('2d')!;
-    if (convFormat === 'jpeg' || convFormat === 'pdf') {
+    if (convFormat === 'jpeg' || convFormat === 'pdf' || convFormat === 'docx' || convFormat === 'pptx') {
       ctx.fillStyle = convBg;
       ctx.fillRect(0, 0, w, h);
     }
@@ -471,9 +627,68 @@ export const MediaForgeModule: React.FC = () => {
     return c;
   };
 
+  const convertImageEstimateKey = imageItems.map((item) => item.id).join('|');
+  const convertBundleMode = convFormat === 'docx' || convFormat === 'pptx' || (convFormat === 'pdf' && mergePdf);
+  useEffect(() => {
+    if (tab !== 'convert' || busyMode !== 'idle' || imageItems.length === 0 || convertBundleMode) return;
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setConvertImageEstimates((prev) => {
+        const next = { ...prev };
+        imageItems.forEach((item) => (next[item.id] = { loading: true }));
+        return next;
+      });
+      for (const item of imageItems) {
+        if (!active) break;
+        try {
+          const canvas = await renderConvertCanvas(item);
+          const quality = convQuality / 100;
+          let size: number;
+          if (convFormat === 'base64') {
+            size = new Blob([canvas.toDataURL('image/webp', quality)]).size;
+          } else if (convFormat === 'pdf') {
+            const pdf = new jsPDF({
+              unit: 'px',
+              format: [canvas.width, canvas.height],
+              orientation: canvas.width > canvas.height ? 'l' : 'p',
+            });
+            pdf.addImage(canvas.toDataURL('image/jpeg', quality), 'JPEG', 0, 0, canvas.width, canvas.height);
+            size = pdf.output('blob').size;
+          } else {
+            const mime =
+              convFormat === 'jpeg' ? 'image/jpeg' :
+              convFormat === 'png' || convFormat === 'favicon' ? 'image/png' :
+              convFormat === 'avif' ? 'image/avif' : 'image/webp';
+            const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, mime, quality));
+            if (blob) {
+              size = blob.size;
+            } else {
+              const fallback = await new Promise<Blob>((resolve) => canvas.toBlob((value) => resolve(value!), 'image/webp', quality));
+              size = fallback.size;
+            }
+          }
+          if (!active) break;
+          setConvertImageEstimates((prev) => ({ ...prev, [item.id]: { size, loading: false } }));
+        } catch {
+          if (active) setConvertImageEstimates((prev) => ({ ...prev, [item.id]: { loading: false, error: true } }));
+        }
+      }
+    }, 200);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+    // Stable queue key prevents re-encoding image previews on unrelated state updates.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, busyMode, convertImageEstimateKey, convertBundleMode, convFormat, convQuality, convResize, convBg, convFilter]);
+
   const runConvert = async () => {
     if (!convertibleCount) {
-      notify('โหมดแปลงไฟล์ต้องการไฟล์รูปภาพ วิดีโอ เสียง หรือแตกจาก PDF/ZIP/HEIC', 'warning');
+      notify('โหมดแปลงไฟล์ต้องการไฟล์รูปภาพ วิดีโอ เสียง เอกสาร Office หรือแตกจาก PDF/ZIP/HEIC', 'warning');
+      return;
+    }
+    if (docItems.length > 0 && docConvMode !== 'extract' && companionState !== 'ready') {
+      notify('แปลง Office เป็น PDF/หน้า ต้องเปิด Local Companion ที่มี Microsoft Office ก่อน', 'warning');
       return;
     }
     setBusyMode('convert');
@@ -552,26 +767,76 @@ export const MediaForgeModule: React.FC = () => {
               });
               pdf.addImage(c.toDataURL('image/jpeg', q), 'JPEG', 0, 0, c.width, c.height);
               results.push({ name: `${base}.pdf`, blob: pdf.output('blob') });
+            } else if (convFormat === 'favicon') {
+              results.push({ name: `${base}.ico`, blob: await buildIco(c) });
             } else {
               const mime =
                 convFormat === 'jpeg'
                   ? 'image/jpeg'
-                  : convFormat === 'png' || convFormat === 'favicon'
+                  : convFormat === 'png'
                   ? 'image/png'
                   : convFormat === 'avif'
                   ? 'image/avif'
                   : 'image/webp';
-              let ext = convFormat === 'jpeg' ? 'jpg' : convFormat === 'favicon' ? 'ico' : convFormat;
-              let blob = await new Promise<Blob | null>((res) => c.toBlob(res, mime, q));
-              if (!blob) {
-                blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/webp', q));
-                ext = 'webp';
+              const enc = await encodeCanvas(c, mime, q);
+              if (enc.fellBack && i === 0) {
+                notify(`เบราว์เซอร์นี้เข้ารหัส ${convFormat.toUpperCase()} ไม่ได้ — บันทึกเป็น ${enc.ext.toUpperCase()} แทน`, 'warning');
               }
-              results.push({ name: `${base}.${ext}`, blob });
+              results.push({ name: `${base}.${enc.ext}`, blob: enc.blob });
             }
             updateTask(taskId, { progress: Math.round(((i + 1) / convertibleCount) * 90) });
           }
         }
+      }
+
+      // --- Office documents (kept whole in the queue) ---
+      for (let i = 0; i < docItems.length; i++) {
+        if (controller.signal.aborted) break;
+        const item = docItems[i];
+        const setDoc = (patch: Partial<MediaQueueItem>) =>
+          setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, ...patch } : x)));
+        const docBase = `${prefix}${getBaseName(item.name)}`;
+        const progressBase = imageItems.length + i;
+        try {
+          if (docConvMode === 'extract') {
+            setDoc({ status: 'working', progress: 30, statusMsg: 'กำลังแตกรูปที่ฝังอยู่...' });
+            const imgs = await extractOfficeImages(item.file);
+            imgs.forEach((f) => results.push({ name: `${docBase}_${f.name}`, blob: f }));
+            setDoc({ status: 'done', progress: 100, outMode: 'convert', statusMsg: '', outNote: `แตกได้ ${imgs.length} รูป` });
+          } else {
+            setDoc({ status: 'working', progress: 10, statusMsg: 'ส่งให้ Microsoft Office สร้าง PDF...' });
+            updateTask(taskId, { detail: `${item.name}: กำลังสร้าง PDF ด้วย Office` });
+            const pdfBlob = await officeToPdfViaCompanion(item.file, companionUrl, controller.signal);
+            if (docConvMode === 'pdf') {
+              results.push({ name: `${docBase}.pdf`, blob: pdfBlob });
+              setDoc({ status: 'done', progress: 100, outMode: 'convert', statusMsg: '', outNote: `PDF • ${formatBytes(pdfBlob.size)}` });
+            } else {
+              const mime = docPageFormat === 'png' ? 'image/png' : docPageFormat === 'webp' ? 'image/webp' : 'image/jpeg';
+              let pageCount = 0;
+              await renderPdfPages(
+                await pdfBlob.arrayBuffer(),
+                2,
+                async (canvas, p, total) => {
+                  const enc = await encodeCanvas(canvas, mime, q);
+                  results.push({ name: `${docBase}_${String(p).padStart(2, '0')}.${enc.ext}`, blob: enc.blob });
+                  pageCount = total;
+                  const pct = 40 + Math.round((p / total) * 60);
+                  setDoc({ progress: pct, statusMsg: `แยกหน้า ${p}/${total}` });
+                  updateTask(taskId, {
+                    progress: Math.round(((progressBase + p / total) / convertibleCount) * 95),
+                    detail: `${item.name}: หน้า ${p}/${total}`,
+                  });
+                },
+                controller.signal
+              );
+              setDoc({ status: 'done', progress: 100, outMode: 'convert', statusMsg: '', outNote: `แยกได้ ${pageCount} หน้า` });
+            }
+          }
+        } catch (err) {
+          if (controller.signal.aborted) break;
+          setDoc({ status: 'error', statusMsg: (err as Error).message || 'แปลงเอกสารไม่สำเร็จ' });
+        }
+        updateTask(taskId, { progress: Math.round(((progressBase + 1) / convertibleCount) * 95) });
       }
 
       const mediaItems = [...videoItems, ...audioItems];
@@ -598,7 +863,7 @@ export const MediaForgeModule: React.FC = () => {
                 prev.map((x) => (x.id === item.id ? { ...x, progress: pct, statusMsg: msg } : x))
               );
               updateTask(taskId, {
-                progress: Math.round(((imageItems.length + i + pct / 100) / convertibleCount) * 95),
+                progress: Math.round(((imageItems.length + docItems.length + i + pct / 100) / convertibleCount) * 95),
                 detail: `${item.name}: ${msg}`,
               });
             }
@@ -612,6 +877,9 @@ export const MediaForgeModule: React.FC = () => {
                     ...x,
                     status: 'done',
                     progress: 100,
+                    outMode: 'convert',
+                    keptOriginal: false,
+                    outNote: undefined,
                     statusMsg: `แปลงเป็น ${res.ext.toUpperCase()} สำเร็จ`,
                     outBlob: res.blob,
                     outName,
@@ -736,6 +1004,8 @@ export const MediaForgeModule: React.FC = () => {
         let outBlob: Blob = item.file;
         let outName = `${prefix || 'min_'}${item.name}`;
         let doneNote = '';
+        let docChanges: CompareEntry[] | undefined;
+        let allowKeepOriginal = true;
 
         if (item.kind === 'image') {
           const res = await compressImageBlob(
@@ -748,6 +1018,33 @@ export const MediaForgeModule: React.FC = () => {
           outBlob = res.blob;
           outName = `${prefix || 'min_'}${getBaseName(item.name)}.${res.ext}`;
           compressedImgBlobs.push({ blob: outBlob, name: outName });
+          // An explicitly chosen output format is respected even if it ends up larger
+          allowKeepOriginal = cmpFormat === 'auto' || cmpFormat === 'original';
+        } else if (item.kind === 'document') {
+          const res = await compressOfficeFile(item.file, {
+            quality: preset === 'target' ? 60 : cmpQuality,
+            resizeMode: preset === 'target' ? 'fhd' : cmpResize,
+            convertOpaquePng: cmpPngToJpeg,
+            signal: controller.signal,
+            onProgress: (pct, msg) => {
+              setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, progress: pct, statusMsg: msg } : x)));
+              updateTask(taskId, {
+                progress: Math.round(((i + pct / 100) / items.length) * 90),
+                detail: `${item.name}: ${msg}`,
+              });
+            },
+          });
+          outBlob = res.blob;
+          outName = `${prefix || 'min_'}${item.name}`;
+          docChanges = res.changes.map((c, idx) => ({
+            id: `${item.id}_${idx}`,
+            name: `${item.name} › ${c.path.split('/').pop()}`,
+            origUrl: URL.createObjectURL(c.before),
+            outUrl: URL.createObjectURL(c.after),
+            beforeSize: c.before.size,
+            afterSize: c.after.size,
+          }));
+          doneNote = `บีบอัดรูปในไฟล์ ${res.changes.length} รูป${res.skipped ? ` • คงเดิม ${res.skipped} รูป` : ''}`;
         } else if (item.kind === 'video') {
           const vidRes = await compressVideoBlob(
             item.file,
@@ -785,8 +1082,24 @@ export const MediaForgeModule: React.FC = () => {
           );
           outBlob = audRes.blob;
           outName = `${prefix || 'min_'}${getBaseName(item.name)}.${audRes.ext}`;
+          // Only fall back to the original when it is the same format the user asked for
+          allowKeepOriginal = getExtension(item.name) === audRes.ext;
         } else {
           doneNote = 'พร้อมบีบอัดด้วย ZIP DEFLATE Level 9 ตอนดาวน์โหลด';
+          allowKeepOriginal = false;
+        }
+
+        let keptOriginal = false;
+        if (allowKeepOriginal && item.kind !== 'other' && outBlob.size >= item.file.size) {
+          docChanges?.forEach((d) => {
+            URL.revokeObjectURL(d.origUrl);
+            URL.revokeObjectURL(d.outUrl);
+          });
+          docChanges = undefined;
+          outBlob = item.file;
+          outName = `${prefix || 'min_'}${item.name}`;
+          keptOriginal = true;
+          doneNote = 'ต้นฉบับเล็กกว่าแล้ว — ใช้ไฟล์เดิม';
         }
 
         const outUrl =
@@ -795,11 +1108,27 @@ export const MediaForgeModule: React.FC = () => {
             : undefined;
         okCount++;
         setItems((prev) =>
-          prev.map((x) =>
-            x.id === item.id
-              ? { ...x, status: 'done', progress: 100, statusMsg: doneNote, outBlob, outName, outUrl }
-              : x
-          )
+          prev.map((x) => {
+            if (x.id !== item.id) return x;
+            x.docChanges?.forEach((d) => {
+              URL.revokeObjectURL(d.origUrl);
+              URL.revokeObjectURL(d.outUrl);
+            });
+            if (x.outUrl) URL.revokeObjectURL(x.outUrl);
+            return {
+              ...x,
+              status: 'done',
+              progress: 100,
+              statusMsg: '',
+              outNote: doneNote,
+              outBlob,
+              outName,
+              outUrl,
+              outMode: 'compress',
+              keptOriginal,
+              docChanges,
+            };
+          })
         );
       } catch (err) {
         errCount++;
@@ -817,18 +1146,15 @@ export const MediaForgeModule: React.FC = () => {
     const allFromPdf =
       compressedImgBlobs.length > 0 &&
       items.filter((x) => x.kind === 'image').every((x) => x.sourceTag === 'PDF');
-    const effectiveBundle =
-      cmpFormat === 'pdf' || (cmpFormat === 'original' && allFromPdf)
-        ? 'pdf'
-        : cmpFormat === 'docx' || cmpFormat === 'pptx'
-        ? cmpFormat
-        : null;
+    const effectiveBundle = cmpFormat === 'pdf' || (cmpFormat === 'original' && allFromPdf) ? 'pdf' : null;
 
     if (!controller.signal.aborted && compressedImgBlobs.length > 0 && effectiveBundle) {
       try {
-        const firstPdfBase =
-          items[0]?.name.replace(/_p\d+\.[^.]+$/i, '') || todayStamp();
-        if (effectiveBundle === 'pdf') {
+        const firstPdfItem = items.find((x) => x.kind === 'image' && x.sourceTag === 'PDF');
+        const firstPdfBase = firstPdfItem
+          ? firstPdfItem.name.replace(/_p\d+\.[^.]+$/i, '')
+          : `MediaForge_${todayStamp()}`;
+        {
           updateTask(taskId, { progress: 94, detail: 'กำลังรวมหน้าเป็นไฟล์ PDF ที่บีบอัดแล้ว...' });
           const pdf = new jsPDF({ unit: 'px', compress: true });
           for (let i = 0; i < compressedImgBlobs.length; i++) {
@@ -846,57 +1172,9 @@ export const MediaForgeModule: React.FC = () => {
             name: `${prefix || 'min_'}${firstPdfBase}.pdf`,
             blob: pdf.output('blob'),
           });
-        } else if (effectiveBundle === 'pptx') {
-          updateTask(taskId, { progress: 94, detail: 'กำลังรวมเป็นไฟล์ PPTX ที่บีบอัดแล้ว...' });
-          const pptx = new PptxGenJS();
-          pptx.layout = 'LAYOUT_16x9';
-          for (const entry of compressedImgBlobs) {
-            const dataUrl = await new Promise<string>((res) => {
-              const r = new FileReader();
-              r.onload = () => res(String(r.result));
-              r.readAsDataURL(entry.blob);
-            });
-            pptx.addSlide().addImage({
-              data: dataUrl,
-              x: 0.2,
-              y: 0.2,
-              w: 9.6,
-              h: 5.2,
-              sizing: { type: 'contain', w: 9.6, h: 5.2 },
-            });
-          }
-          setCmpBundleOutput({
-            name: `${prefix || 'min_'}${firstPdfBase}.pptx`,
-            blob: (await pptx.write({ outputType: 'blob' })) as Blob,
-          });
-        } else if (effectiveBundle === 'docx') {
-          updateTask(taskId, { progress: 94, detail: 'กำลังรวมเป็นไฟล์ DOCX ที่บีบอัดแล้ว...' });
-          const children: Paragraph[] = [];
-          for (const entry of compressedImgBlobs) {
-            const img = await loadImageFromBlob(entry.blob);
-            const buf = new Uint8Array(await entry.blob.arrayBuffer());
-            const maxW = 560;
-            children.push(
-              new Paragraph({
-                children: [
-                  new ImageRun({
-                    data: buf,
-                    transformation: {
-                      width: maxW,
-                      height: Math.round(maxW * (img.naturalHeight / (img.naturalWidth || 1))),
-                    },
-                  }),
-                ],
-              })
-            );
-          }
-          setCmpBundleOutput({
-            name: `${prefix || 'min_'}${firstPdfBase}.docx`,
-            blob: await Packer.toBlob(new Document({ sections: [{ children }] })),
-          });
         }
       } catch {
-        notify('รวมไฟล์เอกสารไม่สำเร็จ (ยังดาวน์โหลดไฟล์แยกรายการได้)', 'warning');
+        notify('รวมไฟล์ PDF ไม่สำเร็จ (ยังดาวน์โหลดไฟล์แยกรายการได้)', 'warning');
       }
     }
 
@@ -913,7 +1191,10 @@ export const MediaForgeModule: React.FC = () => {
     setBusyMode('idle');
   };
 
-  const doneCompressed = items.filter((i) => i.status === 'done' && i.outBlob && i.outName);
+  // Only results produced by the Compress mode count as "compressed" (convert results are format changes)
+  const doneCompressed = items.filter(
+    (i) => i.status === 'done' && i.outMode === 'compress' && i.outBlob && i.outName
+  );
   const activeOutputs: OutEntry[] =
     tab === 'convert'
       ? convOutputs
@@ -934,7 +1215,22 @@ export const MediaForgeModule: React.FC = () => {
     return { orig, out, saved, pct };
   }, [doneCompressed]);
 
-  const doneImageItems = doneCompressed.filter((i) => i.kind === 'image' && i.origUrl && i.outUrl);
+  const doneImageItems: CompareEntry[] = doneCompressed.flatMap((i): CompareEntry[] =>
+    i.kind === 'image' && i.origUrl && i.outUrl
+      ? [
+          {
+            id: i.id,
+            name: i.name,
+            origUrl: i.origUrl,
+            outUrl: i.outUrl,
+            beforeSize: i.file.size,
+            afterSize: i.outBlob?.size || 0,
+          },
+        ]
+      : i.kind === 'document'
+      ? i.docChanges || []
+      : []
+  );
   const compareIdx = Math.max(
     0,
     doneImageItems.findIndex((i) => i.id === compareId)
@@ -944,6 +1240,19 @@ export const MediaForgeModule: React.FC = () => {
   const hasAudio = items.some((i) => i.kind === 'audio');
   const estimateByBitrate = (duration: number, bitrateBps: number) =>
     Math.ceil((duration * bitrateBps) / 8 + 16 * 1024);
+  const estimateConvertMediaSize = (item: MediaQueueItem): number | undefined => {
+    if (!item.duration) return undefined;
+    if (item.kind === 'audio') {
+      return estimateByBitrate(item.duration, audConvFormat === 'wav' ? 1411200 : 192000);
+    }
+    if (item.kind === 'video') {
+      if (vidConvFormat === 'gif') return undefined;
+      if (vidConvFormat === 'wav') return estimateByBitrate(item.duration, 1411200);
+      if (vidConvFormat === 'mp3') return estimateByBitrate(item.duration, 192000);
+      return estimateByBitrate(item.duration, vidConvBitrate + 128000);
+    }
+    return undefined;
+  };
   const targetMediaItems = items.filter((item) => item.kind === 'audio' || item.kind === 'video');
   const minTargetSizeKb = targetMediaItems.reduce((minimum, item) => {
     if (!item.duration) return Math.max(minimum, 30);
@@ -961,7 +1270,8 @@ export const MediaForgeModule: React.FC = () => {
   useEffect(() => {
     if (preset === 'target') setTargetKb((current) => Math.max(current, minTargetSizeKb));
   }, [preset, minTargetSizeKb]);
-  const showImageCompress = imageItems.length > 0 || (!hasVideo && !hasAudio);
+  const hasDocs = docItems.length > 0;
+  const showImageCompress = imageItems.length > 0 || hasDocs || (!hasVideo && !hasAudio);
 
   return (
     <div className="space-y-5">
@@ -1103,6 +1413,12 @@ export const MediaForgeModule: React.FC = () => {
                       ]}
                     />
                   </div>
+                  {(vidConvFormat === 'mp3' || vidConvFormat === 'wav') && (
+                    <p className="text-[10px] text-[var(--text-muted)]">
+                      ดึงเฉพาะเสียงออกมา (ตัดภาพทิ้ง) — ไม่ใช่การบีบอัดวิดีโอ ขนาดขึ้นกับความยาวเสียง
+                      {vidConvFormat === 'mp3' ? ' (MP3 192 kbps ≈ 1.4 MB/นาที)' : ' (WAV ≈ 10 MB/นาที)'}
+                    </p>
+                  )}
                   {vidConvFormat !== 'mp3' && vidConvFormat !== 'wav' && (
                     <div className="grid grid-cols-2 gap-2">
                       <StudioSelect
@@ -1146,10 +1462,76 @@ export const MediaForgeModule: React.FC = () => {
                       { value: 'ogg', label: 'OGG (Vorbis)' },
                     ]}
                   />
+                  {audConvFormat !== 'wav' &&
+                    audioItems.some((a) => LOSSY_AUDIO_EXTS.includes(getExtension(a.name))) && (
+                      <p className="text-[10px] text-amber-300/80">
+                        ไฟล์เสียงที่บีบอัดมาแล้ว (MP3/M4A/OGG) ถ้าแปลงซ้ำคุณภาพจะลดลงเล็กน้อย และไฟล์มักไม่เล็กลง — แปลงเฉพาะตอนที่จำเป็นต้องใช้สกุลนั้น
+                      </p>
+                    )}
                 </div>
               )}
 
-              {(imageItems.length > 0 || (videoItems.length === 0 && audioItems.length === 0)) && (
+              {docItems.length > 0 && (
+                <div className="studio-elevated p-3 space-y-2 border-l-2 border-l-purple-400">
+                  <div className="text-xs font-semibold text-purple-300">
+                    แปลงเอกสาร Office ({docItems.length} ไฟล์)
+                  </div>
+                  <StudioSelect
+                    value={docConvMode}
+                    onChange={(v) => setDocConvMode(v as typeof docConvMode)}
+                    options={[
+                      { value: 'pdf', label: 'PDF ทั้งไฟล์ (หน้าตาตรงต้นฉบับ)' },
+                      { value: 'pages', label: 'แยกเป็นรูปรายหน้า / รายสไลด์' },
+                      { value: 'extract', label: 'แตกเฉพาะรูปที่ฝังอยู่ (ไฟล์ต้นฉบับ)' },
+                    ]}
+                  />
+                  {docConvMode === 'pages' && (
+                    <StudioSelect
+                      value={docPageFormat}
+                      onChange={(v) => setDocPageFormat(v as typeof docPageFormat)}
+                      compact
+                      options={[
+                        { value: 'jpeg', label: 'JPG (คุณภาพตามสไลเดอร์)' },
+                        { value: 'png', label: 'PNG (คมชัดสุด ไฟล์ใหญ่)' },
+                        { value: 'webp', label: 'WebP (เล็กและชัด)' },
+                      ]}
+                    />
+                  )}
+                  {docConvMode !== 'extract' && (
+                    <p
+                      className={`text-[10px] ${
+                        companionState === 'ready'
+                          ? 'text-emerald-400'
+                          : companionState === 'checking'
+                          ? 'text-[var(--text-muted)]'
+                          : 'text-amber-300'
+                      }`}
+                    >
+                      {companionState === 'ready'
+                        ? '✓ Local Companion + Microsoft Office พร้อม — เรนเดอร์ด้วย Office จริงในเครื่อง'
+                        : companionState === 'checking'
+                        ? 'กำลังตรวจ Local Companion...'
+                        : companionState === 'no-office'
+                        ? 'Companion เปิดอยู่ แต่ไม่พบ Microsoft Office ในเครื่อง'
+                        : 'ต้องเปิด เปิด_Local_Downloader.bat (Companion) ก่อน — browser เรนเดอร์สไลด์เองไม่ได้'}
+                      {companionState !== 'ready' && companionState !== 'checking' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCompanionState('checking');
+                            void checkCompanionOffice(companionUrl).then(setCompanionState);
+                          }}
+                          className="ml-1.5 underline hover:text-white"
+                        >
+                          ตรวจใหม่
+                        </button>
+                      )}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {(imageItems.length > 0 || (videoItems.length === 0 && audioItems.length === 0 && docItems.length === 0)) && (
                 <>
                   <div>
                     <label className="text-xs font-semibold text-[var(--text-secondary)] block mb-1">
@@ -1258,7 +1640,7 @@ export const MediaForgeModule: React.FC = () => {
                 </>
               )}
 
-              {imageItems.length === 0 && (videoItems.length > 0 || audioItems.length > 0) && (
+              {imageItems.length === 0 && (videoItems.length > 0 || audioItems.length > 0 || docItems.length > 0) && (
                 <div>
                   <label className="text-[11px] text-[var(--text-muted)] block mb-1">
                     คำนำหน้าชื่อ (Prefix)
@@ -1351,6 +1733,11 @@ export const MediaForgeModule: React.FC = () => {
                         : `เสียงและวิดีโอปรับ bitrate อัตโนมัติ; ขนาดต่ำสุดจาก bitrate คือ ${(minTargetSizeKb / 1024).toFixed(2)} MB`}
                     </p>
                   )}
+                  {hasDocs && (
+                    <p className="text-[10px] text-[var(--text-muted)]">
+                      ไฟล์ Office ไม่รองรับกำหนดขนาด — จะบีบรูปภายในที่คุณภาพ 60% และย่อไม่เกิน 1920px
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1383,6 +1770,7 @@ export const MediaForgeModule: React.FC = () => {
                           { value: 'web', label: 'Web (800px)' },
                         ]}
                       />
+                      {(imageItems.length > 0 || !hasDocs) && (
                       <StudioSelect
                         value={cmpFormat}
                         onChange={(v) => {
@@ -1397,12 +1785,29 @@ export const MediaForgeModule: React.FC = () => {
                           { value: 'image/jpeg', label: 'JPEG / JPG' },
                           { value: 'image/png', label: 'PNG' },
                           { value: 'image/avif', label: 'AVIF' },
-                          { value: 'docx', label: 'Word (.docx บีบอัดภาพ)' },
-                          { value: 'pptx', label: 'PowerPoint (.pptx บีบอัดภาพ)' },
                           { value: 'original', label: 'คงสกุลเดิม' },
                         ]}
                       />
+                      )}
                     </div>
+                    {hasDocs && (
+                      <div className="studio-elevated p-2.5 space-y-1.5 border-l-2 border-l-purple-400">
+                        <div className="text-xs font-semibold text-purple-300">
+                          ไฟล์ Office ({docItems.length}) — บีบรูปภายใน ได้ไฟล์เดิมกลับคืน
+                        </div>
+                        <label className="flex items-center gap-2 text-[11px] text-[var(--text-secondary)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={cmpPngToJpeg}
+                            onChange={(e) => setCmpPngToJpeg(e.target.checked)}
+                          />
+                          แปลง PNG ที่ไม่โปร่งใสเป็น JPEG (เล็กลงมาก)
+                        </label>
+                        <p className="text-[10px] text-[var(--text-muted)]">
+                          ใช้คุณภาพและการย่อด้านบน • ข้อความ/เลย์เอาต์/แอนิเมชันอยู่ครบ • รูปที่บีบแล้วไม่เล็กลงจะคงต้นฉบับไว้
+                        </p>
+                      </div>
+                    )}
                   </>
               )}
 
@@ -1573,8 +1978,8 @@ export const MediaForgeModule: React.FC = () => {
                 <SplitCompare
                   beforeUrl={compareItem.origUrl!}
                   afterUrl={compareItem.outUrl!}
-                  beforeLabel={`ต้นฉบับ (${formatBytes(compareItem.file.size)})`}
-                  afterLabel={`บีบอัดแล้ว (${formatBytes(compareItem.outBlob?.size || 0)})`}
+                  beforeLabel={`ต้นฉบับ (${formatBytes(compareItem.beforeSize)})`}
+                  afterLabel={`บีบอัดแล้ว (${formatBytes(compareItem.afterSize)})`}
                   pos={syncPos}
                   onPosChange={setSyncPos}
                 />
@@ -1603,14 +2008,14 @@ export const MediaForgeModule: React.FC = () => {
                             หน้า {pIdx + 1}: {page.name}
                           </span>
                           <span className="font-mono-code text-teal-400 shrink-0">
-                            {formatBytes(page.file.size)} → {formatBytes(page.outBlob?.size || 0)}
+                            {formatBytes(page.beforeSize)} → {formatBytes(page.afterSize)}
                           </span>
                         </div>
                         <SplitCompare
                           beforeUrl={page.origUrl!}
                           afterUrl={page.outUrl!}
                           beforeLabel={`หน้า ${pIdx + 1} ต้นฉบับ`}
-                          afterLabel={`บีบอัดแล้ว (${formatBytes(page.outBlob?.size || 0)})`}
+                          afterLabel={`บีบอัดแล้ว (${formatBytes(page.afterSize)})`}
                           pos={syncPos}
                           onPosChange={setSyncPos}
                           heightClass="h-[280px]"
@@ -1651,10 +2056,7 @@ export const MediaForgeModule: React.FC = () => {
                 {items.length > 0 && (
                   <button
                     onClick={() => {
-                      items.forEach((it) => {
-                        if (it.origUrl) URL.revokeObjectURL(it.origUrl);
-                        if (it.outUrl) URL.revokeObjectURL(it.outUrl);
-                      });
+                      items.forEach(revokeItemUrls);
                       setItems([]);
                       setConvOutputs([]);
                       setCmpBundleOutput(null);
@@ -1686,28 +2088,51 @@ export const MediaForgeModule: React.FC = () => {
                       ? Math.round(((item.file.size - item.outBlob.size) / item.file.size) * 100)
                       : 0;
                   const imageEstimate = imageEstimates[item.id];
+                  const convertImageEstimate = convertImageEstimates[item.id];
                   const estimatedSize =
-                    tab !== 'compress' || item.status === 'done'
+                    item.status === 'done'
                       ? undefined
-                      : item.kind === 'image'
+                      : tab === 'compress' && item.kind === 'image'
                       ? imageEstimate?.size
-                      : item.kind === 'audio' && item.duration
+                      : tab === 'compress' && item.kind === 'audio' && item.duration
                       ? estimateByBitrate(item.duration, getAudioBitrateKbps(item) * 1000)
-                      : item.kind === 'video' && item.duration
+                      : tab === 'compress' && item.kind === 'video' && item.duration
                       ? estimateByBitrate(item.duration, getVideoBitrateBps(item) + 128000)
+                      : tab === 'convert' && item.kind === 'image'
+                      ? convertImageEstimate?.size
+                      : tab === 'convert' && (item.kind === 'audio' || item.kind === 'video')
+                      ? estimateConvertMediaSize(item)
                       : undefined;
                   const estimateLoading =
-                    tab === 'compress' && item.status !== 'done' &&
-                    (item.kind === 'image' ? !imageEstimate || imageEstimate.loading : item.durationLoading);
+                    item.status !== 'done' && (
+                      (tab === 'compress' && item.kind === 'image' && (!imageEstimate || imageEstimate.loading)) ||
+                      (tab === 'convert' && item.kind === 'image' && !convertBundleMode && (!convertImageEstimate || convertImageEstimate.loading)) ||
+                      ((item.kind === 'audio' || item.kind === 'video') && item.durationLoading)
+                    );
                   const estimateUnavailable =
-                    tab === 'compress' && item.status !== 'done' &&
-                    ((item.kind === 'image' && imageEstimate?.error) ||
-                      ((item.kind === 'audio' || item.kind === 'video') && !item.durationLoading && !item.duration));
+                    item.status !== 'done' && (
+                      (tab === 'compress' && item.kind === 'image' && imageEstimate?.error) ||
+                      (tab === 'convert' && item.kind === 'image' && !convertBundleMode && convertImageEstimate?.error) ||
+                      ((tab === 'compress' || tab === 'convert') && (item.kind === 'audio' || item.kind === 'video') && !item.durationLoading && !item.duration) ||
+                      (tab === 'convert' && item.kind === 'video' && vidConvFormat === 'gif')
+                    );
+                  const convertBundleLabel =
+                    tab === 'convert' && item.kind === 'image' && convertBundleMode
+                      ? `รวมใน ${convFormat.toUpperCase()}`
+                      : item.status !== 'done' && item.kind === 'document'
+                      ? tab === 'compress'
+                        ? `บีบรูปภายใน ${item.docInfo?.mediaCount ?? 0} รูป → ${getExtension(item.name).toUpperCase()} ไฟล์เดิม`
+                        : docConvMode === 'pdf'
+                        ? 'PDF'
+                        : docConvMode === 'pages'
+                        ? `รูปรายหน้า (${docPageFormat.toUpperCase()})`
+                        : `แตกรูป ${item.docInfo?.mediaCount ?? 0} รูป`
+                      : undefined;
                   const estimatePct = estimatedSize && item.file.size
                     ? Math.round(((item.file.size - estimatedSize) / item.file.size) * 100)
                     : 0;
                   const imageTargetMissed =
-                    preset === 'target' && item.kind === 'image' && estimatedSize !== undefined && estimatedSize > targetKb * 1024;
+                    tab === 'compress' && preset === 'target' && item.kind === 'image' && estimatedSize !== undefined && estimatedSize > targetKb * 1024;
                   return (
                     <div key={item.id} className="studio-elevated p-2.5 space-y-2">
                       <div className="flex items-center justify-between gap-3">
@@ -1771,6 +2196,11 @@ export const MediaForgeModule: React.FC = () => {
                             >
                               <Music size={18} />
                             </button>
+                          ) : item.kind === 'document' ? (
+                            <div className="w-12 h-12 rounded-lg bg-purple-500/15 text-purple-300 flex flex-col items-center justify-center shrink-0">
+                              <FileIcon size={16} />
+                              <span className="text-[9px] font-mono-code mt-0.5">{item.docInfo?.type.toUpperCase()}</span>
+                            </div>
                           ) : (
                             <div className="w-12 h-12 rounded-lg bg-[var(--bg-hover)] flex items-center justify-center shrink-0">
                               <FileIcon size={18} />
@@ -1786,25 +2216,44 @@ export const MediaForgeModule: React.FC = () => {
                             </div>
                             <div className="text-[11px] font-mono-code text-[var(--text-muted)] mt-0.5">
                               {item.width && item.height ? `${item.width} × ${item.height} • ` : ''}
+                              {item.docInfo ? `รูปฝัง ${item.docInfo.mediaCount} รูป (${formatBytes(item.docInfo.mediaBytes)}) • ` : ''}
                               {formatBytes(item.file.size)}
-                              {item.outBlob && item.status === 'done' && (
+                              {item.outBlob && item.status === 'done' && item.outMode === 'compress' && (
                                 <>
                                   {' → '}
-                                  <span className="text-teal-400 font-semibold">
-                                    {formatBytes(item.outBlob.size)} ({pct >= 0 ? `-${pct}%` : `+${Math.abs(pct)}%`})
-                                  </span>
+                                  {item.keptOriginal ? (
+                                    <span className="text-[var(--text-secondary)]">{formatBytes(item.outBlob.size)} (เท่าเดิม)</span>
+                                  ) : (
+                                    <span className={pct >= 0 ? 'text-teal-400 font-semibold' : 'text-amber-400 font-semibold'}>
+                                      {formatBytes(item.outBlob.size)} ({pct >= 0 ? `-${pct}%` : `+${Math.abs(pct)}%`})
+                                    </span>
+                                  )}
                                 </>
+                              )}
+                              {item.outBlob && item.status === 'done' && item.outMode === 'convert' && (
+                                <span className="text-[var(--text-secondary)]">
+                                  {' → '}
+                                  {(item.outName?.split('.').pop() || '').toUpperCase()} • {formatBytes(item.outBlob.size)}
+                                  {item.kind === 'video' && /\.(mp3|wav)$/i.test(item.outName || '') && (
+                                    <span className="text-[var(--text-muted)]"> (เฉพาะเสียง)</span>
+                                  )}
+                                </span>
+                              )}
+                              {item.status === 'done' && item.outNote && (
+                                <span className="text-[var(--text-muted)]">{' • '}{item.outNote}</span>
                               )}
                               {estimatedSize && item.status !== 'done' && (
                                 <span
-                                  className="text-teal-400 font-semibold"
-                                  title="ขนาดโดยประมาณหลังบีบอัด อาจต่างจากผลจริง"
+                                  className={tab === 'compress' ? 'text-teal-400 font-semibold' : 'text-[var(--text-secondary)]'}
+                                  title={tab === 'compress' ? 'ขนาดโดยประมาณหลังบีบอัด อาจต่างจากผลจริง' : 'ขนาดโดยประมาณหลังแปลง (เปลี่ยนสกุล ไม่ใช่การบีบอัด)'}
                                 >
-                                  {' → ~'}{formatBytes(estimatedSize)} ({estimatePct >= 0 ? `−${estimatePct}%` : `+${Math.abs(estimatePct)}%`})
+                                  {' → ~'}{formatBytes(estimatedSize)}
+                                  {tab === 'compress' && (estimatePct >= 0 ? ` (−${estimatePct}%)` : ` (+${Math.abs(estimatePct)}%)`)}
                                 </span>
                               )}
                               {estimateLoading && <span className="text-[var(--text-muted)]">{' → กำลังคำนวณ...'}</span>}
                               {estimateUnavailable && <span className="text-[var(--text-muted)]">{' → ประเมินไม่ได้'}</span>}
+                              {convertBundleLabel && <span className="text-[var(--text-muted)]">{' → '}{convertBundleLabel}</span>}
                               {imageTargetMissed && (
                                 <span className="text-amber-400" title="ถึงคุณภาพขั้นต่ำแล้ว แต่ยังใหญ่กว่าเป้าหมาย">
                                   {' • ต่ำสุดที่บีบได้'}
@@ -1821,11 +2270,12 @@ export const MediaForgeModule: React.FC = () => {
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
-                          {item.kind === 'image' && item.outUrl && (
+                          {((item.kind === 'image' && item.outUrl && item.outMode === 'compress') ||
+                            (item.kind === 'document' && item.outMode === 'compress' && (item.docChanges?.length || 0) > 0)) && (
                             <button
                               onClick={() => {
                                 setTab('compress');
-                                setCompareId(item.id);
+                                setCompareId(item.kind === 'document' ? item.docChanges![0].id : item.id);
                               }}
                               className="studio-btn !py-1 !px-2 text-[11px]"
                             >
@@ -1856,8 +2306,7 @@ export const MediaForgeModule: React.FC = () => {
                           </button>
                           <button
                             onClick={() => {
-                              if (item.origUrl) URL.revokeObjectURL(item.origUrl);
-                              if (item.outUrl) URL.revokeObjectURL(item.outUrl);
+                              revokeItemUrls(item);
                               setItems((prev) => prev.filter((x) => x.id !== item.id));
                             }}
                             className="p-1.5 rounded hover:text-red-400"

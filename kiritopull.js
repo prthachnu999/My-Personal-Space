@@ -48,7 +48,7 @@
         if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'svg', 'tiff', 'heic', 'ico', 'bmp'].includes(ext)) return 'image';
         
         if (u.match(/(youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)/i)) return 'youtube';
-        if (u.match(/(facebook\.com\/.*\/videos\/|tiktok\.com\/|instagram\.com\/reel\/|instagram\.com\/p\/)/i)) return 'social_video';
+        if (u.match(/(facebook\.com\/(?:.*\/videos\/|reel\/|watch|share\/[rvp]\/)|fb\.watch\/|tiktok\.com\/|instagram\.com\/(?:reel|p|tv)\/)/i)) return 'social_video';
         if (u.includes('.m3u8') || u.includes('/hls/')) return 'video';
         if (u.startsWith('data:image/')) return 'image';
         return null; 
@@ -144,6 +144,12 @@
     const pageOgImage = document.querySelector('meta[property="og:image"]')?.content || 
                          document.querySelector('meta[name="twitter:image"]')?.content ||
                          document.querySelector('link[rel="image_src"]')?.href;
+
+    // Include current page itself if it's a Social Video/Post (IG Reel, FB Video/Share, YouTube, TikTok)
+    const currentPageType = guessType(window.location.href);
+    if (currentPageType === 'youtube' || currentPageType === 'social_video') {
+        addMedia(window.location.href, currentPageType, pageOgImage, document.title || 'Current Page', true);
+    }
 
     Array.from(document.images).forEach(e => addMedia(e.src, 'image', null, e.alt));
     
@@ -543,6 +549,23 @@
     const showTempIcon = (btn, tempSvg, origSvg) => {
         btn.innerHTML = tempSvg; btn.style.background = '#28a745';
         setTimeout(() => { btn.innerHTML = origSvg; btn.style.background = ''; }, 2000);
+    };
+
+    const sendToLocalCompanion = async (url, title = '', referer = window.location.href) => {
+        try {
+            const ctrl = new AbortController();
+            const tid = setTimeout(() => ctrl.abort(), 2500);
+            const r = await fetch('http://127.0.0.1:8765/download', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url, title, referer }),
+                signal: ctrl.signal
+            });
+            clearTimeout(tid);
+            return r.ok;
+        } catch(e) {
+            return false;
+        }
     };
 
     const fetchMedia = async (url) => {
@@ -1001,37 +1024,53 @@
             btnDl.title = isM3U8Stream ? 'คัดลอกคำสั่งดาวน์โหลดสตรีม (YT-DLP)' : 'ดาวน์โหลด'; 
             btnDl.innerHTML = SVGs.dl;
             btnDl.onclick = async () => {
-                if (isM3U8Stream) {
+                if (isM3U8Stream || mediaType === 'youtube' || mediaType === 'social_video') {
                     const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-                    if (isMobile) {
-                        try { await navigator.clipboard.writeText(s); } catch(e){
-                            let t = document.createElement('textarea'); t.value = s; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t);
+                    const pageTitle = (item.title || document.title || 'Kirito_Video')
+                        .replace(/[\\/:*?"<>|#\r\n\t]/g, '_')
+                        .replace(/\s+/g, ' ')
+                        .trim()
+                        .substring(0, 70);
+
+                    // Try Local Companion Server (http://127.0.0.1:8765) first on desktop
+                    if (!isMobile) {
+                        const sent = await sendToLocalCompanion(s, pageTitle, window.location.href);
+                        if (sent) {
+                            showTempIcon(btnDl, SVGs.check, SVGs.dl);
+                            showToast('ส่งเข้า Local Engine (yt-dlp) แล้ว! กำลังโหลดลง Downloads', 'ok');
+                            return;
                         }
-                        showTempIcon(btnDl, SVGs.check, SVGs.dl);
-                        if (navigator.share) {
-                            navigator.share({
-                                title: 'Kirito Stream Download',
-                                text: 'เปิดด้วย Seal เพื่อเริ่มดาวน์โหลด',
-                                url: s
-                            }).catch(() => {});
-                        } else {
-                            alert('⚡ คัดลอกลิงก์สตรีมแล้ว!\n\nเปิดแอป Seal แล้วกดปุ่ม Download เพื่อเริ่มโหลดได้ทันทีครับ');
-                        }
-                    } else {
-                        const pageTitle = (item.title || document.title || 'Kirito_Video')
-                            .replace(/[\\/:*?"<>|#\r\n\t]/g, '_')
-                            .replace(/\s+/g, ' ')
-                            .trim()
-                            .substring(0, 70);
-                        const cmd = `yt-dlp "${s}" --referer "${window.location.href}" -f "bv*+ba/b" --merge-output-format mp4 -o "D:\\Downloads\\${pageTitle}_%(id)s.%(ext)s"`;
-                        try { navigator.clipboard.writeText(cmd); } catch(e){}
-                        const protoUrl = `kirito://download?url=${encodeURIComponent(s)}&title=${encodeURIComponent(pageTitle)}&referer=${encodeURIComponent(window.location.href)}`;
-                        window.location.href = protoUrl;
-                        showTempIcon(btnDl, SVGs.check, SVGs.dl);
                     }
-                    return;
+
+                    if (isM3U8Stream) {
+                        if (isMobile) {
+                            try { await navigator.clipboard.writeText(s); } catch(e){
+                                let t = document.createElement('textarea'); t.value = s; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t);
+                            }
+                            showTempIcon(btnDl, SVGs.check, SVGs.dl);
+                            if (navigator.share) {
+                                navigator.share({
+                                    title: 'Kirito Stream Download',
+                                    text: 'เปิดด้วย Seal เพื่อเริ่มดาวน์โหลด',
+                                    url: s
+                                }).catch(() => {});
+                            } else {
+                                alert('⚡ คัดลอกลิงก์สตรีมแล้ว!\n\nเปิดแอป Seal แล้วกดปุ่ม Download เพื่อเริ่มโหลดได้ทันทีครับ');
+                            }
+                        } else {
+                            const cmd = `yt-dlp "${s}" --referer "${window.location.href}" -f "bv*+ba/b" --merge-output-format mp4 -o "D:\\Downloads\\${pageTitle}_%(id)s.%(ext)s"`;
+                            try { navigator.clipboard.writeText(cmd); } catch(e){}
+                            const protoUrl = `kirito://download?url=${encodeURIComponent(s)}&title=${encodeURIComponent(pageTitle)}&referer=${encodeURIComponent(window.location.href)}`;
+                            window.location.href = protoUrl;
+                            showTempIcon(btnDl, SVGs.check, SVGs.dl);
+                        }
+                        return;
+                    }
+
+                    showToast('Local Engine ปิดอยู่ — เปิด เปิด_Local_Downloader.bat เพื่อโหลดคลิปตรงๆ ได้ครับ', 'warn');
+                    return window.open(s, '_blank');
                 }
-                if (s.startsWith('blob:') || mediaType === 'youtube' || mediaType === 'social_video') return window.open(s, '_blank'); 
+                if (s.startsWith('blob:')) return window.open(s, '_blank'); 
                 
                 let b = null;
                 if (isDataUrl) b = b64toBlob(s);

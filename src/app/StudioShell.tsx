@@ -39,6 +39,16 @@ const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
   pipeline: <Workflow size={18} />,
 };
 
+function formatTaskSeconds(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const remainder = safe % 60;
+  if (hours > 0) return `${hours} ชม. ${minutes} นาที`;
+  if (minutes > 0) return `${minutes} นาที ${remainder} วิ`;
+  return `${remainder} วิ`;
+}
+
 export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     activeModule,
@@ -377,7 +387,13 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
       {/* Global Task Queue Dock (Bottom Right) */}
       {tasks.length > 0 && (
         <div className="fixed bottom-16 md:bottom-4 right-4 z-50 w-80 space-y-2">
-          {tasks.map((task) => (
+          {tasks.map((task) => {
+            const elapsedSeconds = task.startedAt ? (Date.now() - task.startedAt) / 1000 : 0;
+            const remainingSeconds = task.progress > 0 && task.progress < 99
+              ? (elapsedSeconds * (100 - task.progress)) / task.progress
+              : undefined;
+            const showTaskTimer = task.module === 'media' && task.status === 'running' && !task.detail?.includes('ใช้เวลา');
+            return (
             <div key={task.id} className="studio-panel p-3 text-xs">
               <div className="flex items-center justify-between gap-2 mb-1.5">
                 <div className="flex items-center gap-2 font-medium truncate">
@@ -415,8 +431,17 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                   {task.detail}
                 </div>
               )}
+              {showTaskTimer && (
+                <div className="text-[10px] text-[var(--text-secondary)] mt-1">
+                  ใช้เวลา {formatTaskSeconds(elapsedSeconds)} •{' '}
+                  {remainingSeconds === undefined
+                    ? 'กำลังประเมินเวลาที่เหลือ'
+                    : `จะเสร็จในอีก ${formatTaskSeconds(remainingSeconds)}`}
+                </div>
+              )}
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

@@ -27,6 +27,7 @@ export interface TaskItem {
   module: ModuleId;
   progress: number;
   status: 'running' | 'done' | 'error';
+  startedAt?: number;
   detail?: string;
 }
 

@@ -201,7 +201,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const startTask = useCallback((title: string, module: ModuleId, detail?: string) => {
     const id = uid('task');
-    setTasks((prev) => [...prev, { id, title, module, progress: 0, status: 'running', detail }]);
+    setTasks((prev) => [...prev, { id, title, module, progress: 0, status: 'running', startedAt: Date.now(), detail }]);
     return id;
   }, []);
 

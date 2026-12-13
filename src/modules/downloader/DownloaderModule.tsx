@@ -224,6 +224,66 @@ export const DownloaderModule: React.FC = () => {
     }
     setScanning(true);
     try {
+      const isSocial = /(?:facebook\.com|fb\.com|fb\.watch|instagram\.com|tiktok\.com|youtube\.com|youtu\.be|x\.com|twitter\.com)/i.test(
+        target
+      );
+      const isDirectSocialVideo = /(?:instagram\.com\/(?:reel|tv)\/|facebook\.com\/(?:reel|watch|share\/[rv]\/|.*\/videos\/)|fb\.watch\/|tiktok\.com\/|youtube\.com\/(?:watch|shorts)|youtu\.be\/)/i.test(
+        target
+      );
+
+      // If it's a social URL, prefer Local Companion Engine (/scan or /download) over CORS proxies
+      if (isSocial) {
+        const online = compOnline || (await pollCompanion(true));
+        if (online) {
+          if (isDirectSocialVideo) {
+            await sendToCompanion(target);
+            return;
+          }
+          try {
+            const sr = await fetch(`${companionUrl.replace(/\/$/, '')}/scan`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: target }),
+              signal: AbortSignal.timeout(18000),
+            });
+            if (sr.ok) {
+              const sdata = await sr.json();
+              const foundItems: MediaItem[] = [
+                ...(sdata.videos || []).map((u: string) => ({
+                  id: uid('dl'),
+                  url: u,
+                  kind: 'video' as const,
+                  ext: 'mp4',
+                  selected: true,
+                })),
+                ...(sdata.images || []).map((u: string) => ({
+                  id: uid('dl'),
+                  url: u,
+                  kind: 'image' as const,
+                  ext: guessMediaKind(u)?.ext || 'jpg',
+                  selected: true,
+                })),
+              ];
+              if (foundItems.length > 0) {
+                setItems(foundItems);
+                notify(`แกะสื่อจากโพสต์ Social สำเร็จ (${foundItems.length} รายการ)`, 'success');
+                return;
+              }
+            }
+          } catch {
+            // fall through to companion download hint
+          }
+          notify('ไม่พบรูปสาธารณะในโพสต์นี้ — ลองกดปุ่ม "ส่งให้ yt-dlp" หรือใช้ Bookmarklet FULL บนหน้าเว็บแทนครับ', 'warning');
+          return;
+        } else {
+          notify(
+            'ลิงก์ Facebook / IG / TikTok / YouTube บล็อก CORS Proxy — กรุณาเปิด เปิด_Local_Downloader.bat แล้วกด "ส่งให้ yt-dlp" หรือสแกนใหม่ครับ',
+            'warning'
+          );
+          return;
+        }
+      }
+
       const proxies = [
         `https://api.allorigins.win/raw?url=${encodeURIComponent(target)}`,
         `https://corsproxy.io/?${encodeURIComponent(target)}`,

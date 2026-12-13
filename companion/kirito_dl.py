@@ -14,6 +14,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -38,7 +39,40 @@ UA = (
     "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
-YTDLP_EXE = os.environ.get("KIRITO_YTDLP") or shutil.which("yt-dlp") or "yt-dlp"
+def resolve_ytdlp_cmd() -> list[str]:
+    env_bin = os.environ.get("KIRITO_YTDLP", "").strip()
+    if env_bin and os.path.exists(env_bin):
+        return [env_bin]
+    found = shutil.which("yt-dlp")
+    if found:
+        return [found]
+    # Check next to current python executable (venv / Scripts)
+    py_dir = Path(sys.executable).resolve().parent
+    for name in ("yt-dlp.exe", "yt-dlp"):
+        cand = py_dir / name
+        if cand.exists():
+            return [str(cand)]
+    # Check local project venv and sibling project venvs
+    here = Path(__file__).resolve().parent
+    for cand in (
+        here.parent / ".venv" / "Scripts" / "yt-dlp.exe",
+        here / ".venv" / "Scripts" / "yt-dlp.exe",
+        Path(r"d:\MyProject\อ่านและเล่าเรื่อง\.venv\Scripts\yt-dlp.exe"),
+    ):
+        if cand.exists():
+            return [str(cand)]
+    # Fallback to python -m yt_dlp if installed as a module
+    try:
+        import importlib.util
+        if importlib.util.find_spec("yt_dlp") is not None:
+            return [sys.executable, "-m", "yt_dlp"]
+    except Exception:
+        pass
+    return ["yt-dlp"]
+
+
+YTDLP_CMD = resolve_ytdlp_cmd()
+YTDLP_EXE = " ".join(YTDLP_CMD)
 DOWNLOAD_DIR = os.environ.get("KIRITO_DOWNLOAD_DIR") or str(Path.home() / "Downloads")
 os.makedirs(DOWNLOAD_DIR, exist_ok=True)
 
@@ -157,11 +191,26 @@ def download_direct_file(url: str, referer: str = "", title: str = "") -> bool:
                     raise ValueError("Empty response")
                 parsed = urllib.parse.urlparse(url)
                 raw_name = os.path.basename(parsed.path) or f"file_{int(time.time())}.bin"
-                fname = sanitize_name(title) + os.path.splitext(raw_name)[1] if title else sanitize_name(raw_name)
+                ext = os.path.splitext(raw_name)[1].lower()
+                if not ext or len(ext) > 6:
+                    ctype = (resp.headers.get("Content-Type") or "").lower()
+                    if "png" in ctype:
+                        ext = ".png"
+                    elif "webp" in ctype:
+                        ext = ".webp"
+                    elif "gif" in ctype:
+                        ext = ".gif"
+                    elif "mp4" in ctype:
+                        ext = ".mp4"
+                    else:
+                        ext = ".jpg"
+                fname = sanitize_name(title) + ext if title else sanitize_name(raw_name)
+                if not os.path.splitext(fname)[1]:
+                    fname += ext
                 dest = os.path.join(DOWNLOAD_DIR, fname)
                 if os.path.exists(dest):
-                    stem, ext = os.path.splitext(fname)
-                    dest = os.path.join(DOWNLOAD_DIR, f"{stem}_{int(time.time())}{ext}")
+                    stem, fext = os.path.splitext(fname)
+                    dest = os.path.join(DOWNLOAD_DIR, f"{stem}_{int(time.time())}{fext}")
                 with open(dest, "wb") as f:
                     f.write(data)
                 _add_log(f"✓ โหลดตรงสำเร็จ: {os.path.basename(dest)} ({len(data)/1024:.1f} KB)")
@@ -174,11 +223,105 @@ def download_direct_file(url: str, referer: str = "", title: str = "") -> bool:
     return False
 
 
-def download_with_ytdlp(url: str, title: str = "", referer: str = "") -> bool:
-    name = sanitize_name(title) if title else f"kirito_{int(time.time())}"
-    out_tmpl = os.path.join(DOWNLOAD_DIR, f"{name}.%(ext)s")
-    cmd = [
-        YTDLP_EXE,
+def is_social_photo_post_url(url: str) -> bool:
+    low = url.lower()
+    if "facebook.com/share/p/" in low or "fb.com/share/p/" in low:
+        return True
+    if ("facebook.com/" in low or "m.facebook.com/" in low) and any(
+        p in low for p in ("/posts/", "/photo", "/photos/", "permalink.php", "story.php")
+    ):
+        return True
+    if "instagram.com/p/" in low:
+        return True
+    return False
+
+
+def extract_social_post_media(url: str) -> tuple[str, list[str], list[str]]:
+    """Fetch a social post page (e.g. Facebook /share/p/ or /posts/) and extract (title, image_urls, video_urls)."""
+    import html as html_lib
+
+    headers = {
+        "User-Agent": UA,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9,th;q=0.8",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+    }
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=18) as resp:
+        final_url = resp.geturl()
+        body = resp.read().decode("utf-8", errors="ignore")
+
+    def get_meta(prop: str) -> list[str]:
+        found = re.findall(r'property=["\']' + re.escape(prop) + r'["\'][^>]*content=["\']([^"\']+)["\']', body)
+        if not found:
+            found = re.findall(r'content=["\']([^"\']+)["\'][^>]*property=["\']' + re.escape(prop) + r'["\']', body)
+        return [html_lib.unescape(x).strip() for x in found if x.strip()]
+
+    titles = get_meta("og:title") or get_meta("twitter:title")
+    title = titles[0] if titles else ""
+
+    video_urls = [u for u in get_meta("og:video") + get_meta("og:video:secure_url") if u.startswith("http")]
+
+    img_urls: list[str] = []
+    seen_keys: set[str] = set()
+
+    def add_img(u: str):
+        if not u or not u.startswith("http"):
+            return
+        low = u.lower()
+        # Skip stickers, tiny icons, static fb UI sprites
+        if "/t39.1997-6/" in low or "static.xx.fbcdn.net" in low or "emoji.php" in low:
+            return
+        if re.search(r"[?&]stp=[^&]*(?:s50x50|p50x50|p100x100|p160x160|s160x160|p200x200)", low):
+            return
+        key = urllib.parse.urlparse(u).path.split("/")[-1]
+        if key not in seen_keys:
+            seen_keys.add(key)
+            img_urls.append(u)
+
+    # 1. Primary post image(s) from OpenGraph metadata (usually full-resolution 1440px+)
+    for u in get_meta("og:image") + get_meta("twitter:image"):
+        add_img(u)
+
+    # 2. Multi-photo album attachments (all_subattachments) in Facebook JSON payload
+    for sub in re.findall(r'"all_subattachments"\s*:\s*\{.{0,12000}?"nodes"\s*:\s*\[(.{0,25000}?)\]', body):
+        for m in re.finditer(r'"(?:photo_image|viewer_image|image)"\s*:\s*\{([^{}]*?"uri"\s*:\s*"https:\\/\\/scontent[^"]+"[^{}]*?)\}', sub):
+            blk = m.group(1)
+            um = re.search(r'"uri"\s*:\s*"(https:\\/\\/scontent[^"]+)"', blk)
+            if not um:
+                continue
+            u = um.group(1).replace("\\/", "/").replace("\\u0026", "&")
+            add_img(u)
+
+    return title or sanitize_name(urllib.parse.urlparse(final_url).netloc), img_urls, video_urls
+
+
+def download_social_post_media(url: str, title: str = "") -> bool:
+    _add_log(f"🔎 กำลังแกะสื่อจากโพสต์ Social: {url[:80]}")
+    try:
+        page_title, img_urls, video_urls = extract_social_post_media(url)
+        use_title = title or page_title or f"social_{int(time.time())}"
+        if video_urls and not img_urls:
+            return download_with_ytdlp(video_urls[0], use_title, url, allow_social_fallback=False)
+        if not img_urls:
+            _add_log("✗ ไม่พบรูปภาพสาธารณะในโพสต์นี้ (อาจเป็นโพสต์ส่วนตัวที่ต้องล็อกอิน)")
+            return False
+        _add_log(f"🖼 พบสื่อในโพสต์ {len(img_urls)} ภาพ — กำลังดาวน์โหลด...")
+        ok_count = 0
+        for idx, img_u in enumerate(img_urls, 1):
+            t = f"{use_title}_{idx:02d}" if len(img_urls) > 1 else use_title
+            if download_direct_file(img_u, referer=url, title=t):
+                ok_count += 1
+        return ok_count > 0
+    except Exception as e:
+        _add_log(f"✗ แกะโพสต์ Social ล้มเหลว: {e}")
+        return False
+
+
+def _run_ytdlp_once(url: str, out_tmpl: str, referer: str = "", browser_cookies: str = "") -> tuple[int, list[str]]:
+    cmd = list(YTDLP_CMD) + [
         url,
         "--newline",
         "--no-check-certificates",
@@ -191,34 +334,73 @@ def download_with_ytdlp(url: str, title: str = "", referer: str = "") -> bool:
         "-o",
         out_tmpl,
     ]
+    if browser_cookies:
+        cmd.extend(["--cookies-from-browser", browser_cookies])
+
+    errors: list[str] = []
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="ignore",
+        bufsize=1,
+    )
+    assert proc.stdout is not None
+    for raw_line in proc.stdout:
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("ERROR:"):
+            errors.append(line)
+        m = re.search(r"(\d+\.?\d*)%\s+of\s+~?\s*([\d.]+\w+)(?:\s+at\s+([\d.]+\w+/s))?", line)
+        if m:
+            pct = float(m.group(1))
+            spd = m.group(3) or ""
+            _set_state(pct=round(pct, 1), detail=f"yt-dlp {pct:.1f}% {spd}".strip())
+        elif "[Merger]" in line:
+            _set_state(pct=96.0, detail="กำลังรวมภาพและเสียงเป็น MP4...")
+    proc.wait()
+    return proc.returncode, errors
+
+
+def download_with_ytdlp(url: str, title: str = "", referer: str = "", allow_social_fallback: bool = True) -> bool:
+    # For Facebook/Instagram photo posts, try social photo extractor directly first if it's clearly a photo post
+    if allow_social_fallback and is_social_photo_post_url(url):
+        if download_social_post_media(url, title):
+            return True
+        _add_log("↪ ไม่พบรูปหลัก ลองส่งต่อให้ yt-dlp เผื่อเป็นโพสต์วิดีโอ...")
+
+    name = sanitize_name(title) if title else "%(title).70s_%(id)s"
+    out_tmpl = os.path.join(DOWNLOAD_DIR, f"{name}.%(ext)s")
     _add_log(f"▶ yt-dlp เริ่มโหลด: {url[:80]}")
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="ignore",
-            bufsize=1,
-        )
-        assert proc.stdout is not None
-        for raw_line in proc.stdout:
-            line = raw_line.strip()
-            if not line:
-                continue
-            m = re.search(r"(\d+\.?\d*)%\s+of\s+~?\s*([\d.]+\w+)(?:\s+at\s+([\d.]+\w+/s))?", line)
-            if m:
-                pct = float(m.group(1))
-                spd = m.group(3) or ""
-                _set_state(pct=round(pct, 1), detail=f"yt-dlp {pct:.1f}% {spd}".strip())
-            elif "[Merger]" in line:
-                _set_state(pct=96.0, detail="กำลังรวมภาพและเสียงเป็น MP4...")
-        proc.wait()
-        if proc.returncode == 0:
+        rc, errors = _run_ytdlp_once(url, out_tmpl, referer=referer)
+        if rc == 0:
             _add_log("✓ yt-dlp ดาวน์โหลดเสร็จสมบูรณ์!")
             return True
-        _add_log(f"✗ yt-dlp ไม่สำเร็จ (exit={proc.returncode})")
+
+        err_text = " | ".join(errors[-2:]) if errors else f"exit={rc}"
+        low_err = err_text.lower()
+
+        # Retry with browser cookies if auth/login/rate-limit is detected
+        if any(k in low_err for k in ("login", "cookies", "sign in", "rate-limit", "private", "403", "401")):
+            for browser in ("edge", "chrome"):
+                _add_log(f"🔐 ลองโหลดใหม่ด้วยคุกกี้จาก {browser.upper()}...")
+                rc2, errors2 = _run_ytdlp_once(url, out_tmpl, referer=referer, browser_cookies=browser)
+                if rc2 == 0:
+                    _add_log(f"✓ yt-dlp สำเร็จ (ใช้คุกกี้ {browser.upper()})!")
+                    return True
+                if errors2:
+                    err_text = errors2[-1]
+
+        _add_log(f"✗ yt-dlp ไม่สำเร็จ: {err_text[:180]}")
+
+        # Last-resort fallback for social URLs that turned out to be photo posts
+        if allow_social_fallback and any(d in url.lower() for d in ("facebook.com", "fb.com", "instagram.com")):
+            _add_log("↪ ลองแกะเป็นโพสต์รูปภาพ Social แทน...")
+            return download_social_post_media(url, title)
         return False
     except FileNotFoundError:
         _add_log("✗ ไม่พบ yt-dlp ในเครื่อง (ติดตั้งด้วย pip install yt-dlp)")
@@ -284,17 +466,130 @@ def process_batch(urls: list[str], title: str = "", referer: str = ""):
     )
 
 
+# ==========================================
+# 3. Office -> PDF via locally installed Microsoft Office (COM)
+# ==========================================
+OFFICE_LOCK = threading.Lock()
+OFFICE_MAX_BYTES = 300 * 1024 * 1024
+OFFICE_EXTS = {
+    ".pptx": "powerpoint", ".ppt": "powerpoint",
+    ".docx": "word", ".doc": "word",
+    ".xlsx": "excel", ".xls": "excel",
+}
+
+# Paths are passed through environment variables so no quoting/escaping issues.
+# The app is only quit when this script started it (no other documents open),
+# so a PowerPoint/Word/Excel window the user already has open is never closed.
+OFFICE_PS = {
+    "powerpoint": r"""
+$ErrorActionPreference = 'Stop'
+$wasRunning = [bool](Get-Process POWERPNT -ErrorAction SilentlyContinue)
+$app = New-Object -ComObject PowerPoint.Application
+try {
+  $p = $app.Presentations.Open($env:KIRITO_IN, -1, 0, 0)
+  try { $p.SaveAs($env:KIRITO_OUT, 32) } finally { $p.Close() }
+} finally {
+  if (-not $wasRunning -and $app.Presentations.Count -eq 0) { $app.Quit() }
+  [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+}
+""",
+    "word": r"""
+$ErrorActionPreference = 'Stop'
+$wasRunning = [bool](Get-Process WINWORD -ErrorAction SilentlyContinue)
+$app = New-Object -ComObject Word.Application
+$app.DisplayAlerts = 0
+try {
+  $d = $app.Documents.Open($env:KIRITO_IN, $false, $true, $false)
+  try { $d.ExportAsFixedFormat($env:KIRITO_OUT, 17) } finally { $d.Close(0) }
+} finally {
+  if (-not $wasRunning -and $app.Documents.Count -eq 0) { $app.Quit(0) }
+  [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+}
+""",
+    "excel": r"""
+$ErrorActionPreference = 'Stop'
+$wasRunning = [bool](Get-Process EXCEL -ErrorAction SilentlyContinue)
+$app = New-Object -ComObject Excel.Application
+$app.DisplayAlerts = $false
+try {
+  $wb = $app.Workbooks.Open($env:KIRITO_IN, 0, $true)
+  try { $wb.ExportAsFixedFormat(0, $env:KIRITO_OUT) } finally { $wb.Close($false) }
+} finally {
+  if (-not $wasRunning -and $app.Workbooks.Count -eq 0) { $app.Quit() }
+  [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($app)
+}
+""",
+}
+
+
+def office_available() -> bool:
+    if os.name != "nt":
+        return False
+    roots = [os.environ.get("ProgramFiles", r"C:\Program Files"), os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")]
+    for root in roots:
+        for sub in (r"Microsoft Office\root\Office16", r"Microsoft Office\Office16", r"Microsoft Office\root\Office15"):
+            if os.path.exists(os.path.join(root, sub, "POWERPNT.EXE")) or os.path.exists(os.path.join(root, sub, "WINWORD.EXE")):
+                return True
+    return False
+
+
+OFFICE_OK = office_available()
+
+
+def convert_office_to_pdf(data: bytes, filename: str) -> bytes:
+    ext = os.path.splitext(filename)[1].lower()
+    app = OFFICE_EXTS.get(ext)
+    if not app:
+        raise ValueError(f"ไม่รองรับสกุล {ext or '(ไม่มีนามสกุล)'}")
+    if not OFFICE_OK:
+        raise RuntimeError("ไม่พบ Microsoft Office ในเครื่อง")
+    with tempfile.TemporaryDirectory(prefix="kirito_office_") as tmp:
+        src = os.path.join(tmp, f"input{ext}")
+        out = os.path.join(tmp, "output.pdf")
+        with open(src, "wb") as f:
+            f.write(data)
+        env = dict(os.environ, KIRITO_IN=src, KIRITO_OUT=out)
+        with OFFICE_LOCK:  # Office COM is not safe to drive concurrently
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", OFFICE_PS[app]],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="ignore",
+                timeout=300,
+            )
+        if proc.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+            err = (proc.stderr or proc.stdout or "").strip().splitlines()
+            raise RuntimeError(err[0][:200] if err else f"Office export ล้มเหลว (exit={proc.returncode})")
+        with open(out, "rb") as f:
+            return f.read()
+
+
 class CompanionHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass  # Keep terminal clean
+
+    def _cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        # Chrome Private Network Access: allow the hosted (HTTPS) site to reach localhost
+        self.send_header("Access-Control-Allow-Private-Network", "true")
 
     def _send(self, code: int, payload: dict):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self._cors()
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_bytes(self, code: int, body: bytes, content_type: str):
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self._cors()
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -304,7 +599,7 @@ class CompanionHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/health"):
-            self._send(200, {"ok": True, "version": "10.5", "ytdlp": YTDLP_EXE, "download_dir": DOWNLOAD_DIR})
+            self._send(200, {"ok": True, "version": "10.6", "ytdlp": YTDLP_EXE, "download_dir": DOWNLOAD_DIR, "office": OFFICE_OK})
         elif self.path.startswith("/status"):
             with STATE_LOCK:
                 snap = dict(JOB_STATE)
@@ -314,10 +609,42 @@ class CompanionHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
+        if self.path.startswith("/office/to-pdf"):
+            if length <= 0 or length > OFFICE_MAX_BYTES:
+                self.rfile.read(max(0, min(length, OFFICE_MAX_BYTES)))
+                self._send(413 if length > 0 else 400, {"ok": False, "error": "ขนาดไฟล์ไม่ถูกต้อง"})
+                return
+            data = self.rfile.read(length)
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            name = os.path.basename(query.get("name", ["document.pptx"])[0])
+            try:
+                _add_log(f"▶ Office → PDF: {name} ({len(data)/1024/1024:.2f} MB)")
+                pdf = convert_office_to_pdf(data, name)
+                _add_log(f"✓ Office → PDF สำเร็จ: {name} ({len(pdf)/1024/1024:.2f} MB)")
+                self._send_bytes(200, pdf, "application/pdf")
+            except subprocess.TimeoutExpired:
+                _add_log(f"✗ Office → PDF หมดเวลา: {name}")
+                self._send(504, {"ok": False, "error": "Office ใช้เวลานานเกินไป (เกิน 5 นาที)"})
+            except Exception as e:
+                _add_log(f"✗ Office → PDF ล้มเหลว: {e}")
+                self._send(500, {"ok": False, "error": str(e)})
+            return
         raw = self.rfile.read(length).decode("utf-8", errors="ignore")
         if self.path == "/clear":
             _set_state(logs=[], completed=0, failed=0, total=0, pct=0.0, detail="ล้างประวัติแล้ว")
             self._send(200, {"ok": True})
+            return
+        if self.path == "/scan":
+            try:
+                data = json.loads(raw)
+                target = str(data.get("url", "")).strip()
+                if not target.startswith(("http://", "https://")):
+                    self._send(400, {"ok": False, "error": "Missing valid url"})
+                    return
+                title, imgs, vids = extract_social_post_media(target)
+                self._send(200, {"ok": True, "title": title, "images": imgs, "videos": vids})
+            except Exception as e:
+                self._send(500, {"ok": False, "error": str(e)})
             return
         if self.path == "/download":
             try:
@@ -343,6 +670,7 @@ def run_server(port: int = 8765):
     print(f"  Listening : http://127.0.0.1:{port}")
     print(f"  yt-dlp    : {YTDLP_EXE}")
     print(f"  Downloads : {DOWNLOAD_DIR}")
+    print(f"  Office    : {'พร้อม (แปลง Office → PDF ได้)' if OFFICE_OK else 'ไม่พบ Microsoft Office'}")
     print(f"  Press Ctrl+C to stop.\n")
     try:
         srv.serve_forever()
