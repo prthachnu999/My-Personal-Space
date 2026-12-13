@@ -675,9 +675,9 @@ export const DownloaderModule: React.FC = () => {
 
   const bookmarkletLiteCode = useMemo(
     () =>
-      `javascript:${encodeURIComponent(
-        `(function(){var href=location.href;if(/(?:facebook\\.com\\/(?:.*\\/videos\\/|reels?\\/|watch|share\\/|posts\\/)|fb\\.watch\\/|instagram\\.com\\/(?:reels?|p|tv)\\/|tiktok\\.com\\/|(?:x\\.com|twitter\\.com)\\/[^/]+\\/status\\/\\d+|youtube\\.com\\/(?:watch|shorts|live)|youtu\\.be\\/)/i.test(href)){var pt=(document.title||'').trim();var og=document.querySelector('meta[property="og:image"]');var thumb=og?og.content:'';var p=new URLSearchParams({autodl:href,title:pt,thumb:thumb});window.open('${baseFolder}?'+p.toString()+'#downloader','_blank');return;}var f=new Set();function a(u){if(!u||typeof u!=='string')return;if(u.startsWith('data:image/svg+xml'))return;if(u.startsWith('data:')&&!u.startsWith('data:image/'))return;if(u.startsWith('//'))u='https:'+u;else if(u.startsWith('/'))u=location.origin+u;else if(!u.startsWith('http')&&!u.startsWith('blob:'))try{u=new URL(u,location.href).href;}catch(e){return;}var e=u.split(/[?#]/)[0].split('.').pop().toLowerCase();if(['jpg','jpeg','png','webp','gif','svg','mp4','webm','mov','mp3','wav','m4a','m3u8'].includes(e)||u.startsWith('data:image/'))f.add(u);}document.querySelectorAll('img,video,audio,source').forEach(function(el){a(el.currentSrc||el.src||el.getAttribute('data-src')||el.getAttribute('data-original')||el.poster);});document.querySelectorAll('*').forEach(function(el){var bg=getComputedStyle(el).backgroundImage;if(bg&&bg.startsWith('url(')){var m=bg.match(/url\\(['"]?([^'"]+)['"]?\\)/);if(m)a(m[1]);}});var r=/(https?:)?\\/\\/[^\\s"'<>;&\\\\]+\\.(jpg|jpeg|png|gif|webp|svg|mp4|webm|mp3|wav|m4a|m3u8)/gi,m,h=document.documentElement.innerHTML;while((m=r.exec(h))!==null)a(m[0]);if(f.size===0){alert('ไม่พบมีเดียบนหน้านี้ครับ');return;}var l=Array.from(f).join('\\n');var pt=(document.title||'').trim();var og=document.querySelector('meta[property="og:image"]');var thumb=og?og.content:'';try{navigator.clipboard.writeText(l);}catch(e){}var w=window.open('${targetDlUrl}','_blank');if(w){var n=0,iv=setInterval(function(){w.postMessage({type:'kirito_data',data:l,pageTitle:pt,pageThumb:thumb},'*');if(++n>30)clearInterval(iv);},500);window.addEventListener('message',function(ev){if(ev.data==='kirito_received')clearInterval(iv);});}else{alert('คัดลอก '+f.size+' ลิงก์เข้า Clipboard แล้ว! นำไปวางในแท็บ Manual Code ได้เลย');}})();`
-      )}`,
+      `javascript:${encodeURI(
+        `(function(){var href=location.href;if(/(?:facebook\\.com\\/(?:.*\\/videos\\/|reels?\\/|watch|share\\/|posts\\/)|fb\\.watch\\/|instagram\\.com\\/(?:reels?|p|tv)\\/|tiktok\\.com\\/|(?:x\\.com|twitter\\.com)\\/[^/]+\\/status\\/\\d+|youtube\\.com\\/(?:watch|shorts|live)|youtu\\.be\\/)/i.test(href)){var pt=(document.title||'').trim();var og=document.querySelector('meta[property="og:image"]');var thumb=og?og.content:'';var p=new URLSearchParams({autodl:href,title:pt,thumb:thumb});window.open('${baseFolder}?'+p.toString()+'#downloader','_blank');return;}var f=new Set();function a(u){if(!u||typeof u!=='string')return;if(u.startsWith('data:image/svg+xml'))return;if(u.startsWith('data:')&&!u.startsWith('data:image/'))return;if(u.startsWith('//'))u='https:'+u;else if(u.startsWith('/'))u=location.origin+u;else if(!u.startsWith('http')&&!u.startsWith('blob:'))try{u=new URL(u,location.href).href;}catch(e){return;}var e=u.split(/[?#]/)[0].split('.').pop().toLowerCase();if(['jpg','jpeg','png','webp','gif','svg','mp4','webm','mov','mp3','wav','m4a','m3u8'].includes(e)||u.includes('.m3u8')||u.startsWith('data:image/'))f.add(u);}try{performance.getEntriesByType('resource').forEach(function(r){if(r.name&&(r.name.includes('.m3u8')||r.name.includes('/hls/')))a(r.name);});}catch(e){}document.querySelectorAll('img,video,audio,source').forEach(function(el){a(el.currentSrc||el.src||el.getAttribute('data-src')||el.getAttribute('data-original')||el.poster);});document.querySelectorAll('*').forEach(function(el){var bg=getComputedStyle(el).backgroundImage;if(bg&&bg.startsWith('url(')){var m=bg.match(/url\\(['"]?([^'"]+)['"]?\\)/);if(m)a(m[1]);}});var r=/(https?:)?\\/\\/[^\\s"'<>;&\\\\]+\\.(jpg|jpeg|png|gif|webp|svg|mp4|webm|mp3|wav|m4a|m3u8)/gi,m,h=document.documentElement.innerHTML;while((m=r.exec(h))!==null)a(m[0]);if(f.size===0){alert('ไม่พบมีเดียบนหน้านี้ครับ');return;}var l=Array.from(f).join('\\n');var pt=(document.title||'').trim();var og=document.querySelector('meta[property="og:image"]');var thumb=og?og.content:'';try{navigator.clipboard.writeText(l);}catch(e){}var w=window.open('${targetDlUrl}','_blank');if(w){var n=0,iv=setInterval(function(){w.postMessage({type:'kirito_data',data:l,pageTitle:pt,pageThumb:thumb},'*');if(++n>30)clearInterval(iv);},500);window.addEventListener('message',function(ev){if(ev.data==='kirito_received')clearInterval(iv);});}else{alert('คัดลอก '+f.size+' ลิงก์เข้า Clipboard แล้ว! นำไปวางในแท็บ Manual Code ได้เลย');}})();`
+      ).replace(/#/g, '%23')}`,
     [baseFolder, targetDlUrl]
   );
 
@@ -848,9 +848,14 @@ export const DownloaderModule: React.FC = () => {
         {tab === 'bookmarklet' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="studio-elevated p-4 space-y-2.5">
-              <div className="text-sm font-semibold text-cyan-400">Kirito Pull (LITE)</div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-sm font-semibold text-cyan-400">Kirito Pull (LITE)</div>
+                <span className="text-[10px] font-mono-code px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                  มือถือ + คอม • ไม่ติด CSP
+                </span>
+              </div>
               <p className="text-xs text-[var(--text-secondary)]">
-                สแกนสื่อบนหน้าเว็บแล้วส่งลิงก์กลับมาเปิดในหน้านี้โดยอัตโนมัติ (เหมาะสำหรับดึงลิงก์รวม)
+                สแกนสื่อ + คลิป HLS (.m3u8) + FB/IG/TikTok/X ส่งกลับมาเปิดโหลดในหน้านี้โดยอัตโนมัติ (รองรับทั้งลากวางและคัดลอกลงมือถือ)
               </p>
               <div className="flex flex-wrap gap-2">
                 <a
@@ -881,12 +886,12 @@ export const DownloaderModule: React.FC = () => {
                 <div className="text-sm font-semibold text-red-400">Kirito Pull (FULL Overlay)</div>
                 {standaloneReady && (
                   <span className="text-[10px] font-mono-code px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                    Standalone • รองรับ FB/IG
+                    คอม (Standalone • ไม่ติด CSP)
                   </span>
                 )}
               </div>
               <p className="text-xs text-[var(--text-secondary)]">
-                ฝังโค้ด <code className="font-mono-code">kiritopull.js</code> แบบ Standalone ไม่ติด CSP รันแกลเลอรีครอบบน Facebook / IG / Pinterest ได้เลย
+                ฝังโค้ด <code className="font-mono-code">kiritopull.min.js</code> แบบ Standalone รันแกลเลอรีครอบบนหน้าเว็บได้เลย (รองรับทั้งลากวางและคัดลอกบนคอม • สำหรับมือถือแนะนำใช้ LITE เพราะ Chrome มือถือจำกัดความยาว URL บุ๊กมาร์ก)
               </p>
               <div className="flex flex-wrap gap-2">
                 <a
