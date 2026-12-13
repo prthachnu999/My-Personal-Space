@@ -145,10 +145,78 @@
                          document.querySelector('meta[name="twitter:image"]')?.content ||
                          document.querySelector('link[rel="image_src"]')?.href;
 
-    // Include current page itself if it's a Social Video/Post (IG Reel, FB Video/Share, YouTube, TikTok)
+    // Helper: Extract real HD MP4 + real thumbnail directly from Facebook page HTML (same-origin, CSP-safe!)
+    const isFbPage = /(?:^|\.)facebook\.com$/i.test(location.hostname);
+    const fbTargetId = isFbPage ? (
+        location.href.match(/\/(?:reel|videos)\/(\d+)/i)?.[1] ||
+        location.href.match(/[?&]v=(\d+)/i)?.[1] ||
+        null
+    ) : null;
+    const unescFb = (u) => (u || '')
+        .replace(/\\u0026/gi, '&').replace(/\\u002F/gi, '/').replace(/\\u0025/gi, '%')
+        .replace(/\\u003D/gi, '=').replace(/\\\//g, '/').replace(/&amp;/gi, '&').trim();
+    const extractFbDirectVideo = (rawHtml, targetId) => {
+        if (!rawHtml) return null;
+        const vidPats = [
+            /"browser_native_hd_url"\s*:\s*"(https:[^"]+)"/,
+            /"playable_url_quality_hd"\s*:\s*"(https:[^"]+)"/,
+            /"browser_native_sd_url"\s*:\s*"(https:[^"]+)"/,
+            /"playable_url"\s*:\s*"(https:[^"]+)"/
+        ];
+        const thumbPat = /"preferred_thumbnail"\s*:\s*\{\s*"image"\s*:\s*\{\s*"uri"\s*:\s*"(https:[^"]+)"/;
+        const findInSlice = (sl) => {
+            for (const p of vidPats) {
+                const m = sl.match(p);
+                if (m && m[1]) {
+                    const vUrl = unescFb(m[1]);
+                    const tm = sl.match(thumbPat);
+                    const tUrl = tm && tm[1] ? unescFb(tm[1]) : null;
+                    if (vUrl.startsWith('http')) return { videoUrl: vUrl, thumb: tUrl };
+                }
+            }
+            return null;
+        };
+        if (targetId) {
+            let idx = 0;
+            const needle = `"${targetId}"`;
+            while ((idx = rawHtml.indexOf(needle, idx)) !== -1) {
+                const sl = rawHtml.slice(Math.max(0, idx - 2500), Math.min(rawHtml.length, idx + 18000));
+                const hit = findInSlice(sl);
+                if (hit) return hit;
+                idx += needle.length;
+            }
+        }
+        return findInSlice(rawHtml);
+    };
+    const capturePlayingVideoFrame = () => {
+        try {
+            const vids = Array.from(document.querySelectorAll('video')).filter(v => v.videoWidth > 0 && v.videoHeight > 0);
+            const v = vids.find(x => !x.paused) || vids[0];
+            if (!v) return null;
+            const c = document.createElement('canvas');
+            c.width = Math.min(v.videoWidth, 480);
+            c.height = Math.round(c.width * (v.videoHeight / v.videoWidth));
+            c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+            return c.toDataURL('image/jpeg', 0.82);
+        } catch(e) { return null; }
+    };
+
+    const rawDocHtml = document.documentElement.innerHTML;
+    let fbDirectFound = false;
     const currentPageType = guessType(window.location.href);
-    if (currentPageType === 'youtube' || currentPageType === 'social_video') {
-        addMedia(window.location.href, currentPageType, pageOgImage, document.title || 'Current Page', true);
+    if (isFbPage && (currentPageType === 'social_video' || fbTargetId)) {
+        const fbHit = extractFbDirectVideo(rawDocHtml, fbTargetId);
+        if (fbHit && fbHit.videoUrl) {
+            const fbThumb = fbHit.thumb || pageOgImage || capturePlayingVideoFrame();
+            addMedia(fbHit.videoUrl, 'video', fbThumb, document.title || 'Facebook_Video', true);
+            fbDirectFound = true;
+        }
+    }
+
+    // Include current page itself if it's a Social Video/Post (and we haven't already extracted its direct MP4)
+    if (!fbDirectFound && (currentPageType === 'youtube' || currentPageType === 'social_video')) {
+        const fallbackThumb = pageOgImage || (isFbPage ? capturePlayingVideoFrame() : null);
+        addMedia(window.location.href, currentPageType, fallbackThumb, document.title || 'Current Page', true);
     }
 
     // Detect stacked/layered image pairs on the page (DOM img-on-img, img-on-bgImage, and URL pair matching)
@@ -246,6 +314,10 @@
             if(h) {
                 let type = guessType(h.toLowerCase());
                 if (type === 'youtube' || type === 'social_video') {
+                    // On Facebook video/reel pages, skip nav bar, notifications, and sidebar links without thumbnails
+                    if (isFbPage && (e.closest('[role="banner"], [role="navigation"], [role="dialog"], [role="menu"]') || !e.querySelector('img'))) {
+                        return;
+                    }
                     let img = e.querySelector('img');
                     let thumb = img ? img.src : null;
                     let title = e.innerText.trim().split('\n')[0] || null;
@@ -261,7 +333,7 @@
         if(m) addMedia(m[1], 'image'); 
     });
     
-    const htmlCode = document.documentElement.innerHTML;
+    const htmlCode = rawDocHtml;
     const urlRegex = /(?:https?:|\\\/\\\/|\/\/)[^\s"'<>;&\\]+\.(?:jpg|jpeg|png|gif|webp|svg|ico|mp4|webm|ogg|mov|m4v|mp3|wav|m4a|m3u8)(?:\?[^\s"'<>\\]*)?/gi;
     let match;
     while ((match = urlRegex.exec(htmlCode)) !== null) { addMedia(match[0]); }
@@ -1590,7 +1662,10 @@
             btnDl.title = isM3U8Stream ? 'ดาวน์โหลดสตรีม HLS ทันที (8 เธรด)' : 'ดาวน์โหลด'; 
             btnDl.innerHTML = SVGs.dl;
             btnDl.onclick = async () => {
-                if (isM3U8Stream || mediaType === 'youtube' || mediaType === 'social_video') {
+                const liveUrl = checkbox.getAttribute('data-url') || s;
+                const liveType = card.getAttribute('data-type') || mediaType;
+                const liveIsM3U8 = liveUrl.includes('.m3u8') || liveUrl.includes('/hls/');
+                if (liveIsM3U8 || liveType === 'youtube' || liveType === 'social_video') {
                     const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
                     const pageTitle = (item.title || document.title || 'Kirito_Video')
                         .replace(/[\\/:*?"<>|#\r\n\t]/g, '_')
@@ -1600,7 +1675,7 @@
 
                     // Try Local Companion Server (http://127.0.0.1:8765) first on desktop
                     if (!isMobile) {
-                        const sent = await sendToLocalCompanion(s, pageTitle, window.location.href);
+                        const sent = await sendToLocalCompanion(liveUrl, pageTitle, window.location.href);
                         if (sent) {
                             showTempIcon(btnDl, SVGs.check, SVGs.dl);
                             showToast('ส่งเข้า Local Engine (yt-dlp) แล้ว! กำลังโหลดลง Downloads', 'ok');
@@ -1608,22 +1683,22 @@
                         }
                     }
 
-                    if (isM3U8Stream) {
+                    if (liveIsM3U8) {
                         // Download HLS (.m3u8) directly from this overlay (8 threads + Disk Streaming) without leaving the page!
-                        const handled = await downloadHlsInOverlay(s, pageTitle, btnDl);
+                        const handled = await downloadHlsInOverlay(liveUrl, pageTitle, btnDl);
                         if (handled) return;
                         // Only if site CSP blocks both direct & Cloud Proxy, fall back to opening My Personal Space
-                        try { await navigator.clipboard.writeText(s); } catch(e){}
-                        const webParams = new URLSearchParams({ autodl: s, title: pageTitle || '', thumb: item.thumb || pageOgImage || '' });
+                        try { await navigator.clipboard.writeText(liveUrl); } catch(e){}
+                        const webParams = new URLSearchParams({ autodl: liveUrl, title: pageTitle || '', thumb: item.thumb || pageOgImage || '' });
                         window.open(`https://prthachnu999.github.io/My-Personal-Space/?${webParams.toString()}#downloader`, '_blank');
                         showToast('เว็บนี้ติด CSP — เปิดโหลดต่อใน My Personal Space ให้แล้วครับ', 'warn');
                         return;
                     }
 
-                    if (mediaType === 'youtube' || mediaType === 'social_video') {
-                        try { await navigator.clipboard.writeText(s); } catch(e){}
+                    if (liveType === 'youtube' || liveType === 'social_video') {
+                        try { await navigator.clipboard.writeText(liveUrl); } catch(e){}
                         const webParams = new URLSearchParams({
-                            autodl: s,
+                            autodl: liveUrl,
                             title: pageTitle || '',
                             thumb: item.thumb || pageOgImage || ''
                         });
@@ -1634,33 +1709,34 @@
                         return;
                     }
                 }
-                if (s.startsWith('blob:')) return window.open(s, '_blank'); 
+                if (liveUrl.startsWith('blob:')) return window.open(liveUrl, '_blank'); 
                 
                 let b = null;
-                if (isDataUrl) b = b64toBlob(s);
-                else b = await fetchMediaOrMerged(s);
+                if (isDataUrl) b = b64toBlob(liveUrl);
+                else b = await fetchMediaOrMerged(liveUrl);
 
                 if(b) {
                     let u2 = URL.createObjectURL(b);
                     let a2 = document.createElement('a'); a2.href = u2; 
                     let e = 'jpg';
                     if (!isDataUrl) {
-                        e = s.split('.').pop().split('?')[0].toLowerCase();
-                        if(e.length > 4) e = mediaType === 'video' ? 'mp4' : (mediaType === 'audio' ? 'mp3' : 'jpg');
+                        e = liveUrl.split('.').pop().split('?')[0].toLowerCase();
+                        if(e.length > 4) e = liveType === 'video' ? 'mp4' : (liveType === 'audio' ? 'mp3' : 'jpg');
                     } else {
-                        e = s.substring(11, s.indexOf(';')).replace('jpeg', 'jpg');
+                        e = liveUrl.substring(11, liveUrl.indexOf(';')).replace('jpeg', 'jpg');
                     }
                     a2.download = `KIRITO_MEDIA_${Date.now()}.${e}`;
                     a2.click(); 
                     setTimeout(()=>URL.revokeObjectURL(u2), 1000);
                     showTempIcon(btnDl, SVGs.check, SVGs.dl);
-                } else window.open(s, '_blank');
+                } else window.open(liveUrl, '_blank');
             };
 
             let btnCopyLink = document.createElement('button');
             btnCopyLink.className = 'btn-icon btn-copy-link'; btnCopyLink.title = 'คัดลอกลิงก์'; btnCopyLink.innerHTML = SVGs.link;
             btnCopyLink.onclick = () => {
-                let copyTextData = isDataUrl ? "ภาพแบบ Base64 (ไม่สามารถก๊อปเป็นลิงก์ได้)" : s;
+                const liveCopyUrl = checkbox.getAttribute('data-url') || s;
+                let copyTextData = isDataUrl ? "ภาพแบบ Base64 (ไม่สามารถก๊อปเป็นลิงก์ได้)" : liveCopyUrl;
                 navigator.clipboard.writeText(copyTextData).then(() => showTempIcon(btnCopyLink, SVGs.check, SVGs.link))
                 .catch(()=>{
                     let t = document.createElement('textarea'); t.value = copyTextData; document.body.appendChild(t); t.select(); document.execCommand('copy'); document.body.removeChild(t);
@@ -1704,6 +1780,52 @@
 
             applyVisualFilters(); 
             }, 300);
+
+            // Same-origin Facebook SPA upgrade: if Reel/Video was opened via SPA without reload,
+            // fetch(location.href) (allowed by FB CSP) to upgrade the card to real HD MP4 + thumbnail in-place!
+            if (isFbPage && !fbDirectFound && (currentPageType === 'social_video' || fbTargetId)) {
+                fetch(location.href, { credentials: 'include' })
+                    .then(r => r.text())
+                    .then(txt => {
+                        const hit = extractFbDirectVideo(txt, fbTargetId);
+                        if (!hit || !hit.videoUrl) return;
+                        const mainCard = shadow.querySelector('.media-card[data-type="social_video"]');
+                        if (!mainCard) return;
+                        const chk = mainCard.querySelector('.chk-select');
+                        const badge = mainCard.querySelector('.type-badge');
+                        const container = mainCard.querySelector('.media-container');
+                        const dimEl = mainCard.querySelector('.dimensions');
+                        const oldUrl = chk ? chk.getAttribute('data-url') : '';
+                        mainCard.setAttribute('data-type', 'video');
+                        if (chk) {
+                            chk.setAttribute('data-url', hit.videoUrl);
+                            chk.setAttribute('data-type', 'video');
+                        }
+                        if (badge) {
+                            badge.innerText = '⭐ MAIN • MP4';
+                            badge.style.background = '#e11d48';
+                        }
+                        if (dimEl) dimEl.innerText = 'HD MP4';
+                        const mObj = mediaArray.find(m => m.url === oldUrl);
+                        if (mObj) {
+                            mObj.url = hit.videoUrl;
+                            mObj.type = 'video';
+                            if (hit.thumb) mObj.thumb = hit.thumb;
+                        }
+                        if (container && hit.thumb) {
+                            let existingImg = container.querySelector('img');
+                            if (!existingImg) {
+                                existingImg = document.createElement('img');
+                                existingImg.style.cssText = 'width:100%;height:100%;object-fit:cover;opacity:0.88;';
+                                container.insertBefore(existingImg, container.firstChild);
+                            }
+                            existingImg.src = hit.thumb;
+                        }
+                        applyVisualFilters();
+                        showToast('ดึงไฟล์ MP4 ความชัดสูงจาก Facebook สำเร็จ — กดดูและโหลดในหน้านี้ได้เลย!', 'ok');
+                    })
+                    .catch(() => {});
+            }
         }
     }
     
