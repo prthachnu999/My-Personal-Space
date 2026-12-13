@@ -199,31 +199,66 @@ async function extractTikTok(url) {
   return { platform: 'tiktok', title, finalUrl: url, items: dedupeItems(items) };
 }
 
+const AD_BLACKLIST_RE =
+  /(?:doubleclick|googlesyndication|googleads|adnxs|adsterra|exoclick|juicyads|trafficjunky|popads|propeller|tsyndicate|darkadv|betup|bet168|creativecdn|adform|statcounter|histats|gravatar\.com|facebook\.com\/tr|\/ads?\/|\/banners?\/|\/logo[._-]|favicon)/i;
+
+const FILE_EXTS = ['pdf', 'zip', 'rar', '7z', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'apk', 'txt', 'csv'];
+
 async function extractGeneral(url) {
   const { html, finalUrl } = await fetchHtml(url);
   const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
   const title = titleMatch ? unescapeStr(titleMatch[1]) : new URL(finalUrl).hostname;
   const items = [];
 
-  for (const v of getMetaValues(html, 'og:video')) {
-    items.push({ url: v, kind: 'video', ext: 'mp4', title });
-  }
-  for (const img of getMetaValues(html, 'og:image')) {
-    items.push({ url: img, kind: 'image', ext: 'jpg', title });
+  const pushCandidate = (rawUrl, forcedKind = null) => {
+    if (!rawUrl || rawUrl.startsWith('data:') || rawUrl.startsWith('javascript:') || rawUrl.startsWith('#')) return;
+    let u = unescapeStr(rawUrl);
+    try {
+      if (u.startsWith('//')) u = 'https:' + u;
+      else if (!u.startsWith('http://') && !u.startsWith('https://')) u = new URL(u, finalUrl).href;
+    } catch {
+      return;
+    }
+    if (!u.startsWith('http') || AD_BLACKLIST_RE.test(u)) return;
+    const ext = u.split('?')[0].split('#')[0].split('.').pop().toLowerCase();
+    if (forcedKind) {
+      items.push({ url: u, kind: forcedKind, ext: ext || (forcedKind === 'video' ? 'mp4' : 'jpg'), title });
+      return;
+    }
+    if (['mp4', 'webm', 'mov', 'm4v', 'm3u8'].includes(ext)) {
+      items.push({ url: u, kind: 'video', ext, title });
+    } else if (['mp3', 'wav', 'm4a', 'flac', 'aac'].includes(ext)) {
+      items.push({ url: u, kind: 'audio', ext, title });
+    } else if (['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif'].includes(ext)) {
+      items.push({ url: u, kind: 'image', ext, title });
+    } else if (FILE_EXTS.includes(ext)) {
+      items.push({ url: u, kind: 'file', ext, title });
+    }
+  };
+
+  for (const v of getMetaValues(html, 'og:video')) pushCandidate(v, 'video');
+  for (const img of getMetaValues(html, 'og:image')) pushCandidate(img, 'image');
+
+  // 1. Parse lazy-load & relative attributes (data-src, data-lazy-src, data-original, src, href, poster)
+  const attrRe = /(?:data-src|data-lazy-src|data-original|data-full-url|src|href|poster)=["']([^"']+)["']/gi;
+  for (const m of html.matchAll(attrRe)) {
+    pushCandidate(m[1]);
+    if (items.length >= 500) break;
   }
 
-  const mediaRe = /(?:https?:\/\/|\/\/)[^\s"'<>`\\)]+?\.(?:jpg|jpeg|png|webp|gif|svg|mp4|webm|mov|m3u8|mp3|wav|m4a)(?:\?[^\s"'<>`\\)]*)?/gi;
+  // 2. Parse srcset (pick highest-res entry)
+  const srcsetRe = /(?:data-srcset|srcset)=["']([^"']+)["']/gi;
+  for (const m of html.matchAll(srcsetRe)) {
+    const parts = m[1].split(',').map((s) => s.trim().split(/\s+/)[0]).filter(Boolean);
+    if (parts.length) pushCandidate(parts[parts.length - 1]);
+    if (items.length >= 500) break;
+  }
+
+  // 3. Fallback raw URL scan inside scripts/JSON
+  const mediaRe = /(?:https?:\/\/|\/\/)[^\s"'<>`\\)]+?\.(?:jpg|jpeg|png|webp|gif|mp4|webm|mov|m3u8|mp3|wav|m4a|pdf|zip|rar|7z|docx|xlsx|pptx)(?:\?[^\s"'<>`\\)]*)?/gi;
   for (const m of html.matchAll(mediaRe)) {
-    let u = unescapeStr(m[0]);
-    if (u.startsWith('//')) u = 'https:' + u;
-    const ext = u.split('?')[0].split('.').pop().toLowerCase();
-    const kind = ['mp4', 'webm', 'mov', 'm3u8'].includes(ext)
-      ? 'video'
-      : ['mp3', 'wav', 'm4a'].includes(ext)
-      ? 'audio'
-      : 'image';
-    items.push({ url: u, kind, ext, title });
-    if (items.length >= 120) break;
+    pushCandidate(m[0]);
+    if (items.length >= 500) break;
   }
 
   return { platform: 'web', title, finalUrl, items: dedupeItems(items) };
@@ -238,7 +273,7 @@ export default {
     const reqUrl = new URL(request.url);
 
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/health') {
-      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.1' });
+      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.2' });
     }
 
     if (reqUrl.pathname === '/extract') {
@@ -281,6 +316,15 @@ export default {
             title: stem,
             finalUrl: target,
             items: [{ url: target, kind: 'image', ext: directExt, title: stem }],
+          });
+        }
+        if (FILE_EXTS.includes(directExt)) {
+          return jsonResp({
+            ok: true,
+            platform: 'direct',
+            title: stem,
+            finalUrl: target,
+            items: [{ url: target, kind: 'file', ext: directExt, title: stem }],
           });
         }
 

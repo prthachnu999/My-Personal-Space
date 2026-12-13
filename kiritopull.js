@@ -553,7 +553,69 @@
 
     const CLOUD_PROXY_BASE = 'https://kirito-media-api.kirito-studio.workers.dev/proxy?url=';
 
+    // Persistent download state across overlay close/re-open + floating mini pill
+    const ensureMiniPill = () => {
+        let pill = document.getElementById('krt-mini-dl-pill');
+        if (!pill) {
+            pill = document.createElement('div');
+            pill.id = 'krt-mini-dl-pill';
+            pill.style.cssText = 'position:fixed;bottom:18px;right:18px;z-index:2147483646;background:rgba(15,15,20,0.95);color:#22d3ee;border:1px solid rgba(6,182,212,0.55);border-radius:12px;padding:10px 14px;font:600 12px/1.35 "Segoe UI",sans-serif;box-shadow:0 10px 30px rgba(0,0,0,0.6);backdrop-filter:blur(10px);max-width:360px;display:none;pointer-events:auto;';
+            document.body.appendChild(pill);
+        }
+        return pill;
+    };
+
+    const syncDownloadStatusUI = (text, color = '#22d3ee', isDone = false) => {
+        if (!window.__KIRITO_ACTIVE_DL__) window.__KIRITO_ACTIVE_DL__ = { active: false, text: '', color: '#22d3ee' };
+        window.__KIRITO_ACTIVE_DL__.text = text;
+        window.__KIRITO_ACTIVE_DL__.color = color;
+        window.__KIRITO_ACTIVE_DL__.active = !isDone;
+
+        // Update whichever Kirito Pull overlay is currently open (even if re-opened!)
+        const activeWrap = document.getElementById('krt-sys-wrapper');
+        const activeStatus = activeWrap && activeWrap.shadowRoot ? activeWrap.shadowRoot.getElementById('status-text') : null;
+        if (activeStatus) {
+            activeStatus.style.color = color;
+            activeStatus.innerText = text;
+        }
+
+        const pill = ensureMiniPill();
+        if (!isDone) {
+            pill.style.color = color;
+            pill.textContent = text;
+            // Show floating pill whenever the main overlay is closed so progress is never lost
+            pill.style.display = activeWrap ? 'none' : 'block';
+        } else {
+            pill.style.color = color;
+            pill.textContent = text;
+            pill.style.display = activeWrap ? 'none' : 'block';
+            setTimeout(() => { if (pill && !window.__KIRITO_ACTIVE_DL__?.active) pill.remove(); }, 5000);
+        }
+    };
+
+    // If a download is already running in the background when re-opening overlay, restore its live status immediately!
+    if (window.__KIRITO_ACTIVE_DL__ && window.__KIRITO_ACTIVE_DL__.active) {
+        statusText.style.color = window.__KIRITO_ACTIVE_DL__.color || '#22d3ee';
+        statusText.innerText = window.__KIRITO_ACTIVE_DL__.text || 'กำลังดาวน์โหลดอยู่ในพื้นหลัง...';
+        const existingPill = document.getElementById('krt-mini-dl-pill');
+        if (existingPill) existingPill.style.display = 'none';
+    }
+
+    if (!window.__KIRITO_BEFOREUNLOAD_BOUND__) {
+        window.__KIRITO_BEFOREUNLOAD_BOUND__ = true;
+        window.addEventListener('beforeunload', (ev) => {
+            if (window.__KIRITO_ACTIVE_DL__ && window.__KIRITO_ACTIVE_DL__.active) {
+                ev.preventDefault();
+                ev.returnValue = 'กำลังดาวน์โหลดวิดีโออยู่ หากปิดหน้านี้ไฟล์จะไม่สมบูรณ์';
+            }
+        });
+    }
+
     const downloadHlsInOverlay = async (m3u8Url, rawTitle, btnEl) => {
+        if (window.__KIRITO_ACTIVE_DL__ && window.__KIRITO_ACTIVE_DL__.active) {
+            showToast('กำลังดาวน์โหลดอีกไฟล์อยู่ กรุณารอให้เสร็จก่อนครับ', 'warn');
+            return true;
+        }
         const fetchSmart = async (u, preferProxy = false) => {
             const order = preferProxy ? [true, false] : [false, true];
             for (const useProxy of order) {
@@ -569,8 +631,7 @@
         const origHtml = btnEl.innerHTML;
         btnEl.disabled = true;
         btnEl.innerHTML = SVGs.spin;
-        statusText.style.color = '#22d3ee';
-        statusText.innerText = 'กำลังอ่านรายการสตรีม (.m3u8)...';
+        syncDownloadStatusUI('กำลังอ่านรายการสตรีม (.m3u8)...', '#22d3ee', false);
 
         try {
             const first = await fetchSmart(m3u8Url, false);
@@ -619,7 +680,7 @@
                     writable = await fh.createWritable();
                 } catch(e) {
                     if (e && e.name === 'AbortError') {
-                        statusText.innerText = 'ยกเลิกการดาวน์โหลด';
+                        syncDownloadStatusUI('ยกเลิกการดาวน์โหลด', '#a1a1aa', true);
                         btnEl.disabled = false; btnEl.innerHTML = origHtml;
                         return true;
                     }
@@ -651,7 +712,7 @@
                 const mb = (totalBytes / 1048576).toFixed(1);
                 const spd = (totalBytes / 1048576 / sec).toFixed(2);
                 const pct = Math.round((done / total) * 100);
-                statusText.innerText = `⚡ โหลด HLS (8 เธรด) ${pct}% — ${done}/${total} ส่วน • ${mb} MB (${spd} MB/s)`;
+                syncDownloadStatusUI(`⚡ โหลด HLS (8 เธรด) ${pct}% — ${done}/${total} ส่วน • ${mb} MB (${spd} MB/s)`, '#22d3ee', false);
             };
 
             if (writable) {
@@ -696,8 +757,7 @@
             }
 
             const finalMb = (totalBytes / 1048576).toFixed(1);
-            statusText.style.color = '#10b981';
-            statusText.innerText = `✓ โหลดสตรีม HLS เสร็จสมบูรณ์ (${finalMb} MB) → ${outName}`;
+            syncDownloadStatusUI(`✓ โหลดสตรีม HLS เสร็จสมบูรณ์ (${finalMb} MB) → ${outName}`, '#10b981', true);
             showToast(`โหลดเสร็จแล้ว (${finalMb} MB) → ${outName}`, 'ok');
             showTempIcon(btnEl, SVGs.check, origHtml);
             btnEl.disabled = false;
@@ -705,9 +765,11 @@
         } catch(err) {
             btnEl.disabled = false;
             btnEl.innerHTML = origHtml;
-            if (String(err && err.message) === 'CSP_BLOCKED') return false;
-            statusText.style.color = '#ef4444';
-            statusText.innerText = '✗ ' + (err && err.message ? err.message : 'โหลดสตรีมไม่สำเร็จ');
+            if (String(err && err.message) === 'CSP_BLOCKED') {
+                if (window.__KIRITO_ACTIVE_DL__) window.__KIRITO_ACTIVE_DL__.active = false;
+                return false;
+            }
+            syncDownloadStatusUI('✗ ' + (err && err.message ? err.message : 'โหลดสตรีมไม่สำเร็จ'), '#ef4444', true);
             showToast(err && err.message ? err.message : 'โหลดสตรีมไม่สำเร็จ', 'err');
             return true;
         }
@@ -1346,7 +1408,14 @@
         window.removeEventListener('keydown', onKiritoKeydown, true);
         wrapper.style.opacity = '0';
         wrapper.style.transition = 'opacity 0.25s';
-        setTimeout(() => wrapper.remove(), 250);
+        setTimeout(() => {
+            wrapper.remove();
+            if (window.__KIRITO_ACTIVE_DL__ && window.__KIRITO_ACTIVE_DL__.active) {
+                const pill = ensureMiniPill();
+                pill.textContent = window.__KIRITO_ACTIVE_DL__.text;
+                pill.style.display = 'block';
+            }
+        }, 250);
         if (!fromPopstate && history.state && history.state.kiritoPullOpen) {
             try { history.back(); } catch(e) {}
         }

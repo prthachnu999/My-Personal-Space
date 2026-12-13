@@ -33,7 +33,7 @@ const CLOUD_API_URL = 'https://kirito-media-api.kirito-studio.workers.dev';
 interface MediaItem {
   id: string;
   url: string;
-  kind: 'image' | 'video' | 'audio';
+  kind: 'image' | 'video' | 'audio' | 'file';
   ext: string;
   isBase64?: boolean;
   selected: boolean;
@@ -42,22 +42,25 @@ interface MediaItem {
   thumb?: string;
   title?: string;
   hlsMeta?: string;
+  referer?: string;
 }
 
-function buildCloudProxyUrl(targetUrl: string, dl = false, filename = ''): string {
+function buildCloudProxyUrl(targetUrl: string, dl = false, filename = '', referer = ''): string {
   const qs = new URLSearchParams({ url: targetUrl });
   if (dl) qs.set('dl', '1');
   if (filename) qs.set('filename', filename);
+  if (referer && referer.startsWith('http')) qs.set('referer', referer);
   return `${CLOUD_API_URL}/proxy?${qs.toString()}`;
 }
 
 const IMG_EXT = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'avif'];
 const VID_EXT = ['mp4', 'webm', 'mov', 'm4v', 'm3u8', 'ogg'];
 const AUD_EXT = ['mp3', 'wav', 'm4a', 'flac', 'aac'];
+const FILE_EXT = ['pdf', 'zip', 'rar', '7z', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'apk', 'txt', 'csv'];
 
 function guessMediaKind(
   url: string
-): { kind: 'image' | 'video' | 'audio'; ext: string; isBase64?: boolean } | null {
+): { kind: 'image' | 'video' | 'audio' | 'file'; ext: string; isBase64?: boolean } | null {
   if (url.startsWith('data:image/')) {
     const m = url.match(/^data:image\/([a-z0-9+.-]+);/i);
     const raw = (m?.[1] || 'png').toLowerCase();
@@ -69,6 +72,7 @@ function guessMediaKind(
   if (IMG_EXT.includes(ext)) return { kind: 'image', ext };
   if (VID_EXT.includes(ext) || url.includes('.m3u8')) return { kind: 'video', ext: ext || 'mp4' };
   if (AUD_EXT.includes(ext)) return { kind: 'audio', ext };
+  if (FILE_EXT.includes(ext)) return { kind: 'file', ext };
   return null;
 }
 
@@ -113,12 +117,13 @@ function extractMediaFromText(raw: string, baseUrl: string): MediaItem[] {
   return list;
 }
 
-async function fetchMediaBlob(item: MediaItem): Promise<Blob | null> {
+async function fetchMediaBlob(item: MediaItem, fallbackReferer = ''): Promise<Blob | null> {
   if (item.isBase64 && item.url.startsWith('data:')) {
     const res = await fetch(item.url);
     return res.blob();
   }
-  const candidates = [buildCloudProxyUrl(item.url), item.url];
+  const ref = item.referer || fallbackReferer;
+  const candidates = [buildCloudProxyUrl(item.url, false, '', ref), item.url];
   if (item.kind === 'image') {
     candidates.push(`https://images.weserv.nl/?url=${encodeURIComponent(item.url)}`);
   }
@@ -148,7 +153,7 @@ export const DownloaderModule: React.FC = () => {
   const [manualBase, setManualBase] = useState('');
   const [manualCode, setManualCode] = useState('');
   const [items, setItems] = useState<MediaItem[]>([]);
-  const [filterKind, setFilterKind] = useState<'all' | 'image' | 'video' | 'audio'>('all');
+  const [filterKind, setFilterKind] = useState<'all' | 'image' | 'video' | 'audio' | 'file'>('all');
   const [sizeFilter, setSizeFilter] = useState<'all' | 'no_tiny' | 'medium' | 'large'>('all');
   const [dedupe, setDedupe] = useState(true);
   const [scanning, setScanning] = useState(false);
@@ -460,13 +465,14 @@ export const DownloaderModule: React.FC = () => {
           const data = await res.json();
           if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
             const extracted: MediaItem[] = data.items.map(
-              (it: { url: string; kind: 'image' | 'video' | 'audio'; ext?: string; thumb?: string; title?: string }) => ({
+              (it: { url: string; kind: 'image' | 'video' | 'audio' | 'file'; ext?: string; thumb?: string; title?: string }) => ({
                 id: uid('dl'),
                 url: it.url,
                 kind: it.kind || 'image',
-                ext: it.ext || (it.kind === 'video' ? 'mp4' : it.kind === 'audio' ? 'mp3' : 'jpg'),
+                ext: it.ext || (it.kind === 'video' ? 'mp4' : it.kind === 'audio' ? 'mp3' : it.kind === 'file' ? 'pdf' : 'jpg'),
                 thumb: it.thumb,
-                title: it.title || data.title,
+                title: it.title || data.title || deriveClipTitle(it.url),
+                referer: data.finalUrl || target,
                 selected: true,
               })
             );
@@ -592,10 +598,11 @@ export const DownloaderModule: React.FC = () => {
         return;
       }
 
-      // Stream direct videos/audio through Cloud Proxy so browser saves without RAM overhead or CORS issues
-      if (!item.isBase64 && (item.kind === 'video' || item.kind === 'audio')) {
+      // Stream direct videos/audio/documents through Cloud Proxy so browser saves without RAM overhead or CORS issues
+      const ref = item.referer || scanUrl || manualBase || '';
+      if (!item.isBase64 && (item.kind === 'video' || item.kind === 'audio' || item.kind === 'file')) {
         const a = document.createElement('a');
-        a.href = buildCloudProxyUrl(item.url, true, baseName);
+        a.href = buildCloudProxyUrl(item.url, true, baseName, ref);
         a.download = baseName;
         a.rel = 'noopener noreferrer';
         document.body.appendChild(a);
@@ -605,12 +612,12 @@ export const DownloaderModule: React.FC = () => {
         return;
       }
 
-      const blob = await fetchMediaBlob(item);
+      const blob = await fetchMediaBlob(item, ref);
       if (blob) {
         saveAs(blob, baseName);
         notify('ดาวน์โหลดไฟล์เรียบร้อย', 'success');
       } else {
-        window.open(buildCloudProxyUrl(item.url, true, baseName), '_blank', 'noopener,noreferrer');
+        window.open(buildCloudProxyUrl(item.url, true, baseName, ref), '_blank', 'noopener,noreferrer');
         notify('เปิดลิงก์ดาวน์โหลดผ่าน Cloud Proxy แล้วครับ', 'info');
       }
     } finally {
@@ -620,25 +627,36 @@ export const DownloaderModule: React.FC = () => {
 
   const downloadSelectedZip = async () => {
     if (!selectedItems.length) return;
-    const taskId = startTask('กำลังดึงไฟล์สื่อเพื่อแพ็ค ZIP', 'downloader');
-    const entries: { name: string; blob: Blob }[] = [];
+    const taskId = startTask('กำลังดึงไฟล์สื่อเพื่อแพ็ค ZIP (8 เธรด)', 'downloader');
+    const results: ({ name: string; blob: Blob } | null)[] = new Array(selectedItems.length).fill(null);
+    const ref = scanUrl || manualBase || '';
+    let completed = 0;
+    let cursor = 0;
+    const concurrency = Math.min(8, selectedItems.length);
 
-    for (let i = 0; i < selectedItems.length; i++) {
-      const item = selectedItems[i];
-      updateTask(taskId, {
-        progress: Math.round((i / selectedItems.length) * 90),
-        detail: `${i + 1}/${selectedItems.length}`,
-      });
-      const blob = await fetchMediaBlob(item);
-      if (blob) {
-        entries.push({ name: `media_${String(i + 1).padStart(3, '0')}.${item.ext}`, blob });
-      }
-    }
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (cursor < selectedItems.length) {
+          const i = cursor++;
+          const item = selectedItems[i];
+          const blob = await fetchMediaBlob(item, ref);
+          if (blob) {
+            results[i] = { name: `media_${String(i + 1).padStart(3, '0')}.${item.ext}`, blob };
+          }
+          completed++;
+          updateTask(taskId, {
+            progress: Math.round((completed / selectedItems.length) * 90),
+            detail: `${completed}/${selectedItems.length} ไฟล์`,
+          });
+        }
+      })
+    );
 
+    const entries = results.filter((x): x is { name: string; blob: Blob } => x !== null);
     if (entries.length) {
       await exportAsZip(entries, `KiritoPull_${todayStamp()}.zip`, 2);
       finishTask(taskId, 'done', `โหลดสำเร็จ ${entries.length}/${selectedItems.length}`);
-      notify(`ดาวน์โหลดสำเร็จ ${entries.length} ไฟล์`, 'success');
+      notify(`ดาวน์โหลด ZIP สำเร็จ ${entries.length} ไฟล์`, 'success');
     } else {
       finishTask(taskId, 'error', 'โดเมนต้นทางบล็อก CORS (แนะนำใช้ Kirito Pull FULL)');
       notify('เว็บต้นทางบล็อกการโหลดตรง แนะนำใช้ Bookmarklet FULL หรือ Local Companion', 'warning');
@@ -912,6 +930,7 @@ export const DownloaderModule: React.FC = () => {
                   { id: 'image', label: 'รูปภาพ', accent: '#06b6d4' },
                   { id: 'video', label: 'วิดีโอ', accent: '#f97316' },
                   { id: 'audio', label: 'เสียง', accent: '#a855f7' },
+                  { id: 'file', label: 'ไฟล์/เอกสาร', accent: '#10b981' },
                 ]}
               />
 
@@ -1027,11 +1046,15 @@ export const DownloaderModule: React.FC = () => {
                   className={`relative h-36 bg-black/50 flex items-center justify-center cursor-zoom-in overflow-hidden ${
                     item.kind === 'video' && item.thumb ? 'p-0' : 'p-1.5'
                   }`}
-                  onClick={() => setLightbox({ url: item.url, title: item.url, kind: item.kind })}
+                  onClick={() => {
+                    if (item.kind !== 'file') {
+                      setLightbox({ url: item.url, title: item.title || item.url, kind: item.kind });
+                    }
+                  }}
                 >
                   {item.kind === 'image' ? (
                     <img
-                      src={item.isBase64 ? item.url : buildCloudProxyUrl(item.url)}
+                      src={item.isBase64 ? item.url : buildCloudProxyUrl(item.url, false, '', item.referer || scanUrl || manualBase)}
                       alt=""
                       referrerPolicy="no-referrer"
                       loading="lazy"
@@ -1049,6 +1072,11 @@ export const DownloaderModule: React.FC = () => {
                       }}
                       className="max-w-full max-h-full object-contain rounded"
                     />
+                  ) : item.kind === 'file' ? (
+                    <div className="flex flex-col items-center gap-1 text-emerald-400 px-2 text-center">
+                      <FileText size={26} />
+                      <span className="text-[11px] font-mono-code uppercase">{item.ext}</span>
+                    </div>
                   ) : item.thumb ? (
                     <div className="relative w-full h-full">
                       <img
