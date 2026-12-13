@@ -947,6 +947,7 @@
         const cards = shadow.querySelectorAll('.media-card');
         cards.forEach(card => {
             const width = parseInt(card.getAttribute('data-width') || 0);
+            const height = parseInt(card.getAttribute('data-height') || 0);
             const duration = parseFloat(card.getAttribute('data-duration') || 0);
             const mediaType = card.getAttribute('data-type'); 
             const url = card.querySelector('.chk-select').getAttribute('data-url').toLowerCase();
@@ -994,7 +995,7 @@
             if (show && hideBroken && card.classList.contains('broken-card')) {
                 show = false;
             }
-            if (show && hideTiny && mediaType === 'image' && width > 0 && width < 100) {
+            if (show && hideTiny && mediaType === 'image' && ((width > 0 && width < 100) || (height > 0 && height < 100))) {
                 show = false;
             }
             if (show && filterDupes && card.classList.contains('duplicate-card')) {
@@ -1139,8 +1140,7 @@
             let imgContainer = document.createElement('div');
             imgContainer.className = 'media-container';
             
-            let currentIdx = cIdx; // แก้ปัญหา Closure Loop
-            imgContainer.onclick = () => openLightbox(currentIdx);
+            imgContainer.onclick = () => openLightbox(card);
             
             let infoContainer = document.createElement('div');
             infoContainer.className = 'media-info';
@@ -1289,7 +1289,12 @@
                     if(this.src.startsWith('data:image/svg')) return; // ถ้ารูปพังแล้วเปลี่ยนเป็น svg ไม่ต้องเช็กขนาด
                     if(this.naturalWidth < 10 && !isDataUrl) { this.onerror(); return; }
                     card.setAttribute('data-width', this.naturalWidth);
+                    card.setAttribute('data-height', this.naturalHeight);
                     infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">${this.naturalWidth}x${this.naturalHeight}</span>`;
+                    if (this.naturalWidth < 100 || this.naturalHeight < 100) {
+                        clearTimeout(window.__krtFilterTimer);
+                        window.__krtFilterTimer = setTimeout(applyVisualFilters, 150);
+                    }
                 };
                 
                 infoContainer.innerHTML = `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Image...</span>`;
@@ -1542,19 +1547,20 @@
         }
     }
 
-    const openLightbox = (index) => {
-        let visibleCards = shadow.querySelectorAll('.media-card:not(.hidden-by-filter)');
+    const openLightbox = (targetOrIndex) => {
+        let visibleCards = Array.from(shadow.querySelectorAll('.media-card:not(.hidden-by-filter)'));
         if(visibleCards.length === 0) return;
-        
+
         let targetCard = null;
-        if(index < visibleCards.length && index >= 0) {
-           targetCard = visibleCards[index];
-           currentLbIndex = index; 
+        if (targetOrIndex && typeof targetOrIndex === 'object' && targetOrIndex.nodeType === 1) {
+            targetCard = targetOrIndex;
+            currentLbIndex = visibleCards.indexOf(targetCard);
+            if (currentLbIndex < 0) currentLbIndex = 0;
+        } else if (typeof targetOrIndex === 'number' && targetOrIndex >= 0 && targetOrIndex < visibleCards.length) {
+            targetCard = visibleCards[targetOrIndex];
+            currentLbIndex = targetOrIndex;
         } else {
-           let targetUrl = mediaArray[index].url;
-           targetCard = Array.from(visibleCards).find(c => c.querySelector('.chk-select').getAttribute('data-url') === targetUrl);
-           if(!targetCard) return; 
-           currentLbIndex = Array.from(visibleCards).indexOf(targetCard);
+            return;
         }
 
         const src = targetCard.querySelector('.chk-select').getAttribute('data-url');
