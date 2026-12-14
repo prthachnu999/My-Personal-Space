@@ -846,12 +846,29 @@ export const DownloaderModule: React.FC = () => {
 
   const downloadAllIndividually = async () => {
     if (!selectedItems.length) return;
-    notify(`กำลังเริ่มดาวน์โหลดทีละไฟล์ (${selectedItems.length} รายการ)...`, 'info');
+    const ctrl = new AbortController();
+    const taskId = startTask(
+      `กำลังโหลดทีละไฟล์ (${selectedItems.length} รายการ)`,
+      'downloader',
+      `0/${selectedItems.length} ไฟล์`,
+      () => ctrl.abort()
+    );
     for (let i = 0; i < selectedItems.length; i++) {
+      if (ctrl.signal.aborted) break;
+      updateTask(taskId, {
+        progress: Math.round((i / selectedItems.length) * 100),
+        detail: `${i + 1}/${selectedItems.length} ไฟล์`,
+      });
       await downloadSingleItem(selectedItems[i], i);
-      if (i < selectedItems.length - 1) {
+      if (i < selectedItems.length - 1 && !ctrl.signal.aborted) {
         await new Promise((r) => setTimeout(r, 260));
       }
+    }
+    if (ctrl.signal.aborted) {
+      finishTask(taskId, 'error', 'ยกเลิกการดาวน์โหลดแล้ว');
+      notify('ยกเลิกการดาวน์โหลดแล้ว', 'warning');
+    } else {
+      finishTask(taskId, 'done', `ส่งโหลดครบ ${selectedItems.length} ไฟล์`);
     }
   };
 
