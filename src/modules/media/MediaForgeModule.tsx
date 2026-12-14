@@ -1447,7 +1447,10 @@ export const MediaForgeModule: React.FC = () => {
     const allFromPdf =
       compressedImgBlobs.length > 0 &&
       items.filter((x) => x.kind === 'image').every((x) => x.sourceTag === 'PDF');
-    const effectiveBundle = cmpFormat === 'pdf' || (cmpFormat === 'original' && allFromPdf) ? 'pdf' : null;
+    const effectiveBundle =
+      cmpFormat === 'pdf' || ((cmpFormat === 'original' || cmpFormat === 'auto') && allFromPdf)
+        ? 'pdf'
+        : null;
 
     if (!controller.signal.aborted && compressedImgBlobs.length > 0 && effectiveBundle) {
       try {
