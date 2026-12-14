@@ -7,6 +7,20 @@ export interface OfficeInfo {
   type: OfficeType;
   mediaCount: number;
   mediaBytes: number;
+  thumbUrl?: string;
+}
+
+export interface OfficePreviewSection {
+  title: string;
+  lines: string[];
+  rows?: string[][];
+}
+
+export interface OfficePreviewData {
+  type: OfficeType;
+  thumbUrl?: string;
+  sections: OfficePreviewSection[];
+  images: { name: string; url: string; size: number }[];
 }
 
 export interface OfficeImageChange {
@@ -61,14 +75,150 @@ export async function inspectOfficeFile(file: File): Promise<OfficeInfo> {
   const zip = await JSZip.loadAsync(file);
   let mediaCount = 0;
   let mediaBytes = 0;
+  let thumbEntry: JSZip.JSZipObject | null = null;
+  let firstMediaEntry: JSZip.JSZipObject | null = null;
+  let firstMediaPath = '';
   for (const [path, entry] of Object.entries(zip.files)) {
-    if (entry.dir || !MEDIA_DIR_RE.test(path) || !RASTER_RE.test(path)) continue;
+    if (entry.dir) continue;
+    if (THUMB_RE.test(path)) {
+      thumbEntry = entry;
+      continue;
+    }
+    if (!MEDIA_DIR_RE.test(path) || !RASTER_RE.test(path)) continue;
     mediaCount++;
+    if (!firstMediaEntry || path.localeCompare(firstMediaPath, 'en', { numeric: true }) < 0) {
+      firstMediaEntry = entry;
+      firstMediaPath = path;
+    }
     // JSZip keeps the uncompressed size in private metadata; fall back to reading the bytes.
     const size = (entry as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize;
     mediaBytes += typeof size === 'number' ? size : (await entry.async('uint8array')).length;
   }
-  return { type, mediaCount, mediaBytes };
+  let thumbUrl: string | undefined;
+  const coverSource = thumbEntry || firstMediaEntry;
+  if (coverSource) {
+    try {
+      const blob = await coverSource.async('blob');
+      if (blob.size > 0) thumbUrl = URL.createObjectURL(blob);
+    } catch {
+      // ignore thumbnail decode errors
+    }
+  }
+  return { type, mediaCount, mediaBytes, thumbUrl };
+}
+
+function extractXmlTextLines(xml: string, paragraphTag: string, textTag: string): string[] {
+  try {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const paras = Array.from(doc.getElementsByTagNameNS('*', paragraphTag));
+    const lines: string[] = [];
+    for (const p of paras) {
+      const texts = Array.from(p.getElementsByTagNameNS('*', textTag))
+        .map((n) => n.textContent || '')
+        .join('')
+        .trim();
+      if (texts) lines.push(texts);
+    }
+    return lines;
+  } catch {
+    return [];
+  }
+}
+
+/** Parses Office XML + embedded images on-device for instant mobile/desktop preview. */
+export async function previewOfficeFile(file: File): Promise<OfficePreviewData> {
+  const type = getOfficeType(file.name);
+  if (!type) throw new Error('ไม่ใช่ไฟล์ Office (pptx/docx/xlsx)');
+  const zip = await JSZip.loadAsync(file);
+
+  let thumbUrl: string | undefined;
+  const thumbKey = Object.keys(zip.files).find((p) => !zip.files[p].dir && THUMB_RE.test(p));
+  if (thumbKey) {
+    const b = await zip.files[thumbKey].async('blob');
+    if (b.size > 0) thumbUrl = URL.createObjectURL(b);
+  }
+
+  const imagePaths = Object.keys(zip.files)
+    .filter((p) => !zip.files[p].dir && MEDIA_DIR_RE.test(p) && RASTER_RE.test(p))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  const images: { name: string; url: string; size: number }[] = [];
+  for (const p of imagePaths.slice(0, 60)) {
+    const b = await zip.files[p].async('blob');
+    const name = p.split('/').pop() || 'image';
+    images.push({ name, url: URL.createObjectURL(b), size: b.size });
+  }
+  if (!thumbUrl && images[0]) thumbUrl = images[0].url;
+
+  const sections: OfficePreviewSection[] = [];
+  if (type === 'pptx') {
+    const slidePaths = Object.keys(zip.files)
+      .filter((p) => /^ppt\/slides\/slide\d+\.xml$/i.test(p))
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    for (let i = 0; i < slidePaths.length; i++) {
+      const xml = await zip.files[slidePaths[i]].async('string');
+      const lines = extractXmlTextLines(xml, 'p', 't');
+      sections.push({
+        title: `สไลด์ ${i + 1}`,
+        lines: lines.length ? lines : ['(ไม่มีข้อความบนสไลด์นี้ — อาจเป็นภาพล้วน)'],
+      });
+    }
+  } else if (type === 'docx') {
+    const docFile = zip.files['word/document.xml'];
+    if (docFile) {
+      const xml = await docFile.async('string');
+      const lines = extractXmlTextLines(xml, 'p', 't');
+      sections.push({
+        title: 'เนื้อหาเอกสาร Word',
+        lines: lines.length ? lines : ['(ไม่พบข้อความในเอกสาร)'],
+      });
+    }
+  } else if (type === 'xlsx') {
+    const sharedStrings: string[] = [];
+    const ssFile = zip.files['xl/sharedStrings.xml'];
+    if (ssFile) {
+      const ssXml = await ssFile.async('string');
+      const ssDoc = new DOMParser().parseFromString(ssXml, 'application/xml');
+      for (const si of Array.from(ssDoc.getElementsByTagNameNS('*', 'si'))) {
+        const txt = Array.from(si.getElementsByTagNameNS('*', 't'))
+          .map((t) => t.textContent || '')
+          .join('');
+        sharedStrings.push(txt);
+      }
+    }
+    const sheetPaths = Object.keys(zip.files)
+      .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p))
+      .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    for (let sIdx = 0; sIdx < sheetPaths.length; sIdx++) {
+      const sXml = await zip.files[sheetPaths[sIdx]].async('string');
+      const sDoc = new DOMParser().parseFromString(sXml, 'application/xml');
+      const rows: string[][] = [];
+      for (const rowEl of Array.from(sDoc.getElementsByTagNameNS('*', 'row')).slice(0, 80)) {
+        const cells: string[] = [];
+        for (const cEl of Array.from(rowEl.getElementsByTagNameNS('*', 'c')).slice(0, 20)) {
+          const t = cEl.getAttribute('t');
+          const vEl = cEl.getElementsByTagNameNS('*', 'v')[0];
+          const isEl = cEl.getElementsByTagNameNS('*', 'is')[0];
+          let val = '';
+          if (t === 's' && vEl?.textContent) {
+            val = sharedStrings[parseInt(vEl.textContent, 10)] || '';
+          } else if (t === 'inlineStr' && isEl) {
+            val = isEl.textContent || '';
+          } else {
+            val = vEl?.textContent || '';
+          }
+          cells.push(val);
+        }
+        if (cells.some((c) => c.trim())) rows.push(cells);
+      }
+      sections.push({
+        title: `ชีต ${sIdx + 1}`,
+        lines: rows.length ? [] : ['(ชีตว่าง)'],
+        rows,
+      });
+    }
+  }
+
+  return { type, thumbUrl, sections, images };
 }
 
 /** Embedded pictures (content only — the docProps thumbnail is skipped). Bytes are untouched. */

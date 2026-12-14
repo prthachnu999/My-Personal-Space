@@ -24,6 +24,7 @@ import {
   Film,
   Music,
   FileIcon,
+  X,
 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import { DropZone } from '../../components/DropZone';
@@ -35,6 +36,7 @@ import { formatBytes, getBaseName, getExtension, loadImageFromBlob, todayStamp, 
 import {
   CompanionOfficeState,
   OfficeInfo,
+  OfficePreviewData,
   checkCompanionOffice,
   compressOfficeFile,
   computeResize,
@@ -42,6 +44,7 @@ import {
   getOfficeType,
   inspectOfficeFile,
   officeToPdfViaCompanion,
+  previewOfficeFile,
 } from '../../utils/officeDoc';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 import {
@@ -294,6 +297,7 @@ async function compressImageBlob(
 function revokeItemUrls(item: MediaQueueItem) {
   if (item.origUrl) URL.revokeObjectURL(item.origUrl);
   if (item.outUrl) URL.revokeObjectURL(item.outUrl);
+  if (item.docInfo?.thumbUrl) URL.revokeObjectURL(item.docInfo.thumbUrl);
   item.docChanges?.forEach((d) => {
     URL.revokeObjectURL(d.origUrl);
     URL.revokeObjectURL(d.outUrl);
@@ -309,6 +313,92 @@ export const MediaForgeModule: React.FC = () => {
   const [items, setItems] = useState<MediaQueueItem[]>([]);
   const [imageEstimates, setImageEstimates] = useState<Record<string, { size?: number; loading: boolean; error?: boolean }>>({});
   const [convertImageEstimates, setConvertImageEstimates] = useState<Record<string, { size?: number; loading: boolean; error?: boolean }>>({});
+  const [filePreview, setFilePreview] = useState<{
+    name: string;
+    size: number;
+    mime: string;
+    loading: boolean;
+    office?: OfficePreviewData;
+    text?: string;
+    error?: string;
+  } | null>(null);
+  const [previewTab, setPreviewTab] = useState<'content' | 'images'>('content');
+
+  const closeFilePreview = () => {
+    setFilePreview((prev) => {
+      if (prev?.office) {
+        const urls = new Set<string>();
+        if (prev.office.thumbUrl) urls.add(prev.office.thumbUrl);
+        prev.office.images.forEach((im) => urls.add(im.url));
+        urls.forEach((u) => URL.revokeObjectURL(u));
+      }
+      return null;
+    });
+  };
+
+  const openFilePreview = async (item: MediaQueueItem) => {
+    if (item.kind === 'image' && item.origUrl) {
+      setLightbox({ url: item.outUrl || item.origUrl, title: item.name, kind: 'image' });
+      return;
+    }
+    if (item.kind === 'video' && item.origUrl) {
+      setLightbox({ url: item.outUrl || item.origUrl, title: item.name, kind: 'video' });
+      return;
+    }
+    if (item.kind === 'audio' && item.origUrl) {
+      setLightbox({ url: item.outUrl || item.origUrl, title: item.name, kind: 'audio' });
+      return;
+    }
+    closeFilePreview();
+    setPreviewTab('content');
+    setFilePreview({
+      name: item.name,
+      size: item.file.size,
+      mime: item.file.type || getExtension(item.name).toUpperCase() || 'FILE',
+      loading: true,
+    });
+    try {
+      if (item.kind === 'document') {
+        const office = await previewOfficeFile(item.file);
+        setFilePreview({
+          name: item.name,
+          size: item.file.size,
+          mime: item.file.type || office.type.toUpperCase(),
+          loading: false,
+          office,
+        });
+        return;
+      }
+      const isTextLike =
+        item.file.type.startsWith('text/') ||
+        /\.(txt|md|json|csv|xml|html?|css|js|ts|tsx|jsx|py|yml|yaml|ini|log|sql)$/i.test(item.name);
+      if (isTextLike) {
+        const raw = await item.file.slice(0, 120000).text();
+        setFilePreview({
+          name: item.name,
+          size: item.file.size,
+          mime: item.file.type || 'text/plain',
+          loading: false,
+          text: item.file.size > 120000 ? `${raw}\n\n... (แสดง 120 KB แรก)` : raw,
+        });
+        return;
+      }
+      setFilePreview({
+        name: item.name,
+        size: item.file.size,
+        mime: item.file.type || 'application/octet-stream',
+        loading: false,
+      });
+    } catch (err) {
+      setFilePreview({
+        name: item.name,
+        size: item.file.size,
+        mime: item.file.type || 'FILE',
+        loading: false,
+        error: (err as Error).message || 'ไม่สามารถอ่านเนื้อหาภายในไฟล์นี้ได้',
+      });
+    }
+  };
   const [sortBy, setSortBy] = useState('import');
   const [busyMode, setBusyMode] = useState<'idle' | 'convert' | 'compress'>('idle');
   const busy = busyMode !== 'idle';
@@ -2298,23 +2388,52 @@ export const MediaForgeModule: React.FC = () => {
                               <Music size={18} />
                             </button>
                           ) : item.kind === 'document' ? (
-                            <div className="w-12 h-12 rounded-lg bg-purple-500/15 text-purple-300 flex flex-col items-center justify-center shrink-0">
-                              <FileIcon size={16} />
-                              <span className="text-[9px] font-mono-code mt-0.5">{item.docInfo?.type.toUpperCase()}</span>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() => void openFilePreview(item)}
+                              title="คลิกเพื่อดูเนื้อหาและรูปภายในเอกสาร"
+                              className="relative group w-12 h-12 rounded-lg overflow-hidden bg-purple-500/15 text-purple-300 border border-[var(--border-subtle)] hover:border-purple-400 flex flex-col items-center justify-center shrink-0 cursor-pointer"
+                            >
+                              {item.docInfo?.thumbUrl ? (
+                                <>
+                                  <img src={item.docInfo.thumbUrl} alt="" className="w-full h-full object-cover" />
+                                  <span className="absolute bottom-0 right-0 px-1 py-0.5 text-[8px] font-mono-code bg-black/80 text-purple-200 rounded-tl">
+                                    {item.docInfo.type.toUpperCase()}
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <FileIcon size={16} />
+                                  <span className="text-[9px] font-mono-code mt-0.5">{item.docInfo?.type.toUpperCase()}</span>
+                                </>
+                              )}
+                              <span className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition">
+                                <Eye size={14} />
+                              </span>
+                            </button>
                           ) : (
-                            <div className="w-12 h-12 rounded-lg bg-[var(--bg-hover)] flex items-center justify-center shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => void openFilePreview(item)}
+                              title="คลิกเพื่อดูข้อมูล/เนื้อหาไฟล์"
+                              className="w-12 h-12 rounded-lg bg-[var(--bg-hover)] hover:bg-cyan-500/20 text-[var(--text-secondary)] hover:text-cyan-300 border border-[var(--border-subtle)] flex items-center justify-center shrink-0 cursor-pointer transition"
+                            >
                               <FileIcon size={18} />
-                            </div>
+                            </button>
                           )}
 
                           <div className="min-w-0">
-                            <div className="text-xs font-medium truncate flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => void openFilePreview(item)}
+                              className="text-xs font-medium truncate flex items-center gap-2 text-left hover:text-cyan-300 transition max-w-full cursor-pointer"
+                              title="คลิกเพื่อเปิดดูไฟล์"
+                            >
                               <span className="truncate">{item.name}</span>
                               <span className="text-[10px] font-mono-code px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 shrink-0">
                                 {item.sourceTag}
                               </span>
-                            </div>
+                            </button>
                             <div className="text-[11px] font-mono-code text-[var(--text-muted)] mt-0.5">
                               {item.width && item.height ? `${item.width} × ${item.height} • ` : ''}
                               {item.docInfo ? `รูปฝัง ${item.docInfo.mediaCount} รูป (${formatBytes(item.docInfo.mediaBytes)}) • ` : ''}
@@ -2439,6 +2558,167 @@ export const MediaForgeModule: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Universal Document & File Preview Modal */}
+      {filePreview && (
+        <div
+          className="fixed inset-0 z-[105] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+          onClick={closeFilePreview}
+        >
+          <div
+            className="studio-panel w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden border border-purple-500/35 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-white truncate">{filePreview.name}</div>
+                <div className="text-[11px] font-mono-code text-[var(--text-muted)]">
+                  {formatBytes(filePreview.size)} • {filePreview.mime}
+                  {filePreview.office
+                    ? ` • ${filePreview.office.sections.length} ส่วน • รูปฝัง ${filePreview.office.images.length} รูป`
+                    : ''}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeFilePreview}
+                className="studio-btn !py-1.5 !px-2.5 text-xs !bg-red-500/20 !border-red-500/40 !text-red-300 shrink-0"
+              >
+                <X size={14} /> ปิด
+              </button>
+            </div>
+
+            {filePreview.office && (
+              <div className="px-4 py-2 border-b border-[var(--border-subtle)] flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setPreviewTab('content')}
+                  className={`studio-btn !py-1 text-xs ${
+                    previewTab === 'content' ? 'studio-btn-primary' : ''
+                  }`}
+                >
+                  เนื้อหา ({filePreview.office.sections.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewTab('images')}
+                  className={`studio-btn !py-1 text-xs ${
+                    previewTab === 'images' ? 'studio-btn-primary' : ''
+                  }`}
+                >
+                  รูปภาพภายใน ({filePreview.office.images.length})
+                </button>
+              </div>
+            )}
+
+            <div className="p-4 overflow-y-auto flex-1 space-y-4">
+              {filePreview.loading ? (
+                <div className="py-16 text-center text-xs text-[var(--text-secondary)]">
+                  กำลังอ่านข้อมูลภายในไฟล์...
+                </div>
+              ) : filePreview.error ? (
+                <div className="py-10 text-center text-xs text-red-300">{filePreview.error}</div>
+              ) : filePreview.office ? (
+                previewTab === 'content' ? (
+                  <div className="space-y-4">
+                    {filePreview.office.thumbUrl && (
+                      <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-black/40 p-2 flex flex-col items-center gap-1.5">
+                        <img
+                          src={filePreview.office.thumbUrl}
+                          alt="หน้าปกเอกสาร"
+                          onClick={() =>
+                            setLightbox({
+                              url: filePreview.office!.thumbUrl!,
+                              title: `${filePreview.name} (ปก)`,
+                              kind: 'image',
+                            })
+                          }
+                          className="max-h-64 object-contain rounded cursor-zoom-in"
+                        />
+                        <span className="text-[10px] text-[var(--text-muted)]">
+                          ภาพปกเอกสาร (แตะเพื่อขยาย)
+                        </span>
+                      </div>
+                    )}
+                    {filePreview.office.sections.length === 0 ? (
+                      <div className="text-center text-xs text-[var(--text-muted)] py-8">
+                        ไม่พบข้อความในเอกสารนี้
+                      </div>
+                    ) : (
+                      filePreview.office.sections.map((sec, sIdx) => (
+                        <div
+                          key={sIdx}
+                          className="studio-elevated p-3 space-y-1.5 border border-[var(--border-subtle)]"
+                        >
+                          <div className="text-xs font-semibold text-purple-300">{sec.title}</div>
+                          {sec.rows && sec.rows.length > 0 ? (
+                            <div className="overflow-x-auto">
+                              <table className="w-full text-[11px] border-collapse">
+                                <tbody>
+                                  {sec.rows.map((row, rIdx) => (
+                                    <tr key={rIdx} className="border-b border-white/5">
+                                      {row.map((cell, cIdx) => (
+                                        <td
+                                          key={cIdx}
+                                          className="px-2 py-1 text-[var(--text-secondary)] whitespace-nowrap"
+                                        >
+                                          {cell}
+                                        </td>
+                                      ))}
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          ) : (
+                            <div className="space-y-1 text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
+                              {sec.lines.map((ln, lIdx) => (
+                                <p key={lIdx}>{ln}</p>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                ) : filePreview.office.images.length === 0 ? (
+                  <div className="py-12 text-center text-xs text-[var(--text-muted)]">
+                    ไม่มีรูปภาพฝังอยู่ในไฟล์นี้
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {filePreview.office.images.map((im, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        onClick={() => setLightbox({ url: im.url, title: im.name, kind: 'image' })}
+                        className="studio-elevated p-2 flex flex-col items-center gap-1.5 hover:border-cyan-400 border border-[var(--border-subtle)] cursor-zoom-in transition"
+                      >
+                        <img src={im.url} alt={im.name} className="h-32 w-full object-contain rounded bg-black/40" />
+                        <span className="text-[10px] font-mono-code text-[var(--text-muted)] truncate w-full text-center">
+                          {im.name} ({formatBytes(im.size)})
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )
+              ) : filePreview.text !== undefined ? (
+                <pre className="text-xs font-mono-code text-[var(--text-secondary)] bg-[var(--bg-input)] p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-words leading-relaxed">
+                  {filePreview.text}
+                </pre>
+              ) : (
+                <div className="py-12 text-center space-y-2 text-xs text-[var(--text-muted)]">
+                  <FileIcon size={32} className="mx-auto opacity-40" />
+                  <p className="text-[var(--text-secondary)] font-medium">
+                    ไฟล์ไบนารีไม่สามารถแสดงข้อความตัวอย่างได้โดยตรง
+                  </p>
+                  <p>ชื่อไฟล์: {filePreview.name} ({formatBytes(filePreview.size)})</p>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
