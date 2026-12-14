@@ -46,6 +46,7 @@ import {
   inspectOfficeFile,
   officeToPdfViaCompanion,
   previewOfficeFile,
+  renderPptxSlideThumb,
 } from '../../utils/officeDoc';
 import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 import {
@@ -2634,7 +2635,20 @@ export const MediaForgeModule: React.FC = () => {
                   filePreview.office.type === 'pptx' && filePreview.office.slides?.length ? (
                     <div className="space-y-4">
                       {filePreview.office.slides.map((slide) => (
-                        <PptxSlideView key={slide.index} slide={slide} />
+                        <PptxSlideView
+                          key={slide.index}
+                          slide={slide}
+                          onZoom={async (s) => {
+                            const url = await renderPptxSlideThumb(s, 1440);
+                            if (url) {
+                              setLightbox({
+                                url,
+                                title: `${filePreview.name} — สไลด์ ${s.index}`,
+                                kind: 'image',
+                              });
+                            }
+                          }}
+                        />
                       ))}
                     </div>
                   ) : filePreview.office.type === 'docx' ? (

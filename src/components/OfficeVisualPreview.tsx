@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { PptxSlideVisual } from '../utils/officeDoc';
 
-export const PptxSlideView: React.FC<{ slide: PptxSlideVisual }> = ({ slide }) => {
+export const PptxSlideView: React.FC<{
+  slide: PptxSlideVisual;
+  onZoom?: (slide: PptxSlideVisual) => void;
+}> = ({ slide, onZoom }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
 
@@ -20,20 +23,33 @@ export const PptxSlideView: React.FC<{ slide: PptxSlideVisual }> = ({ slide }) =
     return () => ro.disconnect();
   }, [slide.widthPx]);
 
-  const ratio = slide.heightPx / (slide.widthPx || 960);
-
   return (
     <div className="space-y-1.5">
-      <div className="text-[11px] font-mono-code text-purple-300/90 px-1">
-        สไลด์ {slide.index}
+      <div className="flex items-center justify-between text-[11px] font-mono-code text-purple-300/90 px-1">
+        <span>สไลด์ {slide.index}</span>
+        {onZoom && (
+          <button
+            type="button"
+            onClick={() => onZoom(slide)}
+            className="text-[10px] text-cyan-300 hover:underline cursor-pointer"
+          >
+            แตะเพื่อซูมเต็มจอ
+          </button>
+        )}
       </div>
       <div
         ref={wrapRef}
-        className="relative w-full overflow-hidden rounded-xl border border-white/15 shadow-lg bg-white"
+        onClick={() => onZoom?.(slide)}
+        className={`relative w-full overflow-hidden rounded-xl border border-white/15 shadow-lg bg-white ${
+          onZoom ? 'cursor-zoom-in' : ''
+        }`}
         style={{ aspectRatio: `${slide.widthPx} / ${slide.heightPx}` }}
       >
         <div
           style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
             width: `${slide.widthPx}px`,
             height: `${slide.heightPx}px`,
             transform: `scale(${scale})`,
@@ -42,7 +58,6 @@ export const PptxSlideView: React.FC<{ slide: PptxSlideVisual }> = ({ slide }) =
             backgroundImage: slide.bgImgUrl ? `url("${slide.bgImgUrl}")` : undefined,
             backgroundSize: 'cover',
             backgroundPosition: 'center',
-            position: 'relative',
             overflow: 'hidden',
             fontFamily: '"IBM Plex Sans Thai", "Segoe UI", system-ui, sans-serif',
           }}
@@ -121,8 +136,6 @@ export const PptxSlideView: React.FC<{ slide: PptxSlideVisual }> = ({ slide }) =
             );
           })}
         </div>
-        {/* Fallback spacer for browsers without aspect-ratio */}
-        <div style={{ paddingTop: `${ratio * 100}%`, pointerEvents: 'none' }} />
       </div>
     </div>
   );

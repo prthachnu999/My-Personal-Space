@@ -266,6 +266,23 @@ async function parsePptxSlides(zip: JSZip, maxSlides = 60): Promise<PptxSlideVis
   const themeFile = zip.files['ppt/theme/theme1.xml'];
   const theme = themeFile ? parseThemeColors(await themeFile.async('string')) : DEFAULT_THEME_COLORS;
 
+  // Read master/layout default background color as fallback for dark-themed decks
+  let masterBg: string | undefined;
+  for (const mPath of ['ppt/slideMasters/slideMaster1.xml', 'ppt/slideLayouts/slideLayout1.xml']) {
+    const mf = zip.files[mPath];
+    if (!mf) continue;
+    try {
+      const mDoc = new DOMParser().parseFromString(await mf.async('string'), 'application/xml');
+      const mBg = readColorFromFill(mDoc.getElementsByTagNameNS('*', 'bg')[0], theme);
+      if (mBg) {
+        masterBg = mBg;
+        break;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   const slidePaths = Object.keys(zip.files)
     .filter((p) => /^ppt\/slides\/slide\d+\.xml$/i.test(p))
     .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
@@ -305,7 +322,7 @@ async function parsePptxSlides(zip: JSZip, maxSlides = 60): Promise<PptxSlideVis
 
     const sDoc = new DOMParser().parseFromString(await zip.files[slidePath].async('string'), 'application/xml');
     const bgEl = sDoc.getElementsByTagNameNS('*', 'bg')[0];
-    let bg = readColorFromFill(bgEl, theme) || theme.bg1 || '#ffffff';
+    let bg = readColorFromFill(bgEl, theme) || masterBg || theme.bg1 || '#ffffff';
     let bgImgUrl: string | undefined;
     const bgBlip = bgEl?.getElementsByTagNameNS('*', 'blip')[0];
     const bgRid = bgBlip?.getAttribute('r:embed') || bgBlip?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
@@ -417,9 +434,9 @@ async function parsePptxSlides(zip: JSZip, maxSlides = 60): Promise<PptxSlideVis
   return slides;
 }
 
-/** Renders a parsed PPTX slide onto a 480px canvas to generate a true visual cover thumbnail. */
-async function renderPptxSlideThumb(slide: PptxSlideVisual): Promise<string | undefined> {
-  const cw = 480;
+/** Renders a parsed PPTX slide onto a canvas to generate a visual cover or zoomable image. */
+export async function renderPptxSlideThumb(slide: PptxSlideVisual, targetWidth = 480): Promise<string | undefined> {
+  const cw = targetWidth;
   const ch = Math.max(180, Math.round((cw * slide.heightPx) / (slide.widthPx || 960)));
   const canvas = document.createElement('canvas');
   canvas.width = cw;
