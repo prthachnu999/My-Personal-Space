@@ -53,11 +53,11 @@ a.href=API+'/proxy?'+new URLSearchParams({url:it.u,dl:1,filename:fn,referer:L.hr
 a.download=fn;a.target='_blank';D.body.append(a);a.click();a.remove();
 },
 toApp=v=>{
-const pt=(D.title||'').trim(),go=u=>{if(!open(u,'_blank'))L.href=u;};
+const NL=decodeURI('%0A'),pt=(D.title||'').trim(),go=u=>{if(!open(u,'_blank'))L.href=u;};
 if(typeof v==='string'){go(APP+'?'+new URLSearchParams({autodl:v,title:pt})+'#downloader');return;}
 if(!v.length){toApp(L.href);return;}
-try{navigator.clipboard.writeText(v.join('\n'));}catch{}
-let sh='';for(const x of v){const n=sh?sh+'\n'+x:x;if(n.length>1500)break;sh=n;}
+try{navigator.clipboard.writeText(v.join(NL));}catch{}
+let sh='';for(const x of v){const n=sh?sh+NL+x:x;if(n.length>1500)break;sh=n;}
 go(APP+'?'+new URLSearchParams({lite:sh,title:pt})+'#downloader');
 };
 
@@ -97,7 +97,7 @@ b2.append(
 chk('NoAd',noAd,v=>{noAd=v;render();}),
 chk('Dedup',dd,v=>{dd=v;render();}),
 bt(vis.length&&sel.length===vis.length?'None':'All','#27272a',()=>{const a=vis.length&&sel.length===vis.length;vis.forEach(i=>i.s=a?0:1);render();}),
-bt('Copy '+sel.length,'#27272a',()=>{if(sel.length)cp(sel.map(i=>i.u).join('\n'),'Copied '+sel.length);})
+bt('Copy '+sel.length,'#27272a',()=>{if(sel.length)cp(sel.map(i=>i.u).join(decodeURI('%0A')),'Copied '+sel.length);})
 );
 gr.textContent='';
 if(!vis.length){gr.append(ce('div','grid-column:1/-1;text-align:center;padding:30px;color:#a1a1aa;','No media — tap Web ZIP/HLS'));return;}
