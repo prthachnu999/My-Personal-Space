@@ -408,9 +408,20 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                   )}
                   <span className="truncate">{task.title}</span>
                 </div>
-                <span className="font-mono-code text-[11px] text-[var(--text-secondary)]">
-                  {task.progress}%
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-mono-code text-[11px] text-[var(--text-secondary)]">
+                    {task.progress}%
+                  </span>
+                  {task.status === 'running' && task.onCancel && (
+                    <button
+                      onClick={task.onCancel}
+                      className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-red-500/20 text-red-300 border border-red-500/45 hover:bg-red-500/35 transition cursor-pointer"
+                      title="ยกเลิกงานนี้"
+                    >
+                      ✕ ยกเลิก
+                    </button>
+                  )}
+                </div>
               </div>
               <div className="h-1.5 w-full rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                 <div

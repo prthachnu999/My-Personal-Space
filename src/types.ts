@@ -29,6 +29,7 @@ export interface TaskItem {
   status: 'running' | 'done' | 'error';
   startedAt?: number;
   detail?: string;
+  onCancel?: () => void;
 }
 
 export interface ToastItem {

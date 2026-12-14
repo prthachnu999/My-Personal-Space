@@ -25,7 +25,7 @@ interface AppContextValue {
   sendFilesToModule: (target: ModuleId, files: File[], saveToVault?: boolean) => Promise<void>;
   consumeHandoff: (moduleId: ModuleId) => File[] | null;
   tasks: TaskItem[];
-  startTask: (title: string, module: ModuleId, detail?: string) => string;
+  startTask: (title: string, module: ModuleId, detail?: string, onCancel?: () => void) => string;
   updateTask: (id: string, patch: Partial<TaskItem>) => void;
   finishTask: (id: string, status?: 'done' | 'error', detail?: string) => void;
   toasts: ToastItem[];
@@ -203,9 +203,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [handoff]
   );
 
-  const startTask = useCallback((title: string, module: ModuleId, detail?: string) => {
+  const startTask = useCallback((title: string, module: ModuleId, detail?: string, onCancel?: () => void) => {
     const id = uid('task');
-    setTasks((prev) => [...prev, { id, title, module, progress: 0, status: 'running', startedAt: Date.now(), detail }]);
+    setTasks((prev) => [...prev, { id, title, module, progress: 0, status: 'running', startedAt: Date.now(), detail, onCancel }]);
     return id;
   }, []);
 

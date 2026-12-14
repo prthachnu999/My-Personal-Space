@@ -774,9 +774,9 @@ export const DownloaderModule: React.FC = () => {
 
       // HLS (.m3u8) Fast Parallel Downloader (8 threads + disk streaming via showSaveFilePicker!)
       if (!item.isBase64 && (item.ext === 'm3u8' || item.url.includes('.m3u8'))) {
-        const taskId = startTask('กำลังโหลดสตรีม HLS (8 เธรด)', 'downloader');
         const ctrl = new AbortController();
         activeAbortRef.current = ctrl;
+        const taskId = startTask('กำลังโหลดสตรีม HLS (8 เธรด)', 'downloader', undefined, () => ctrl.abort());
         try {
           const result = await downloadHlsToDevice(item.url, {
             proxyBase: CLOUD_API_URL,
@@ -857,7 +857,8 @@ export const DownloaderModule: React.FC = () => {
 
   const downloadSelectedZip = async () => {
     if (!selectedItems.length) return;
-    const taskId = startTask('กำลังดึงไฟล์สื่อเพื่อแพ็ค ZIP (8 เธรด)', 'downloader');
+    const ctrl = new AbortController();
+    const taskId = startTask('กำลังดึงไฟล์สื่อเพื่อแพ็ค ZIP (8 เธรด)', 'downloader', undefined, () => ctrl.abort());
     const results: ({ name: string; blob: Blob } | null)[] = new Array(selectedItems.length).fill(null);
     const ref = scanUrl || manualBase || '';
     let completed = 0;
@@ -866,29 +867,37 @@ export const DownloaderModule: React.FC = () => {
 
     await Promise.all(
       Array.from({ length: concurrency }, async () => {
-        while (cursor < selectedItems.length) {
+        while (cursor < selectedItems.length && !ctrl.signal.aborted) {
           const i = cursor++;
           const item = selectedItems[i];
           const overlayUrl = mergeLayers ? overlayInfo.overlayByBase.get(item.url) : undefined;
           if (overlayUrl && item.kind === 'image') {
             const merged = await composeMergedImageBlob(item, overlayUrl, ref);
-            if (merged) {
+            if (merged && !ctrl.signal.aborted) {
               results[i] = { name: `media_${String(i + 1).padStart(3, '0')}.${merged.ext}`, blob: merged.blob };
             }
           } else {
             const blob = await fetchMediaBlob(item, ref);
-            if (blob) {
+            if (blob && !ctrl.signal.aborted) {
               results[i] = { name: `media_${String(i + 1).padStart(3, '0')}.${item.ext}`, blob };
             }
           }
           completed++;
-          updateTask(taskId, {
-            progress: Math.round((completed / selectedItems.length) * 90),
-            detail: `${completed}/${selectedItems.length} ไฟล์`,
-          });
+          if (!ctrl.signal.aborted) {
+            updateTask(taskId, {
+              progress: Math.round((completed / selectedItems.length) * 90),
+              detail: `${completed}/${selectedItems.length} ไฟล์`,
+            });
+          }
         }
       })
     );
+
+    if (ctrl.signal.aborted) {
+      finishTask(taskId, 'error', 'ยกเลิกการดาวน์โหลด ZIP แล้ว');
+      notify('ยกเลิกการดาวน์โหลด ZIP แล้ว', 'warning');
+      return;
+    }
 
     const entries = results.filter((x): x is { name: string; blob: Blob } => x !== null);
     if (entries.length) {
