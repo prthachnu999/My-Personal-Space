@@ -210,7 +210,7 @@ async function composeMergedImageBlob(
 }
 
 export const DownloaderModule: React.FC = () => {
-  const { notify, setLightbox, companionUrl, tasks, startTask, updateTask, finishTask } = useApp();
+  const { notify, setLightbox, companionUrl, startTask, updateTask, finishTask } = useApp();
   const [tab, setTab] = useState<'auto' | 'manual' | 'bookmarklet'>('auto');
   const [scanUrl, setScanUrl] = useState('');
   const [manualBase, setManualBase] = useState('');
@@ -261,17 +261,6 @@ export const DownloaderModule: React.FC = () => {
     }
     return false;
   };
-
-  useEffect(() => {
-    const hasRunningDl = tasks.some((t) => t.module === 'downloader' && t.status === 'running');
-    if (!hasRunningDl) return;
-    const onBeforeUnload = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = 'กำลังดาวน์โหลดไฟล์อยู่ หากปิดหน้านี้การดาวน์โหลดจะถูกยกเลิก';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [tasks]);
 
   useEffect(() => {
     pollCompanion(true);

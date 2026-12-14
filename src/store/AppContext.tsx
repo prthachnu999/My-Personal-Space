@@ -237,6 +237,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     localStorage.setItem('mps_companion_url', u);
   }, []);
 
+  // Global protection while any download / compress / convert task is running:
+  // 1) Warn before closing/refreshing the tab (beforeunload)
+  // 2) Keep screen awake via Screen Wake Lock API so mobile/laptop doesn't sleep mid-task
+  useEffect(() => {
+    const hasRunningTask = tasks.some((t) => t.status === 'running');
+    if (!hasRunningTask) return;
+
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = 'มีงานที่กำลังประมวลผลหรือดาวน์โหลดอยู่ หากปิดหน้านี้จะถูกยกเลิก';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+
+    let wakeSentinel: { release: () => Promise<void> } | null = null;
+    const reqWakeLock = async () => {
+      try {
+        const nav = navigator as Navigator & {
+          wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> };
+        };
+        if (nav.wakeLock && document.visibilityState === 'visible') {
+          wakeSentinel = await nav.wakeLock.request('screen');
+        }
+      } catch {
+        // ignore unsupported or denied wake lock
+      }
+    };
+    void reqWakeLock();
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void reqWakeLock();
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      document.removeEventListener('visibilitychange', onVis);
+      void wakeSentinel?.release().catch(() => {});
+    };
+  }, [tasks]);
+
   // Global keyboard shortcuts: Ctrl+K, Alt+1..7, Esc
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
