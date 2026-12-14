@@ -16,9 +16,47 @@ export interface OfficePreviewSection {
   rows?: string[][];
 }
 
+export interface PptxTextRun {
+  text: string;
+  color?: string;
+  sizePt?: number;
+  bold?: boolean;
+  italic?: boolean;
+}
+
+export interface PptxParagraph {
+  align?: 'left' | 'center' | 'right';
+  runs: PptxTextRun[];
+}
+
+export interface PptxElement {
+  kind: 'shape' | 'image';
+  x: number; // % 0..100
+  y: number; // % 0..100
+  w: number; // % 0..100
+  h: number; // % 0..100
+  bg?: string;
+  border?: string;
+  borderW?: number;
+  radius?: boolean;
+  isEllipse?: boolean;
+  imgUrl?: string;
+  paragraphs?: PptxParagraph[];
+}
+
+export interface PptxSlideVisual {
+  index: number;
+  widthPx: number;
+  heightPx: number;
+  bg: string;
+  bgImgUrl?: string;
+  elements: PptxElement[];
+}
+
 export interface OfficePreviewData {
   type: OfficeType;
   thumbUrl?: string;
+  slides?: PptxSlideVisual[];
   sections: OfficePreviewSection[];
   images: { name: string; url: string; size: number }[];
 }
@@ -95,16 +133,374 @@ export async function inspectOfficeFile(file: File): Promise<OfficeInfo> {
     mediaBytes += typeof size === 'number' ? size : (await entry.async('uint8array')).length;
   }
   let thumbUrl: string | undefined;
-  const coverSource = thumbEntry || firstMediaEntry;
-  if (coverSource) {
+  if (thumbEntry) {
     try {
-      const blob = await coverSource.async('blob');
+      const blob = await thumbEntry.async('blob');
       if (blob.size > 0) thumbUrl = URL.createObjectURL(blob);
     } catch {
       // ignore thumbnail decode errors
     }
   }
+  if (!thumbUrl && type === 'pptx') {
+    try {
+      const slides = await parsePptxSlides(zip, 1);
+      if (slides[0]) {
+        thumbUrl = await renderPptxSlideThumb(slides[0]);
+        // Revoke any temporary slide image URLs created just for thumb generation
+        slides[0].elements.forEach((el) => el.imgUrl && URL.revokeObjectURL(el.imgUrl));
+        if (slides[0].bgImgUrl) URL.revokeObjectURL(slides[0].bgImgUrl);
+      }
+    } catch {
+      // ignore slide render error
+    }
+  }
+  if (!thumbUrl && firstMediaEntry) {
+    try {
+      const blob = await firstMediaEntry.async('blob');
+      if (blob.size > 0) thumbUrl = URL.createObjectURL(blob);
+    } catch {
+      // ignore
+    }
+  }
   return { type, mediaCount, mediaBytes, thumbUrl };
+}
+
+const DEFAULT_THEME_COLORS: Record<string, string> = {
+  dk1: '#111827',
+  tx1: '#111827',
+  lt1: '#ffffff',
+  bg1: '#ffffff',
+  dk2: '#1f2937',
+  tx2: '#374151',
+  lt2: '#f3f4f6',
+  bg2: '#f3f4f6',
+  accent1: '#06b6d4',
+  accent2: '#6366f1',
+  accent3: '#10b981',
+  accent4: '#f59e0b',
+  accent5: '#ef4444',
+  accent6: '#8b5cf6',
+};
+
+function parseThemeColors(xml: string): Record<string, string> {
+  const map: Record<string, string> = { ...DEFAULT_THEME_COLORS };
+  try {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const scheme = doc.getElementsByTagNameNS('*', 'clrScheme')[0];
+    if (!scheme) return map;
+    for (const child of Array.from(scheme.children)) {
+      const key = child.localName;
+      const srgb = child.getElementsByTagNameNS('*', 'srgbClr')[0]?.getAttribute('val');
+      const sys = child.getElementsByTagNameNS('*', 'sysClr')[0]?.getAttribute('lastClr');
+      const hex = srgb || sys;
+      if (hex && /^[0-9a-f]{6}$/i.test(hex)) map[key] = `#${hex}`;
+    }
+    map.tx1 = map.dk1;
+    map.bg1 = map.lt1;
+    map.tx2 = map.dk2;
+    map.bg2 = map.lt2;
+  } catch {
+    // ignore
+  }
+  return map;
+}
+
+function readColorFromFill(parent: Element | null | undefined, theme: Record<string, string>): string | undefined {
+  if (!parent) return undefined;
+  const solid = parent.getElementsByTagNameNS('*', 'solidFill')[0];
+  if (!solid) return undefined;
+  const srgb = solid.getElementsByTagNameNS('*', 'srgbClr')[0];
+  const scheme = solid.getElementsByTagNameNS('*', 'schemeClr')[0];
+  let hex: string | undefined;
+  let colorEl: Element | undefined;
+  if (srgb?.getAttribute('val')) {
+    hex = `#${srgb.getAttribute('val')}`;
+    colorEl = srgb;
+  } else if (scheme?.getAttribute('val')) {
+    hex = theme[scheme.getAttribute('val')!];
+    colorEl = scheme;
+  }
+  if (!hex) return undefined;
+  const alphaVal = colorEl?.getElementsByTagNameNS('*', 'alpha')[0]?.getAttribute('val');
+  if (alphaVal) {
+    const a = Math.max(0, Math.min(1, parseInt(alphaVal, 10) / 100000));
+    const r = parseInt(hex.slice(1, 3), 16);
+    const g = parseInt(hex.slice(3, 5), 16);
+    const b = parseInt(hex.slice(5, 7), 16);
+    return `rgba(${r},${g},${b},${a.toFixed(2)})`;
+  }
+  return hex;
+}
+
+function resolveZipTarget(basePath: string, target: string): string {
+  if (target.startsWith('/')) return target.slice(1);
+  const parts = basePath.split('/').slice(0, -1);
+  for (const seg of target.split('/')) {
+    if (seg === '..') parts.pop();
+    else if (seg && seg !== '.') parts.push(seg);
+  }
+  return parts.join('/');
+}
+
+async function parsePptxSlides(zip: JSZip, maxSlides = 60): Promise<PptxSlideVisual[]> {
+  let slideCx = 12192000; // 16:9 default (13.333 in)
+  let slideCy = 6858000;  // 7.5 in
+  const presFile = zip.files['ppt/presentation.xml'];
+  if (presFile) {
+    try {
+      const presDoc = new DOMParser().parseFromString(await presFile.async('string'), 'application/xml');
+      const sz = presDoc.getElementsByTagNameNS('*', 'sldSz')[0];
+      const cx = parseInt(sz?.getAttribute('cx') || '', 10);
+      const cy = parseInt(sz?.getAttribute('cy') || '', 10);
+      if (cx > 0 && cy > 0) {
+        slideCx = cx;
+        slideCy = cy;
+      }
+    } catch {
+      // use default 16:9
+    }
+  }
+  const widthPx = Math.round(slideCx / 9525);
+  const heightPx = Math.round(slideCy / 9525);
+
+  const themeFile = zip.files['ppt/theme/theme1.xml'];
+  const theme = themeFile ? parseThemeColors(await themeFile.async('string')) : DEFAULT_THEME_COLORS;
+
+  const slidePaths = Object.keys(zip.files)
+    .filter((p) => /^ppt\/slides\/slide\d+\.xml$/i.test(p))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }))
+    .slice(0, maxSlides);
+
+  const blobUrlCache = new Map<string, string>();
+  const getZipImgUrl = async (zipPath: string): Promise<string | undefined> => {
+    const cached = blobUrlCache.get(zipPath);
+    if (cached) return cached;
+    const f = zip.files[zipPath];
+    if (!f || f.dir) return undefined;
+    const blob = await f.async('blob');
+    if (!blob.size) return undefined;
+    const url = URL.createObjectURL(blob);
+    blobUrlCache.set(zipPath, url);
+    return url;
+  };
+
+  const slides: PptxSlideVisual[] = [];
+  for (let i = 0; i < slidePaths.length; i++) {
+    const slidePath = slidePaths[i];
+    const relsPath = slidePath.replace('ppt/slides/', 'ppt/slides/_rels/') + '.rels';
+    const relMap = new Map<string, string>();
+    const relsFile = zip.files[relsPath];
+    if (relsFile) {
+      try {
+        const rDoc = new DOMParser().parseFromString(await relsFile.async('string'), 'application/xml');
+        for (const rel of Array.from(rDoc.getElementsByTagNameNS('*', 'Relationship'))) {
+          const id = rel.getAttribute('Id');
+          const target = rel.getAttribute('Target');
+          if (id && target) relMap.set(id, resolveZipTarget(slidePath, target));
+        }
+      } catch {
+        // ignore rels error
+      }
+    }
+
+    const sDoc = new DOMParser().parseFromString(await zip.files[slidePath].async('string'), 'application/xml');
+    const bgEl = sDoc.getElementsByTagNameNS('*', 'bg')[0];
+    let bg = readColorFromFill(bgEl, theme) || theme.bg1 || '#ffffff';
+    let bgImgUrl: string | undefined;
+    const bgBlip = bgEl?.getElementsByTagNameNS('*', 'blip')[0];
+    const bgRid = bgBlip?.getAttribute('r:embed') || bgBlip?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
+    if (bgRid && relMap.has(bgRid)) {
+      bgImgUrl = await getZipImgUrl(relMap.get(bgRid)!);
+    }
+
+    const elements: PptxElement[] = [];
+    const spTree = sDoc.getElementsByTagNameNS('*', 'spTree')[0];
+    if (spTree) {
+      const visitNodes = async (container: Element) => {
+        for (const node of Array.from(container.children)) {
+          const tag = node.localName;
+          if (tag === 'grpSp') {
+            await visitNodes(node);
+            continue;
+          }
+          if (tag !== 'sp' && tag !== 'pic') continue;
+          const spPr = node.getElementsByTagNameNS('*', 'spPr')[0];
+          const xfrm = spPr?.getElementsByTagNameNS('*', 'xfrm')[0];
+          const off = xfrm?.getElementsByTagNameNS('*', 'off')[0];
+          const ext = xfrm?.getElementsByTagNameNS('*', 'ext')[0];
+          const ox = parseInt(off?.getAttribute('x') || '0', 10);
+          const oy = parseInt(off?.getAttribute('y') || '0', 10);
+          const ecx = parseInt(ext?.getAttribute('cx') || '0', 10);
+          const ecy = parseInt(ext?.getAttribute('cy') || '0', 10);
+          if (ecx <= 0 || ecy <= 0) continue;
+
+          const x = (ox / slideCx) * 100;
+          const y = (oy / slideCy) * 100;
+          const w = (ecx / slideCx) * 100;
+          const h = (ecy / slideCy) * 100;
+
+          if (tag === 'pic') {
+            const blip = node.getElementsByTagNameNS('*', 'blip')[0];
+            const rid =
+              blip?.getAttribute('r:embed') ||
+              blip?.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
+            const imgUrl = rid && relMap.has(rid) ? await getZipImgUrl(relMap.get(rid)!) : undefined;
+            if (imgUrl) {
+              elements.push({ kind: 'image', x, y, w, h, imgUrl });
+            }
+            continue;
+          }
+
+          // Shape (<p:sp>)
+          const prst = spPr?.getElementsByTagNameNS('*', 'prstGeom')[0]?.getAttribute('prst') || '';
+          const directFill = spPr
+            ? Array.from(spPr.children).find((c) => c.localName === 'solidFill')
+            : undefined;
+          const fillColor = directFill
+            ? readColorFromFill({ getElementsByTagNameNS: () => [directFill] } as unknown as Element, theme)
+            : undefined;
+          const ln = spPr?.getElementsByTagNameNS('*', 'ln')[0];
+          const border = readColorFromFill(ln, theme);
+          const borderW = ln?.getAttribute('w') ? Math.max(1, Math.round(parseInt(ln.getAttribute('w')!, 10) / 12700)) : border ? 1 : 0;
+
+          const txBody = node.getElementsByTagNameNS('*', 'txBody')[0];
+          const paragraphs: PptxParagraph[] = [];
+          if (txBody) {
+            for (const pEl of Array.from(txBody.getElementsByTagNameNS('*', 'p'))) {
+              const pPr = pEl.getElementsByTagNameNS('*', 'pPr')[0];
+              const algn = pPr?.getAttribute('algn');
+              const align: 'left' | 'center' | 'right' =
+                algn === 'ctr' ? 'center' : algn === 'r' ? 'right' : 'left';
+              const runs: PptxTextRun[] = [];
+              for (const child of Array.from(pEl.children)) {
+                if (child.localName === 'r') {
+                  const t = child.getElementsByTagNameNS('*', 't')[0]?.textContent || '';
+                  if (!t) continue;
+                  const rPr = child.getElementsByTagNameNS('*', 'rPr')[0];
+                  const szRaw = rPr?.getAttribute('sz');
+                  const sizePt = szRaw ? parseInt(szRaw, 10) / 100 : undefined;
+                  const bold = rPr?.getAttribute('b') === '1';
+                  const italic = rPr?.getAttribute('i') === '1';
+                  const color = readColorFromFill(rPr, theme);
+                  runs.push({ text: t, color, sizePt, bold, italic });
+                } else if (child.localName === 'br') {
+                  runs.push({ text: '\n' });
+                }
+              }
+              if (runs.length > 0) paragraphs.push({ align, runs });
+            }
+          }
+
+          if (fillColor || border || paragraphs.length > 0) {
+            elements.push({
+              kind: 'shape',
+              x,
+              y,
+              w,
+              h,
+              bg: fillColor,
+              border,
+              borderW,
+              radius: /round|pill/i.test(prst),
+              isEllipse: /ellipse|oval|circle/i.test(prst),
+              paragraphs: paragraphs.length ? paragraphs : undefined,
+            });
+          }
+        }
+      };
+      await visitNodes(spTree);
+    }
+
+    // If background is white and there's a dark full-bleed shape, keep bg white; otherwise fine
+    slides.push({ index: i + 1, widthPx, heightPx, bg, bgImgUrl, elements });
+  }
+  return slides;
+}
+
+/** Renders a parsed PPTX slide onto a 480px canvas to generate a true visual cover thumbnail. */
+async function renderPptxSlideThumb(slide: PptxSlideVisual): Promise<string | undefined> {
+  const cw = 480;
+  const ch = Math.max(180, Math.round((cw * slide.heightPx) / (slide.widthPx || 960)));
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return undefined;
+
+  ctx.fillStyle = slide.bg || '#ffffff';
+  ctx.fillRect(0, 0, cw, ch);
+
+  const loadImg = (src: string) =>
+    new Promise<HTMLImageElement | null>((res) => {
+      const im = new Image();
+      im.onload = () => res(im);
+      im.onerror = () => res(null);
+      im.src = src;
+    });
+
+  if (slide.bgImgUrl) {
+    const bgIm = await loadImg(slide.bgImgUrl);
+    if (bgIm) ctx.drawImage(bgIm, 0, 0, cw, ch);
+  }
+
+  const scale = cw / (slide.widthPx || 960);
+  for (const el of slide.elements) {
+    const x = (el.x / 100) * cw;
+    const y = (el.y / 100) * ch;
+    const w = (el.w / 100) * cw;
+    const h = (el.h / 100) * ch;
+
+    if (el.kind === 'image' && el.imgUrl) {
+      const im = await loadImg(el.imgUrl);
+      if (im) ctx.drawImage(im, x, y, w, h);
+      continue;
+    }
+
+    if (el.bg || el.border) {
+      ctx.beginPath();
+      if (el.isEllipse) {
+        ctx.ellipse(x + w / 2, y + h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2);
+      } else if (el.radius && ctx.roundRect) {
+        ctx.roundRect(x, y, w, h, Math.min(8, w * 0.1, h * 0.1));
+      } else {
+        ctx.rect(x, y, w, h);
+      }
+      if (el.bg) {
+        ctx.fillStyle = el.bg;
+        ctx.fill();
+      }
+      if (el.border) {
+        ctx.strokeStyle = el.border;
+        ctx.lineWidth = Math.max(0.75, (el.borderW || 1) * scale);
+        ctx.stroke();
+      }
+    }
+
+    if (el.paragraphs?.length) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x, y, w, h);
+      ctx.clip();
+      let curY = y + 4;
+      for (const p of el.paragraphs) {
+        const lineText = p.runs.map((r) => r.text).join('');
+        const firstRun = p.runs[0];
+        const pxSize = Math.max(5.5, Math.min(28, (firstRun?.sizePt || 14) * 1.33 * scale));
+        ctx.font = `${firstRun?.bold ? '700 ' : ''}${pxSize.toFixed(1)}px "IBM Plex Sans Thai", sans-serif`;
+        ctx.fillStyle = firstRun?.color || (slide.bg === '#ffffff' ? '#111827' : '#f4f4f5');
+        ctx.textAlign = p.align === 'center' ? 'center' : p.align === 'right' ? 'right' : 'left';
+        ctx.textBaseline = 'top';
+        const tx = p.align === 'center' ? x + w / 2 : p.align === 'right' ? x + w - 3 : x + 3;
+        ctx.fillText(lineText, tx, curY, Math.max(10, w - 6));
+        curY += pxSize * 1.25;
+        if (curY > y + h) break;
+      }
+      ctx.restore();
+    }
+  }
+
+  const blob = await canvasToBlob(canvas, 'image/jpeg', 0.86);
+  return blob ? URL.createObjectURL(blob) : undefined;
 }
 
 function extractXmlTextLines(xml: string, paragraphTag: string, textTag: string): string[] {
@@ -150,7 +546,12 @@ export async function previewOfficeFile(file: File): Promise<OfficePreviewData> 
   if (!thumbUrl && images[0]) thumbUrl = images[0].url;
 
   const sections: OfficePreviewSection[] = [];
+  let slides: PptxSlideVisual[] | undefined;
   if (type === 'pptx') {
+    slides = await parsePptxSlides(zip, 60);
+    if (!thumbUrl && slides[0]) {
+      thumbUrl = await renderPptxSlideThumb(slides[0]);
+    }
     const slidePaths = Object.keys(zip.files)
       .filter((p) => /^ppt\/slides\/slide\d+\.xml$/i.test(p))
       .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
@@ -218,7 +619,7 @@ export async function previewOfficeFile(file: File): Promise<OfficePreviewData> 
     }
   }
 
-  return { type, thumbUrl, sections, images };
+  return { type, thumbUrl, slides, sections, images };
 }
 
 /** Embedded pictures (content only — the docProps thumbnail is skipped). Bytes are untouched. */

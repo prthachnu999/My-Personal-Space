@@ -32,6 +32,7 @@ import { SplitCompare } from '../../components/SplitCompare';
 import { SendToMenu } from '../../components/SendToMenu';
 import { StudioSelect } from '../../components/StudioSelect';
 import { SlidingTabs } from '../../components/SlidingTabs';
+import { DocxVisualView, PptxSlideView } from '../../components/OfficeVisualPreview';
 import { formatBytes, getBaseName, getExtension, loadImageFromBlob, todayStamp, uid } from '../../utils/format';
 import {
   CompanionOfficeState,
@@ -317,6 +318,7 @@ export const MediaForgeModule: React.FC = () => {
     name: string;
     size: number;
     mime: string;
+    file: File;
     loading: boolean;
     office?: OfficePreviewData;
     text?: string;
@@ -330,6 +332,10 @@ export const MediaForgeModule: React.FC = () => {
         const urls = new Set<string>();
         if (prev.office.thumbUrl) urls.add(prev.office.thumbUrl);
         prev.office.images.forEach((im) => urls.add(im.url));
+        prev.office.slides?.forEach((s) => {
+          if (s.bgImgUrl) urls.add(s.bgImgUrl);
+          s.elements.forEach((el) => el.imgUrl && urls.add(el.imgUrl));
+        });
         urls.forEach((u) => URL.revokeObjectURL(u));
       }
       return null;
@@ -355,6 +361,7 @@ export const MediaForgeModule: React.FC = () => {
       name: item.name,
       size: item.file.size,
       mime: item.file.type || getExtension(item.name).toUpperCase() || 'FILE',
+      file: item.file,
       loading: true,
     });
     try {
@@ -364,6 +371,7 @@ export const MediaForgeModule: React.FC = () => {
           name: item.name,
           size: item.file.size,
           mime: item.file.type || office.type.toUpperCase(),
+          file: item.file,
           loading: false,
           office,
         });
@@ -378,6 +386,7 @@ export const MediaForgeModule: React.FC = () => {
           name: item.name,
           size: item.file.size,
           mime: item.file.type || 'text/plain',
+          file: item.file,
           loading: false,
           text: item.file.size > 120000 ? `${raw}\n\n... (แสดง 120 KB แรก)` : raw,
         });
@@ -387,6 +396,7 @@ export const MediaForgeModule: React.FC = () => {
         name: item.name,
         size: item.file.size,
         mime: item.file.type || 'application/octet-stream',
+        file: item.file,
         loading: false,
       });
     } catch (err) {
@@ -394,6 +404,7 @@ export const MediaForgeModule: React.FC = () => {
         name: item.name,
         size: item.file.size,
         mime: item.file.type || 'FILE',
+        file: item.file,
         loading: false,
         error: (err as Error).message || 'ไม่สามารถอ่านเนื้อหาภายในไฟล์นี้ได้',
       });
@@ -2620,67 +2631,58 @@ export const MediaForgeModule: React.FC = () => {
                 <div className="py-10 text-center text-xs text-red-300">{filePreview.error}</div>
               ) : filePreview.office ? (
                 previewTab === 'content' ? (
-                  <div className="space-y-4">
-                    {filePreview.office.thumbUrl && (
-                      <div className="rounded-xl overflow-hidden border border-[var(--border-subtle)] bg-black/40 p-2 flex flex-col items-center gap-1.5">
-                        <img
-                          src={filePreview.office.thumbUrl}
-                          alt="หน้าปกเอกสาร"
-                          onClick={() =>
-                            setLightbox({
-                              url: filePreview.office!.thumbUrl!,
-                              title: `${filePreview.name} (ปก)`,
-                              kind: 'image',
-                            })
-                          }
-                          className="max-h-64 object-contain rounded cursor-zoom-in"
-                        />
-                        <span className="text-[10px] text-[var(--text-muted)]">
-                          ภาพปกเอกสาร (แตะเพื่อขยาย)
-                        </span>
-                      </div>
-                    )}
-                    {filePreview.office.sections.length === 0 ? (
-                      <div className="text-center text-xs text-[var(--text-muted)] py-8">
-                        ไม่พบข้อความในเอกสารนี้
-                      </div>
-                    ) : (
-                      filePreview.office.sections.map((sec, sIdx) => (
-                        <div
-                          key={sIdx}
-                          className="studio-elevated p-3 space-y-1.5 border border-[var(--border-subtle)]"
-                        >
-                          <div className="text-xs font-semibold text-purple-300">{sec.title}</div>
-                          {sec.rows && sec.rows.length > 0 ? (
-                            <div className="overflow-x-auto">
-                              <table className="w-full text-[11px] border-collapse">
-                                <tbody>
-                                  {sec.rows.map((row, rIdx) => (
-                                    <tr key={rIdx} className="border-b border-white/5">
-                                      {row.map((cell, cIdx) => (
-                                        <td
-                                          key={cIdx}
-                                          className="px-2 py-1 text-[var(--text-secondary)] whitespace-nowrap"
-                                        >
-                                          {cell}
-                                        </td>
-                                      ))}
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          ) : (
-                            <div className="space-y-1 text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
-                              {sec.lines.map((ln, lIdx) => (
-                                <p key={lIdx}>{ln}</p>
-                              ))}
-                            </div>
-                          )}
+                  filePreview.office.type === 'pptx' && filePreview.office.slides?.length ? (
+                    <div className="space-y-4">
+                      {filePreview.office.slides.map((slide) => (
+                        <PptxSlideView key={slide.index} slide={slide} />
+                      ))}
+                    </div>
+                  ) : filePreview.office.type === 'docx' ? (
+                    <DocxVisualView file={filePreview.file} />
+                  ) : (
+                    <div className="space-y-4">
+                      {filePreview.office.sections.length === 0 ? (
+                        <div className="text-center text-xs text-[var(--text-muted)] py-8">
+                          ไม่พบข้อมูลในเอกสารนี้
                         </div>
-                      ))
-                    )}
-                  </div>
+                      ) : (
+                        filePreview.office.sections.map((sec, sIdx) => (
+                          <div
+                            key={sIdx}
+                            className="studio-elevated p-3 space-y-1.5 border border-[var(--border-subtle)]"
+                          >
+                            <div className="text-xs font-semibold text-purple-300">{sec.title}</div>
+                            {sec.rows && sec.rows.length > 0 ? (
+                              <div className="overflow-x-auto">
+                                <table className="w-full text-[11px] border-collapse">
+                                  <tbody>
+                                    {sec.rows.map((row, rIdx) => (
+                                      <tr key={rIdx} className="border-b border-white/5">
+                                        {row.map((cell, cIdx) => (
+                                          <td
+                                            key={cIdx}
+                                            className="px-2 py-1 text-[var(--text-secondary)] whitespace-nowrap"
+                                          >
+                                            {cell}
+                                          </td>
+                                        ))}
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            ) : (
+                              <div className="space-y-1 text-xs text-[var(--text-secondary)] leading-relaxed whitespace-pre-wrap">
+                                {sec.lines.map((ln, lIdx) => (
+                                  <p key={lIdx}>{ln}</p>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )
                 ) : filePreview.office.images.length === 0 ? (
                   <div className="py-12 text-center text-xs text-[var(--text-muted)]">
                     ไม่มีรูปภาพฝังอยู่ในไฟล์นี้
