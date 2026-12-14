@@ -896,26 +896,29 @@ export const DownloaderModule: React.FC = () => {
         )}
 
         {tab === 'bookmarklet' && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="studio-elevated p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-sm font-semibold text-cyan-400">Kirito Pull (LITE)</div>
-                <span className="text-[10px] font-mono-code px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                  มือถือ + คอม • ไม่ติด CSP
-                </span>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {/* 1. LITE */}
+            <div className="studio-elevated p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-cyan-400">LITE</div>
+                  <span className="text-[10px] font-mono-code px-2 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                    มือถือ + คอม
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  สแกนสื่อ/HLS/โซเชียลแล้วส่งกลับมาโหลดในหน้านี้ทันที ไม่ติด CSP
+                </p>
               </div>
-              <p className="text-xs text-[var(--text-secondary)]">
-                สแกนสื่อ + คลิป HLS (.m3u8) + FB/IG/TikTok/X ส่งกลับมาเปิดโหลดในหน้านี้โดยอัตโนมัติ (รองรับทั้งลากวางและคัดลอกลงมือถือ)
-              </p>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex items-center gap-2">
                 <a
                   ref={liteBookmarkRef}
                   onClick={(e) => {
                     e.preventDefault();
-                    notify('ลากปุ่มนี้ไปปล่อยบนแถบบุ๊กมาร์กด้านบนของเบราว์เซอร์ได้เลยครับ', 'info');
+                    notify('ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์กหรือโฟลเดอร์มือถือได้เลยครับ', 'info');
                   }}
-                  title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์ก"
-                  className="studio-btn studio-btn-primary text-xs"
+                  title="ลากไปวางที่บุ๊กมาร์ก (ซิงค์ลงมือถือได้)"
+                  className="studio-btn studio-btn-primary text-xs flex-1 justify-center"
                 >
                   <Bookmark size={13} /> Kirito Pull (LITE)
                 </a>
@@ -924,77 +927,97 @@ export const DownloaderModule: React.FC = () => {
                     navigator.clipboard.writeText(bookmarkletLiteCode);
                     notify('คัดลอกโค้ด LITE แล้ว', 'success');
                   }}
-                  className="studio-btn text-xs"
+                  className="studio-btn text-xs !px-2.5"
+                  title="คัดลอกโค้ดสำหรับวางบนมือถือ"
                 >
-                  <Copy size={13} /> คัดลอกโค้ดมือถือ
+                  <Copy size={13} />
                 </button>
               </div>
             </div>
 
-            <div className="studio-elevated p-4 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="text-sm font-semibold text-red-400">Kirito Pull (FULL Overlay)</div>
-                <span className="text-[10px] font-mono-code px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                  Chrome มือถือ + คอม • ไม่ติด CSP
-                </span>
+            {/* 2. FULL (Chrome + Mobile) */}
+            <div className="studio-elevated p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-emerald-400">FULL</div>
+                  <span className="text-[10px] font-mono-code px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                    Chrome มือถือ + คอม
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  Overlay ครอบหน้าเว็บ กรองขนาด/โฆษณา เลือกหลายไฟล์ ซิงค์ลง Chrome มือถือได้ ไม่ติด CSP
+                </p>
               </div>
-              <p className="text-xs text-[var(--text-secondary)]">
-                รุ่น <strong className="text-emerald-300">Chrome + มือถือ (~7.7 KB)</strong> ฝังโค้ด Standalone เต็มตัว (กรองประเภท/ขนาด, ซ่อนโฆษณา/ซ้ำ, ติ๊กเลือกหลายไฟล์, ซูมภาพ, โหลด Proxy/HLS) เล็กกว่าลิมิต Chrome Sync (8 KB) ซิงค์ลงมือถือได้แน่นอน ไม่ติด CSP — หรือใช้รุ่น <strong className="text-red-300">Pro (คอม)</strong> สำหรับแถบบุ๊กมาร์ก PC
-              </p>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex items-center gap-2">
                 <a
                   ref={compactBookmarkRef}
                   onClick={(e) => {
                     e.preventDefault();
                     notify(
                       compactReady
-                        ? 'ลากปุ่มนี้ไปวางบนแถบบุ๊กมาร์ก Chrome ได้เลย (ซิงค์ลงมือถือได้ ไม่ติด CSP!)'
-                        : 'กำลังเตรียมโค้ด Chrome Standalone...',
+                        ? 'ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์กหรือโฟลเดอร์มือถือได้เลยครับ'
+                        : 'กำลังเตรียมโค้ด...',
                       'info'
                     );
                   }}
-                  title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์ก Chrome (6.8 KB ซิงค์ลง Chrome มือถือได้ ไม่ติด CSP)"
-                  className="studio-btn text-xs !border-emerald-500/40 !bg-emerald-500/15 !text-emerald-300"
+                  title="ลากไปวางที่บุ๊กมาร์ก (~7.7 KB ซิงค์ลง Chrome มือถือได้ ไม่ติด CSP)"
+                  className="studio-btn text-xs flex-1 justify-center !border-emerald-500/40 !bg-emerald-500/15 !text-emerald-300"
                 >
-                  <Bookmark size={13} />{' '}
-                  {compactReady ? 'Kirito Pull (FULL Chrome+มือถือ)' : 'กำลังโหลด...'}
+                  <Bookmark size={13} /> {compactReady ? 'Kirito Pull (FULL)' : 'กำลังโหลด...'}
                 </a>
                 <button
                   disabled={!compactReady}
                   onClick={() => {
                     if (!compactReady || !compactFullCode) return;
                     navigator.clipboard.writeText(compactFullCode);
-                    notify('คัดลอกโค้ด FULL (Chrome + มือถือ 6.8 KB ไม่ติด CSP) เรียบร้อย!', 'success');
+                    notify('คัดลอกโค้ด FULL แล้ว', 'success');
                   }}
-                  className="studio-btn text-xs disabled:opacity-50"
+                  className="studio-btn text-xs !px-2.5 disabled:opacity-50"
+                  title="คัดลอกโค้ดสำหรับวางบนมือถือ"
                 >
-                  <Copy size={13} /> คัดลอก (Chrome+มือถือ)
+                  <Copy size={13} />
                 </button>
+              </div>
+            </div>
+
+            {/* 3. PRO (PC + Userscript) */}
+            <div className="studio-elevated p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-red-400">PRO</div>
+                  <span className="text-[10px] font-mono-code px-2 py-0.5 rounded bg-red-500/15 text-red-300 border border-red-500/30">
+                    คอม • ฟีเจอร์เต็ม
+                  </span>
+                </div>
+                <p className="text-xs text-[var(--text-secondary)]">
+                  รุ่นเต็มเฉพาะแถบบุ๊กมาร์ก PC (รวมเลเยอร์/โหลดลงโฟลเดอร์) หรือลงผ่าน Userscript
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
                 <a
                   ref={fullBookmarkRef}
                   onClick={(e) => {
                     e.preventDefault();
                     notify(
                       standaloneReady
-                        ? 'ลากปุ่มนี้ไปปล่อยบนแถบบุ๊กมาร์ก Chrome บนคอมได้เลยครับ'
-                        : 'กำลังเตรียมโค้ด Pro Standalone สักครู่...',
+                        ? 'ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์กบนคอมได้เลยครับ'
+                        : 'กำลังเตรียมโค้ด PRO...',
                       'info'
                     );
                   }}
-                  title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์กบนคอม (Standalone Pro 95 KB ไม่ติด CSP)"
-                  className="studio-btn text-xs !border-red-500/40 !text-red-300"
+                  title="ลากไปวางที่แถบบุ๊กมาร์กบนคอมเท่านั้น (95 KB ไม่ติด CSP)"
+                  className="studio-btn text-xs flex-1 justify-center !border-red-500/40 !text-red-300"
                 >
-                  <Bookmark size={13} />{' '}
-                  {standaloneReady ? 'Kirito Pull (FULL Pro คอม)' : 'กำลังโหลด Pro...'}
+                  <Bookmark size={13} /> {standaloneReady ? 'Kirito Pull (PRO)' : 'กำลังโหลด...'}
                 </a>
                 <a
                   href={`${baseFolder}kiritopull.user.js`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="studio-btn text-xs !border-zinc-500/40 !text-zinc-300"
-                  title="สำหรับ Tampermonkey / Violentmonkey — ไม่ติด CSP อัปเดตอัตโนมัติ"
+                  className="studio-btn text-xs !px-2.5 !border-zinc-500/40 !text-zinc-300"
+                  title="ติดตั้ง Userscript (Tampermonkey / Violentmonkey)"
                 >
-                  <ExternalLink size={13} /> Userscript
+                  <ExternalLink size={13} />
                 </a>
               </div>
             </div>
