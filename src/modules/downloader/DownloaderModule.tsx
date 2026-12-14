@@ -217,6 +217,8 @@ export const DownloaderModule: React.FC = () => {
   const [manualCode, setManualCode] = useState('');
   const [items, setItems] = useState<MediaItem[]>([]);
   const [filterKind, setFilterKind] = useState<'all' | 'image' | 'video' | 'audio' | 'file'>('all');
+  const [extFilter, setExtFilter] = useState<string>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [sizeFilter, setSizeFilter] = useState<'all' | 'no_tiny' | 'medium' | 'large'>('all');
   const [dedupe, setDedupe] = useState(true);
   const [hideAds, setHideAds] = useState(true);
@@ -517,8 +519,17 @@ export const DownloaderModule: React.FC = () => {
   const visibleItems = useMemo(() => {
     const seen = new Set<string>();
     const adUrlRe = /(?:^|[-_/])(?:728x90|728x200|728x100|468x60|320x100|320x50|970x90|970x250|160x600|120x600|apple-touch-icon|favicon|ufabet|ufa\d+|ufaza|ufagaol|ufafat|ufanance|ufac\d+|pgslot|pigpgslot|sagame|sa168\d*|sexygame\d*|sexy365|sexy355|baccarat|sbobet|bet168|bet888|lotto\d+|slot\d+|mahagame\d*|ssgame\d*|kingdom66|pgk44|pgw44)(?:[-_./]|$)/i;
+    const qTokens = searchQuery
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
     return items.filter((item) => {
       if (filterKind !== 'all' && item.kind !== filterKind) return false;
+      if (extFilter !== 'all') {
+        const normExt = item.ext === 'jpeg' ? 'jpg' : item.ext;
+        if (normExt !== extFilter) return false;
+      }
       if (mergeLayers && item.kind === 'image' && overlayInfo.overlayUrls.has(item.url)) return false;
       if (hideAds && item.kind === 'image') {
         const cleanUrl = item.url.toLowerCase().split('?')[0].split('#')[0];
@@ -540,9 +551,39 @@ export const DownloaderModule: React.FC = () => {
         if (sizeFilter === 'medium' && maxSide < 500) return false;
         if (sizeFilter === 'large' && maxSide < 1000) return false;
       }
+      if (qTokens.length > 0) {
+        const hay = `${item.url} ${item.title || ''} ${item.ext}`.toLowerCase();
+        for (const tk of qTokens) {
+          if (tk.startsWith('-') && tk.length > 1) {
+            if (hay.includes(tk.slice(1))) return false;
+          } else if (!hay.includes(tk)) {
+            return false;
+          }
+        }
+      }
       return true;
     });
-  }, [items, filterKind, sizeFilter, dedupe, hideAds, mergeLayers, overlayInfo]);
+  }, [items, filterKind, extFilter, searchQuery, sizeFilter, dedupe, hideAds, mergeLayers, overlayInfo]);
+
+  const kindCounts = useMemo(() => {
+    const c = { all: 0, image: 0, video: 0, audio: 0, file: 0 };
+    for (const it of items) {
+      if (mergeLayers && it.kind === 'image' && overlayInfo.overlayUrls.has(it.url)) continue;
+      c.all++;
+      c[it.kind]++;
+    }
+    return c;
+  }, [items, mergeLayers, overlayInfo]);
+
+  const availableExts = useMemo(() => {
+    if (filterKind === 'all') return [];
+    const set = new Set<string>();
+    for (const it of items) {
+      if (it.kind !== filterKind) continue;
+      set.add(it.ext === 'jpeg' ? 'jpg' : it.ext);
+    }
+    return Array.from(set);
+  }, [items, filterKind]);
 
   const selectedItems = visibleItems.filter((i) => i.selected);
 
@@ -789,6 +830,17 @@ export const DownloaderModule: React.FC = () => {
       }
     } finally {
       setDownloadingId(null);
+    }
+  };
+
+  const downloadAllIndividually = async () => {
+    if (!selectedItems.length) return;
+    notify(`กำลังเริ่มดาวน์โหลดทีละไฟล์ (${selectedItems.length} รายการ)...`, 'info');
+    for (let i = 0; i < selectedItems.length; i++) {
+      await downloadSingleItem(selectedItems[i], i);
+      if (i < selectedItems.length - 1) {
+        await new Promise((r) => setTimeout(r, 260));
+      }
     }
   };
 
@@ -1152,28 +1204,61 @@ export const DownloaderModule: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               <SlidingTabs
                 value={filterKind}
-                onChange={setFilterKind}
+                onChange={(v) => {
+                  setFilterKind(v);
+                  setExtFilter('all');
+                }}
                 compact
                 options={[
-                  { id: 'all', label: 'ทั้งหมด', accent: '#ef4444' },
-                  { id: 'image', label: 'รูปภาพ', accent: '#06b6d4' },
-                  { id: 'video', label: 'วิดีโอ', accent: '#f97316' },
-                  { id: 'audio', label: 'เสียง', accent: '#a855f7' },
-                  { id: 'file', label: 'ไฟล์/เอกสาร', accent: '#10b981' },
+                  { id: 'all', label: `ทั้งหมด${kindCounts.all ? ` (${kindCounts.all})` : ''}`, accent: '#ef4444' },
+                  { id: 'image', label: `รูปภาพ${kindCounts.image ? ` (${kindCounts.image})` : ''}`, accent: '#06b6d4' },
+                  { id: 'video', label: `วิดีโอ${kindCounts.video ? ` (${kindCounts.video})` : ''}`, accent: '#f97316' },
+                  { id: 'audio', label: `เสียง${kindCounts.audio ? ` (${kindCounts.audio})` : ''}`, accent: '#a855f7' },
+                  { id: 'file', label: `ไฟล์${kindCounts.file ? ` (${kindCounts.file})` : ''}`, accent: '#10b981' },
                 ]}
               />
 
-              <SlidingTabs
-                value={sizeFilter}
-                onChange={setSizeFilter}
-                compact
-                options={[
-                  { id: 'all', label: 'ทุกขนาด', accent: '#14b8a6' },
-                  { id: 'no_tiny', label: 'ซ่อนไอคอนเล็ก', accent: '#14b8a6' },
-                  { id: 'medium', label: '> 500px', accent: '#14b8a6' },
-                  { id: 'large', label: '> 1000px', accent: '#14b8a6' },
-                ]}
-              />
+              {availableExts.length > 1 && (
+                <div className="flex items-center gap-1 flex-wrap">
+                  {(['all', ...availableExts] as string[]).map((ext) => (
+                    <button
+                      key={ext}
+                      onClick={() => setExtFilter(ext)}
+                      className={`px-2 py-1 rounded-md text-[11px] font-mono-code uppercase border transition ${
+                        extFilter === ext
+                          ? 'bg-teal-500/20 border-teal-400/60 text-teal-300 font-semibold'
+                          : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-white'
+                      }`}
+                    >
+                      {ext === 'all' ? 'ทุกสกุล' : ext}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {(filterKind === 'all' || filterKind === 'image') && (
+                <SlidingTabs
+                  value={sizeFilter}
+                  onChange={setSizeFilter}
+                  compact
+                  options={[
+                    { id: 'all', label: 'ทุกขนาด', accent: '#14b8a6' },
+                    { id: 'no_tiny', label: 'ซ่อนไอคอนเล็ก', accent: '#14b8a6' },
+                    { id: 'medium', label: '> 500px', accent: '#14b8a6' },
+                    { id: 'large', label: '> 1000px', accent: '#14b8a6' },
+                  ]}
+                />
+              )}
+
+              {items.length > 0 && (
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="กรองชื่อ/ลิงก์ (เช่น -banner)"
+                  className="studio-input !py-1 !px-2.5 text-xs w-44 sm:w-52"
+                />
+              )}
 
               {overlayInfo.overlayByBase.size > 0 && (
                 <label
@@ -1260,6 +1345,14 @@ export const DownloaderModule: React.FC = () => {
                 <Terminal size={13} /> ส่ง Local Engine
               </button>
               <button
+                onClick={downloadAllIndividually}
+                disabled={!selectedItems.length}
+                className="studio-btn !py-1.5 text-xs !border-emerald-500/40 !text-emerald-300"
+                title="ดาวน์โหลดทีละไฟล์ลงเครื่องโดยตรง (ไม่ต้องแตก ZIP)"
+              >
+                <Download size={13} /> โหลดทั้งหมด
+              </button>
+              <button
                 onClick={downloadSelectedZip}
                 disabled={!selectedItems.length}
                 className="studio-btn studio-btn-primary !py-1.5 text-xs"
@@ -1325,6 +1418,10 @@ export const DownloaderModule: React.FC = () => {
                       setLightbox({
                         url: item.kind === 'image' ? proxiedSrc : item.url,
                         overlayUrl: proxiedOverlay,
+                        fallbackUrl:
+                          item.kind === 'video' && !item.isBase64
+                            ? buildCloudProxyUrl(item.url, false, '', imgRef)
+                            : undefined,
                         title: item.title || item.url,
                         kind: item.kind,
                       });
@@ -1378,6 +1475,40 @@ export const DownloaderModule: React.FC = () => {
                       />
                       <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20 flex items-center justify-center">
                         <div className="w-10 h-10 rounded-full bg-black/65 border border-white/25 flex items-center justify-center text-red-400 shadow-lg backdrop-blur-xs">
+                          <Play size={18} />
+                        </div>
+                      </div>
+                    </div>
+                  ) : item.kind === 'video' && ['mp4', 'webm', 'mov', 'm4v'].includes(item.ext) ? (
+                    <div className="relative w-full h-full bg-black flex items-center justify-center">
+                      <video
+                        src={`${item.url.split('#')[0]}#t=0.1`}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        onLoadedMetadata={(e) => {
+                          const v = e.currentTarget;
+                          if (v.videoWidth && (!item.width || item.width !== v.videoWidth)) {
+                            setItems((prev) =>
+                              prev.map((x) =>
+                                x.id === item.id
+                                  ? { ...x, width: v.videoWidth, height: v.videoHeight }
+                                  : x
+                              )
+                            );
+                          }
+                        }}
+                        onError={(e) => {
+                          const v = e.currentTarget;
+                          if (!v.dataset.proxied) {
+                            v.dataset.proxied = '1';
+                            v.src = `${buildCloudProxyUrl(item.url, false, '', imgRef)}#t=0.1`;
+                          }
+                        }}
+                        className="w-full h-full object-contain"
+                      />
+                      <div className="absolute inset-0 bg-black/20 flex items-center justify-center pointer-events-none">
+                        <div className="w-10 h-10 rounded-full bg-black/65 border border-white/25 flex items-center justify-center text-white shadow-lg">
                           <Play size={18} />
                         </div>
                       </div>

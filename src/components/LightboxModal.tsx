@@ -8,6 +8,7 @@ export const LightboxModal: React.FC = () => {
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const [videoError, setVideoError] = useState(false);
+  const [useVideoFallback, setUseVideoFallback] = useState(false);
   const [audioError, setAudioError] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0, origX: 0, origY: 0 });
 
@@ -15,6 +16,7 @@ export const LightboxModal: React.FC = () => {
     setScale(1);
     setPos({ x: 0, y: 0 });
     setVideoError(false);
+    setUseVideoFallback(false);
     setAudioError(false);
   }, [lightbox]);
 
@@ -179,10 +181,16 @@ export const LightboxModal: React.FC = () => {
             </div>
           ) : (
             <video
-              src={lightbox.url}
+              src={useVideoFallback && lightbox.fallbackUrl ? lightbox.fallbackUrl : lightbox.url}
               controls
               autoPlay
-              onError={() => setVideoError(true)}
+              onError={() => {
+                if (!useVideoFallback && lightbox.fallbackUrl) {
+                  setUseVideoFallback(true);
+                } else {
+                  setVideoError(true);
+                }
+              }}
               onClick={(e) => e.stopPropagation()}
               className="max-w-[88vw] max-h-[80vh] rounded-lg shadow-2xl"
             />

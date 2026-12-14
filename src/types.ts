@@ -40,6 +40,7 @@ export interface ToastItem {
 export interface LightboxMedia {
   url: string;
   overlayUrl?: string;
+  fallbackUrl?: string;
   title?: string;
   kind: 'image' | 'video' | 'audio';
 }
