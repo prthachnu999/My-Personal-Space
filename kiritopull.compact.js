@@ -85,9 +85,9 @@ st=dv(FL+F+C+J+OH+'padding:4%'),
 info=dv('color:#6ef'),
 br=bar(J),
 show=()=>{
-const it=list[i],v=it.k=='v'&&it.e!='m3u8';sc=1;st.textContent='';
+const it=list[i],v=it.k=='v';sc=1;st.textContent='';
 med=ce(v?'video':'img',MM+R);
-med.src=v||it.k=='i'?it.u:og||'';if(v)med.controls=med.autoplay=1;
+med.src=it.u;if(v){med.controls=med.autoplay=1;if(og)med.poster=og;}
 st.append(med);info.textContent=i+1+'/'+list.length+(it.w?' '+it.w+'x'+it.h:'');
 },
 zm=z=>list[i].k=='i'&&(med.style.scale=sc=Math.max(.5,Math.min(5,z))),
