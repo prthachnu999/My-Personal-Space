@@ -807,6 +807,7 @@ export const MediaForgeModule: React.FC = () => {
         if (convFormat === 'pdf' && mergePdf) {
           const pdf = new jsPDF({ unit: 'px', compress: true });
           for (let i = 0; i < imageItems.length; i++) {
+            if (controller.signal.aborted) break;
             const c = await renderConvertCanvas(imageItems[i]);
             if (i === 0) pdf.deletePage(1);
             pdf.addPage([c.width, c.height], c.width > c.height ? 'l' : 'p');
@@ -818,6 +819,7 @@ export const MediaForgeModule: React.FC = () => {
           const pptx = new PptxGenJS();
           pptx.layout = 'LAYOUT_16x9';
           for (let i = 0; i < imageItems.length; i++) {
+            if (controller.signal.aborted) break;
             const c = await renderConvertCanvas(imageItems[i]);
             pptx.addSlide().addImage({
               data: c.toDataURL('image/jpeg', q),
@@ -836,6 +838,7 @@ export const MediaForgeModule: React.FC = () => {
         } else if (convFormat === 'docx') {
           const children: Paragraph[] = [];
           for (let i = 0; i < imageItems.length; i++) {
+            if (controller.signal.aborted) break;
             const c = await renderConvertCanvas(imageItems[i]);
             const blob = await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/jpeg', q));
             const buf = new Uint8Array(await blob.arrayBuffer());

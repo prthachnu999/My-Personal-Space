@@ -131,17 +131,21 @@ self.addEventListener('fetch', (event) => {
 
   if (url.origin !== self.location.origin) return;
 
-  // Navigation requests: Network-first with offline index.html fallback
-  if (req.mode === 'navigate') {
+  // Navigation & manifest.json: Network-first with offline fallback
+  if (req.mode === 'navigate' || url.pathname.endsWith('/manifest.json')) {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(FALLBACK_CACHE).then((c) => c.put('./index.html', copy));
+          if (res && res.ok) {
+            const copy = res.clone();
+            caches.open(FALLBACK_CACHE).then((c) => c.put(req.mode === 'navigate' ? './index.html' : req, copy));
+          }
           return res;
         })
         .catch(() =>
-          caches.match('./index.html').then((r) => r || caches.match('./'))
+          req.mode === 'navigate'
+            ? caches.match('./index.html').then((r) => r || caches.match('./'))
+            : caches.match(req)
         )
     );
     return;
