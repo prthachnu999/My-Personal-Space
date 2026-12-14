@@ -814,7 +814,9 @@ export const MediaForgeModule: React.FC = () => {
             pdf.addImage(c.toDataURL('image/jpeg', q), 'JPEG', 0, 0, c.width, c.height);
             updateTask(taskId, { progress: Math.round(((i + 1) / convertibleCount) * 90) });
           }
-          results.push({ name: `${prefix || 'MediaForge_'}${todayStamp()}.pdf`, blob: pdf.output('blob') });
+          if (!controller.signal.aborted) {
+            results.push({ name: `${prefix || 'MediaForge_'}${todayStamp()}.pdf`, blob: pdf.output('blob') });
+          }
         } else if (convFormat === 'pptx') {
           const pptx = new PptxGenJS();
           pptx.layout = 'LAYOUT_16x9';
@@ -831,10 +833,12 @@ export const MediaForgeModule: React.FC = () => {
             });
             updateTask(taskId, { progress: Math.round(((i + 1) / convertibleCount) * 90) });
           }
-          results.push({
-            name: `${prefix || 'Slides_'}${todayStamp()}.pptx`,
-            blob: (await pptx.write({ outputType: 'blob' })) as Blob,
-          });
+          if (!controller.signal.aborted) {
+            results.push({
+              name: `${prefix || 'Slides_'}${todayStamp()}.pptx`,
+              blob: (await pptx.write({ outputType: 'blob' })) as Blob,
+            });
+          }
         } else if (convFormat === 'docx') {
           const children: Paragraph[] = [];
           for (let i = 0; i < imageItems.length; i++) {
@@ -855,10 +859,12 @@ export const MediaForgeModule: React.FC = () => {
             );
             updateTask(taskId, { progress: Math.round(((i + 1) / convertibleCount) * 90) });
           }
-          results.push({
-            name: `${prefix || 'Document_'}${todayStamp()}.docx`,
-            blob: await Packer.toBlob(new Document({ sections: [{ children }] })),
-          });
+          if (!controller.signal.aborted) {
+            results.push({
+              name: `${prefix || 'Document_'}${todayStamp()}.docx`,
+              blob: await Packer.toBlob(new Document({ sections: [{ children }] })),
+            });
+          }
         } else {
           // 4-way parallel image conversion (3x-4x faster on large batches!)
           const imgOut: (OutEntry | null)[] = new Array(imageItems.length).fill(null);
