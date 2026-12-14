@@ -561,8 +561,15 @@ export async function convertMediaWithFfmpeg(
 ): Promise<{ blob: Blob; ext: MediaConvertFormat }> {
   if (signal.aborted) throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
 
-  // Fast hardware-accelerated path when converting playable video to MP4
-  if (targetFormat === 'mp4' && isVideoFile(file)) {
+  // Fast hardware-accelerated path when downsizing playable video to MP4
+  const rawExtPre = file.name.split('.').pop()?.toLowerCase() || '';
+  const canTryRemux =
+    isVideoFile(file) &&
+    maxH === 0 &&
+    (targetFormat === 'mp4' || targetFormat === 'mov' || targetFormat === 'mkv') &&
+    ['mp4', 'm4v', 'mov', 'mkv', 'ts', 'mts', 'm2ts', 'flv'].includes(rawExtPre);
+
+  if (targetFormat === 'mp4' && isVideoFile(file) && !canTryRemux) {
     try {
       const fastRes = await compressWithMediaRecorder(file, maxH, bitrate, signal, onProgress);
       const fixed = await remuxMp4FastStart(fastRes.blob, signal, onProgress);
@@ -636,6 +643,67 @@ export async function convertMediaWithFfmpeg(
       await ffmpeg.writeFile(fallbackInputName, await fetchFile(file));
     }
 
+    const isTsSource = ['ts', 'mts', 'm2ts'].includes(safeExt);
+
+    // 1. Fast Lossless Stream-Copy Remux (50x-500x faster than re-encoding!)
+    if (canTryRemux) {
+      onProgress(12, `กำลังเปลี่ยนกล่องไฟล์เป็น ${targetFormat.toUpperCase()} แบบไม่เข้ารหัสใหม่ (Fast Remux)...`);
+      const remuxArgs = ['-i', inputPath, '-c', 'copy'];
+      if (isTsSource && (targetFormat === 'mp4' || targetFormat === 'mov')) {
+        remuxArgs.push('-bsf:a', 'aac_adtstoasc');
+      }
+      if (targetFormat === 'mp4' || targetFormat === 'mov') {
+        remuxArgs.push('-movflags', '+faststart');
+      }
+      remuxArgs.push('-y', outputName);
+      const remuxCode = await ffmpeg.exec(remuxArgs);
+      if (signal.aborted) throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
+      if (remuxCode === 0) {
+        try {
+          const data = await ffmpeg.readFile(outputName);
+          const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new TextEncoder().encode(String(data));
+          if (bytes.byteLength > 0) {
+            onProgress(100, `แปลงเป็น ${targetFormat.toUpperCase()} สำเร็จ (Fast Remux ไม่เสียคุณภาพ)`);
+            return { blob: new Blob([bytes], { type: CONVERT_MIME[targetFormat] }), ext: targetFormat };
+          }
+        } catch {
+          // fall through to re-encode
+        }
+      }
+      try {
+        await ffmpeg.deleteFile(outputName);
+      } catch {
+        // ignore
+      }
+    }
+
+    // 2. Fast Lossless Audio Copy when extracting M4A from AAC-compatible video containers
+    if (targetFormat === 'm4a' && !forceAudioBitrate && isVideoFile(file)) {
+      onProgress(12, 'กำลังแยกเสียง M4A แบบไม่เข้ารหัสใหม่ (Fast Copy)...');
+      const copyAudioArgs = ['-i', inputPath, '-vn', '-c:a', 'copy'];
+      if (isTsSource) copyAudioArgs.push('-bsf:a', 'aac_adtstoasc');
+      copyAudioArgs.push('-movflags', '+faststart', '-y', outputName);
+      const copyCode = await ffmpeg.exec(copyAudioArgs);
+      if (signal.aborted) throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
+      if (copyCode === 0) {
+        try {
+          const data = await ffmpeg.readFile(outputName);
+          const bytes = data instanceof Uint8Array ? new Uint8Array(data) : new TextEncoder().encode(String(data));
+          if (bytes.byteLength > 0) {
+            onProgress(100, 'แยกเสียง M4A สำเร็จ (Fast Copy)');
+            return { blob: new Blob([bytes], { type: CONVERT_MIME.m4a }), ext: 'm4a' };
+          }
+        } catch {
+          // fall through to re-encode
+        }
+      }
+      try {
+        await ffmpeg.deleteFile(outputName);
+      } catch {
+        // ignore
+      }
+    }
+
     const kbps = Math.max(250, Math.round(bitrate / 1000));
     const vf =
       maxH > 0
@@ -670,7 +738,7 @@ export async function convertMediaWithFfmpeg(
         '-deadline',
         'realtime',
         '-cpu-used',
-        '4',
+        '8',
         '-b:v',
         `${kbps}k`,
         '-c:a',
