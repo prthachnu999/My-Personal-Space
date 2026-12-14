@@ -58,7 +58,7 @@ if((kf!='*'&&i.k!=kf)||(ef!='*'&&i.e!=ef)||(noAd&&(i.ad||i.k=='i'&&isBan(i)))||(
 if(dd){if(sn.has(i.dk))return 0;sn.add(i.dk);}
 return 1;
 });},
-dl=(it,ix)=>open(API+'/proxy?'+sp({url:it.u,dl:1,filename:'k'+ix+'.'+it.e,referer:L.href}),'_blank'),
+dl=(it,ix)=>{const a=ce('a');a.href=API+'/proxy?'+sp({url:it.u,dl:1,filename:'k'+ix+'.'+it.e,referer:L.href});a.download=1;a.click();},
 goDl=(it,ix)=>it.e=='m3u8'?toApp(it.u):dl(it,ix),
 toApp=v=>{
 const go=p=>{const u=APP+'?'+sp(p)+'#downloader',w=open(u,'_blank');return w||(L.href=u,0);};
@@ -106,7 +106,7 @@ const vis=getVis(),sel=vis.filter(i=>i.s),allS=vis.length&&sel.length==vis.lengt
 ttl.textContent='Kirito '+sel.length+'/'+vis.length;
 [hb,b1,b2,gr].map(x=>x.textContent='');
 hb.append(
-bt(DLB+' '+sel.length,TL,()=>sel.forEach((it,ix)=>setTimeout(goDl,ix*280,it,ix))),
+bt(DLB+' '+sel.length,TL,()=>sel.forEach((it,ix)=>setTimeout(goDl,ix*650,it,ix))),
 bt(TX[0]+' '+sel.length,'#08b',()=>toApp(!sel.length?L.href:sel.length<2&&sel[0].k=='v'?sel[0].u:sel.map(i=>i.u))),
 bt(IC[2],Z,()=>render(items=scan())),
 bt(IC[3],RD,()=>host.remove())

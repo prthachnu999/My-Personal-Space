@@ -77,12 +77,16 @@ function guessMediaKind(
 }
 
 function extractMediaFromText(raw: string, baseUrl: string): MediaItem[] {
-  const regex = /(?:https?:\/\/|\/\/|data:image\/[a-z0-9+.-]+;base64,)[^\s"'<>`\\)]+/gi;
+  const regex = /(?:https?:\/\/|\/\/|data:image\/[a-z0-9+.-]+;base64,)[^\s"'<>`\\]+/gi;
   const srcRegex = /(?:src|href|data-src|poster)=["']([^"']+)["']/gi;
   const found = new Set<string>();
 
   for (const m of raw.matchAll(regex)) {
     let u = m[0].replace(/\\u002F/g, '/').replace(/\\\//g, '/');
+    while (u.endsWith(')') && (u.match(/\(/g)?.length || 0) < (u.match(/\)/g)?.length || 0)) {
+      u = u.slice(0, -1);
+    }
+    u = u.replace(/[,;]+$/, '');
     if (u.startsWith('//')) u = 'https:' + u;
     found.add(u);
   }
