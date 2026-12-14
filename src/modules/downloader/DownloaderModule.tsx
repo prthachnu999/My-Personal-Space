@@ -535,7 +535,7 @@ export const DownloaderModule: React.FC = () => {
         const cleanUrl = item.url.toLowerCase().split('?')[0].split('#')[0];
         if (!item.isBase64 && adUrlRe.test(cleanUrl)) return false;
         if (item.width && item.height) {
-          const isWideBanner = item.width >= 450 && item.height <= 220 && item.width / item.height >= 3.2;
+          const isWideBanner = item.width >= 300 && item.height <= 220 && item.width / item.height >= 2.9;
           const isTallSky = item.height >= 450 && item.width <= 180 && item.height / item.width >= 3.2;
           if (isWideBanner || isTallSky) return false;
         }
@@ -850,7 +850,8 @@ export const DownloaderModule: React.FC = () => {
       });
       await downloadSingleItem(selectedItems[i], i);
       if (i < selectedItems.length - 1 && !ctrl.signal.aborted) {
-        await new Promise((r) => setTimeout(r, 260));
+        const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
+        await new Promise((r) => setTimeout(r, isMobile ? 850 : 350));
       }
     }
     if (ctrl.signal.aborted) {
