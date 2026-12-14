@@ -131,11 +131,7 @@ export const LightboxModal: React.FC = () => {
         onPointerCancel={() => setDragging(false)}
       >
         {lightbox.kind === 'image' && (
-          <img
-            src={lightbox.url}
-            alt={lightbox.title || ''}
-            referrerPolicy="no-referrer"
-            draggable={false}
+          <div
             onClick={(e) => e.stopPropagation()}
             onDoubleClick={(e) => {
               e.stopPropagation();
@@ -146,8 +142,25 @@ export const LightboxModal: React.FC = () => {
               transform: `translate(${pos.x}px, ${pos.y}px) scale(${scale})`,
               cursor: scale > 1 ? (dragging ? 'grabbing' : 'grab') : 'zoom-in',
             }}
-            className="max-w-[90vw] max-h-[82vh] rounded-lg shadow-2xl transition-transform duration-75"
-          />
+            className="relative inline-flex items-center justify-center transition-transform duration-75"
+          >
+            <img
+              src={lightbox.url}
+              alt={lightbox.title || ''}
+              referrerPolicy="no-referrer"
+              draggable={false}
+              className="max-w-[90vw] max-h-[82vh] rounded-lg shadow-2xl block"
+            />
+            {lightbox.overlayUrl && (
+              <img
+                src={lightbox.overlayUrl}
+                alt=""
+                referrerPolicy="no-referrer"
+                draggable={false}
+                className="absolute inset-0 w-full h-full object-contain pointer-events-none rounded-lg"
+              />
+            )}
+          </div>
         )}
         {lightbox.kind === 'video' &&
           (videoError ? (

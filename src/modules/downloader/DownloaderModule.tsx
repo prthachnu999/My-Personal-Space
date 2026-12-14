@@ -146,6 +146,69 @@ async function fetchMediaBlob(item: MediaItem, fallbackReferer = ''): Promise<Bl
   return null;
 }
 
+async function loadBlobAsImage(blob: Blob): Promise<HTMLImageElement> {
+  const objUrl = URL.createObjectURL(blob);
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      resolve(img);
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(objUrl);
+      reject(err);
+    };
+    img.src = objUrl;
+  });
+}
+
+async function composeMergedImageBlob(
+  baseItem: MediaItem,
+  overlayUrl: string,
+  fallbackReferer = ''
+): Promise<{ blob: Blob; ext: string } | null> {
+  const overlayItem: MediaItem = {
+    id: 'ov',
+    url: overlayUrl,
+    kind: 'image',
+    ext: 'png',
+    selected: true,
+    referer: baseItem.referer,
+  };
+  const [baseBlob, overlayBlob] = await Promise.all([
+    fetchMediaBlob(baseItem, fallbackReferer),
+    fetchMediaBlob(overlayItem, fallbackReferer),
+  ]);
+  if (!baseBlob) return null;
+  if (!overlayBlob) return { blob: baseBlob, ext: baseItem.ext };
+  try {
+    const [baseImg, overImg] = await Promise.all([
+      loadBlobAsImage(baseBlob),
+      loadBlobAsImage(overlayBlob),
+    ]);
+    const w = baseImg.naturalWidth || overImg.naturalWidth;
+    const h = baseImg.naturalHeight || overImg.naturalHeight;
+    if (!w || !h) return { blob: baseBlob, ext: baseItem.ext };
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return { blob: baseBlob, ext: baseItem.ext };
+    ctx.drawImage(baseImg, 0, 0, w, h);
+    ctx.drawImage(overImg, 0, 0, w, h);
+    const mergedBlob = await new Promise<Blob | null>((res) =>
+      canvas.toBlob((b) => res(b), 'image/webp', 0.95)
+    );
+    if (mergedBlob) return { blob: mergedBlob, ext: 'webp' };
+    const pngBlob = await new Promise<Blob | null>((res) =>
+      canvas.toBlob((b) => res(b), 'image/png')
+    );
+    return pngBlob ? { blob: pngBlob, ext: 'png' } : { blob: baseBlob, ext: baseItem.ext };
+  } catch {
+    return { blob: baseBlob, ext: baseItem.ext };
+  }
+}
+
 export const DownloaderModule: React.FC = () => {
   const { notify, setLightbox, companionUrl, startTask, updateTask, finishTask } = useApp();
   const [tab, setTab] = useState<'auto' | 'manual' | 'bookmarklet'>('auto');
@@ -157,6 +220,7 @@ export const DownloaderModule: React.FC = () => {
   const [sizeFilter, setSizeFilter] = useState<'all' | 'no_tiny' | 'medium' | 'large'>('all');
   const [dedupe, setDedupe] = useState(true);
   const [hideAds, setHideAds] = useState(true);
+  const [mergeLayers, setMergeLayers] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [apiWarning, setApiWarning] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -417,11 +481,45 @@ export const DownloaderModule: React.FC = () => {
     };
   }, [items]);
 
+  const overlayInfo = useMemo(() => {
+    const overlayByBase = new Map<string, string>();
+    const overlayUrls = new Set<string>();
+    const registerPair = (baseUrl: string | undefined, overUrl: string | undefined) => {
+      if (!baseUrl || !overUrl || baseUrl === overUrl || overlayByBase.has(baseUrl)) return;
+      overlayByBase.set(baseUrl, overUrl);
+      overlayUrls.add(overUrl);
+    };
+
+    const cleanMap = new Map<string, string>();
+    const overMap = new Map<string, string>();
+    for (const it of items) {
+      if (it.kind !== 'image' || it.isBase64) continue;
+      const clean = it.url.split('?')[0].split('#')[0];
+      const mOver = clean.match(/\/(?:thai|overlay|text|trans|tl)\/(.+)$/i);
+      const mBase = clean.match(/\/(?:clean|image|images|img|pages?|raw|orig|original)\/(.+)$/i);
+      if (mOver) overMap.set(mOver[1].toLowerCase(), it.url);
+      else if (mBase) cleanMap.set(mBase[1].toLowerCase(), it.url);
+    }
+    for (const [key, overUrl] of overMap.entries()) {
+      registerPair(cleanMap.get(key), overUrl);
+    }
+
+    if (manualCode) {
+      const bgDualRe = /background-image\s*:\s*url\(\s*['"]?(https?:\/\/[^'")\s]+)['"]?\s*\)\s*,\s*url\(\s*['"]?(https?:\/\/[^'")\s]+)['"]?\s*\)/gi;
+      for (const m of manualCode.matchAll(bgDualRe)) {
+        registerPair(m[2].replace(/&amp;/gi, '&'), m[1].replace(/&amp;/gi, '&'));
+      }
+    }
+
+    return { overlayByBase, overlayUrls };
+  }, [items, manualCode]);
+
   const visibleItems = useMemo(() => {
     const seen = new Set<string>();
-    const adUrlRe = /(?:^|[-_/])(?:728x90|728x200|728x100|468x60|320x100|320x50|970x90|970x250|160x600|120x600|ufabet|ufa\d+|ufaza|ufagaol|ufafat|ufanance|ufac\d+|pgslot|pigpgslot|sagame|sa168\d*|sexygame\d*|sexy365|sexy355|baccarat|sbobet|bet168|bet888|lotto\d+|slot\d+|mahagame\d*|ssgame\d*|kingdom66|pgk44|pgw44)(?:[-_./]|$)/i;
+    const adUrlRe = /(?:^|[-_/])(?:728x90|728x200|728x100|468x60|320x100|320x50|970x90|970x250|160x600|120x600|apple-touch-icon|favicon|ufabet|ufa\d+|ufaza|ufagaol|ufafat|ufanance|ufac\d+|pgslot|pigpgslot|sagame|sa168\d*|sexygame\d*|sexy365|sexy355|baccarat|sbobet|bet168|bet888|lotto\d+|slot\d+|mahagame\d*|ssgame\d*|kingdom66|pgk44|pgw44)(?:[-_./]|$)/i;
     return items.filter((item) => {
       if (filterKind !== 'all' && item.kind !== filterKind) return false;
+      if (mergeLayers && item.kind === 'image' && overlayInfo.overlayUrls.has(item.url)) return false;
       if (hideAds && item.kind === 'image') {
         const cleanUrl = item.url.toLowerCase().split('?')[0].split('#')[0];
         if (!item.isBase64 && adUrlRe.test(cleanUrl)) return false;
@@ -444,7 +542,7 @@ export const DownloaderModule: React.FC = () => {
       }
       return true;
     });
-  }, [items, filterKind, sizeFilter, dedupe, hideAds]);
+  }, [items, filterKind, sizeFilter, dedupe, hideAds, mergeLayers, overlayInfo]);
 
   const selectedItems = visibleItems.filter((i) => i.selected);
 
@@ -668,6 +766,19 @@ export const DownloaderModule: React.FC = () => {
         return;
       }
 
+      const overlayUrl = mergeLayers ? overlayInfo.overlayByBase.get(item.url) : undefined;
+      if (overlayUrl && item.kind === 'image') {
+        const merged = await composeMergedImageBlob(item, overlayUrl, ref);
+        if (merged) {
+          const mergedName = item.title
+            ? `${item.title.slice(0, 48).replace(/[\\/:*?"<>|]/g, '_')}.${merged.ext}`
+            : `kirito_${String(idx + 1).padStart(3, '0')}.${merged.ext}`;
+          saveAs(merged.blob, mergedName);
+          notify('รวมเลเยอร์และดาวน์โหลดเรียบร้อย', 'success');
+          return;
+        }
+      }
+
       const blob = await fetchMediaBlob(item, ref);
       if (blob) {
         saveAs(blob, baseName);
@@ -695,9 +806,17 @@ export const DownloaderModule: React.FC = () => {
         while (cursor < selectedItems.length) {
           const i = cursor++;
           const item = selectedItems[i];
-          const blob = await fetchMediaBlob(item, ref);
-          if (blob) {
-            results[i] = { name: `media_${String(i + 1).padStart(3, '0')}.${item.ext}`, blob };
+          const overlayUrl = mergeLayers ? overlayInfo.overlayByBase.get(item.url) : undefined;
+          if (overlayUrl && item.kind === 'image') {
+            const merged = await composeMergedImageBlob(item, overlayUrl, ref);
+            if (merged) {
+              results[i] = { name: `media_${String(i + 1).padStart(3, '0')}.${merged.ext}`, blob: merged.blob };
+            }
+          } else {
+            const blob = await fetchMediaBlob(item, ref);
+            if (blob) {
+              results[i] = { name: `media_${String(i + 1).padStart(3, '0')}.${item.ext}`, blob };
+            }
           }
           completed++;
           updateTask(taskId, {
@@ -1056,6 +1175,21 @@ export const DownloaderModule: React.FC = () => {
                 ]}
               />
 
+              {overlayInfo.overlayByBase.size > 0 && (
+                <label
+                  className="flex items-center gap-1.5 text-xs text-cyan-300 font-medium cursor-pointer pl-1"
+                  title="รวมภาพหลัก + เลเยอร์คำแปลซ้อนกันเป็นภาพเดียวทั้งตอนดูและตอนโหลด/ZIP (เอาติ๊กออกเพื่อแยกไฟล์)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={mergeLayers}
+                    onChange={(e) => setMergeLayers(e.target.checked)}
+                    className="accent-cyan-400"
+                  />
+                  รวมภาพซ้อน ({overlayInfo.overlayByBase.size} คู่)
+                </label>
+              )}
+
               <label className="flex items-center gap-1.5 text-xs text-[var(--text-secondary)] cursor-pointer pl-1">
                 <input
                   type="checkbox"
@@ -1168,7 +1302,12 @@ export const DownloaderModule: React.FC = () => {
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3">
-            {visibleItems.map((item, idx) => (
+            {visibleItems.map((item, idx) => {
+              const overlayUrl = mergeLayers && item.kind === 'image' ? overlayInfo.overlayByBase.get(item.url) : undefined;
+              const imgRef = item.referer || scanUrl || manualBase;
+              const proxiedSrc = item.isBase64 ? item.url : buildCloudProxyUrl(item.url, false, '', imgRef);
+              const proxiedOverlay = overlayUrl ? buildCloudProxyUrl(overlayUrl, false, '', imgRef) : undefined;
+              return (
               <div
                 key={item.id}
                 className={`studio-elevated overflow-hidden flex flex-col border transition ${
@@ -1183,30 +1322,46 @@ export const DownloaderModule: React.FC = () => {
                   }`}
                   onClick={() => {
                     if (item.kind !== 'file') {
-                      setLightbox({ url: item.url, title: item.title || item.url, kind: item.kind });
+                      setLightbox({
+                        url: item.kind === 'image' ? proxiedSrc : item.url,
+                        overlayUrl: proxiedOverlay,
+                        title: item.title || item.url,
+                        kind: item.kind,
+                      });
                     }
                   }}
                 >
                   {item.kind === 'image' ? (
-                    <img
-                      src={item.isBase64 ? item.url : buildCloudProxyUrl(item.url, false, '', item.referer || scanUrl || manualBase)}
-                      alt=""
-                      referrerPolicy="no-referrer"
-                      loading="lazy"
-                      onLoad={(e) => {
-                        const img = e.currentTarget;
-                        if (img.naturalWidth && (!item.width || item.width !== img.naturalWidth)) {
-                          setItems((prev) =>
-                            prev.map((x) =>
-                              x.id === item.id
-                                ? { ...x, width: img.naturalWidth, height: img.naturalHeight }
-                                : x
-                            )
-                          );
-                        }
-                      }}
-                      className="max-w-full max-h-full object-contain rounded"
-                    />
+                    <div className="relative w-full h-full flex items-center justify-center">
+                      <img
+                        src={proxiedSrc}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        onLoad={(e) => {
+                          const img = e.currentTarget;
+                          if (img.naturalWidth && (!item.width || item.width !== img.naturalWidth)) {
+                            setItems((prev) =>
+                              prev.map((x) =>
+                                x.id === item.id
+                                  ? { ...x, width: img.naturalWidth, height: img.naturalHeight }
+                                  : x
+                              )
+                            );
+                          }
+                        }}
+                        className="max-w-full max-h-full object-contain rounded"
+                      />
+                      {proxiedOverlay && (
+                        <img
+                          src={proxiedOverlay}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          className="absolute inset-0 w-full h-full object-contain pointer-events-none rounded"
+                        />
+                      )}
+                    </div>
                   ) : item.kind === 'file' ? (
                     <div className="flex flex-col items-center gap-1 text-emerald-400 px-2 text-center">
                       <FileText size={26} />
@@ -1246,8 +1401,12 @@ export const DownloaderModule: React.FC = () => {
                     className="absolute top-2 left-2 w-4 h-4 accent-cyan-400 cursor-pointer"
                   />
 
-                  <span className="absolute top-2 right-2 text-[10px] font-mono-code uppercase px-1.5 py-0.5 rounded bg-black/75 text-white">
-                    {item.isBase64 ? `B64 ${item.ext}` : item.ext}
+                  <span
+                    className={`absolute top-2 right-2 text-[10px] font-mono-code uppercase px-1.5 py-0.5 rounded ${
+                      proxiedOverlay ? 'bg-cyan-500/85 text-slate-950 font-bold' : 'bg-black/75 text-white'
+                    }`}
+                  >
+                    {proxiedOverlay ? `รวมเลเยอร์ • ${item.ext}` : item.isBase64 ? `B64 ${item.ext}` : item.ext}
                   </span>
 
                   {item.width && item.height && (
@@ -1336,7 +1495,8 @@ export const DownloaderModule: React.FC = () => {
                   )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
