@@ -2,7 +2,7 @@
 const D=document,L=location,ID='krt-ov',o=D.getElementById(ID);
 if(o){o.remove();return;}
 const API='https://kirito-media-api.kirito-studio.workers.dev',APP='https://prthachnu999.github.io/My-Personal-Space/',
-AD=/doubleclick|googlead|adnxs|bet\w*|ufa\w*|slot|sagame|728x|160x600|favicon|\/ads?\//i,
+AD=/doubleclick|googlead|adnxs|bet\w*|ufa\w*|slot|sagame|728x|160x600|favicon|apple-touch|\/ads?\//i,
 SOC=/"(?:(?:browser_native_[hs]d|playable|progressive|video)_url\w*|[hs]d_src)":"(https:[^"]+)"|"video_versions":\[\{[^}]*"url":"(https:[^"]+)"/i,
 F='display:flex;',C='align-items:center;',J='justify-content:center;',W='flex-wrap:wrap;',R='border-radius:8px;',B='background:',P='position:',Z='#333',K='#222',CY='#0bd',BG='#151518',RD='#d22',TL='#098',DK='color:#011;',CPTR='cursor:pointer;',BB='border-bottom:1px solid #333;',FX=P+'fixed;inset:0;z-index:9999999;',BD=P+'absolute;'+B+'#000c;font-size:11px;padding:1px 5px;'+R,FC=F+'flex-direction:column;',OH='overflow:hidden;',FL='flex:1;',MM='max-width:100%;max-height:100%;object-fit:contain;',IC='\u2b07\u29c9\u21bb\u2715\u25b6',
 ce=(t,s,x)=>{const e=D.createElement(t);if(s)e.style.cssText=s;if(x!=null)e.textContent=x;return e;},
