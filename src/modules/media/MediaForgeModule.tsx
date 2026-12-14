@@ -210,11 +210,14 @@ async function renderPdfPages(
   const pdfjs = await import('pdfjs-dist');
   pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
   const pdf = await pdfjs.getDocument({ data }).promise;
+  const maxEdge = /Android|iPhone|iPad/i.test(navigator.userAgent) ? 1600 : 2000;
   try {
     for (let p = 1; p <= pdf.numPages; p++) {
       if (signal?.aborted) throw new DOMException('ยกเลิกโดยผู้ใช้', 'AbortError');
       const page = await pdf.getPage(p);
-      const vp = page.getViewport({ scale });
+      const baseVp = page.getViewport({ scale: 1 });
+      const cappedScale = Math.min(scale, maxEdge / Math.max(baseVp.width || 1, baseVp.height || 1));
+      const vp = page.getViewport({ scale: Math.max(0.5, cappedScale) });
       const c = document.createElement('canvas');
       c.width = Math.round(vp.width);
       c.height = Math.round(vp.height);
@@ -223,6 +226,8 @@ async function renderPdfPages(
       ctx.fillRect(0, 0, c.width, c.height);
       await page.render({ canvasContext: ctx, viewport: vp }).promise;
       await onPage(c, p, pdf.numPages);
+      c.width = 0;
+      c.height = 0;
       page.cleanup();
     }
   } finally {
@@ -474,7 +479,8 @@ export const MediaForgeModule: React.FC = () => {
   };
 
   const handleFiles = async (files: File[]) => {
-    const taskId = startTask('กำลังนำเข้าไฟล์เข้า Media Forge', 'media');
+    const importCtrl = new AbortController();
+    const taskId = startTask('กำลังนำเข้าไฟล์เข้า Media Forge', 'media', undefined, () => importCtrl.abort());
     const added: MediaQueueItem[] = [];
     let sawVideo = false;
 
@@ -597,20 +603,33 @@ export const MediaForgeModule: React.FC = () => {
         }
       } else if (lower.endsWith('.pdf')) {
         try {
-          await renderPdfPages(await f.arrayBuffer(), 1.8, async (c, p) => {
-            const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/jpeg', 0.92));
-            if (blob) {
-              const item = await pushImageFile(
-                new File([blob], `${getBaseName(f.name)}_p${String(p).padStart(2, '0')}.jpg`, {
-                  type: 'image/jpeg',
-                }),
-                'PDF'
-              );
-              if (item) added.push(item);
-            }
-          });
-        } catch {
-          notify(`แยกหน้า PDF ${f.name} ไม่สำเร็จ`, 'warning');
+          await renderPdfPages(
+            await f.arrayBuffer(),
+            1.8,
+            async (c, p, total) => {
+              updateTask(taskId, {
+                progress: Math.round(((i + p / Math.max(1, total)) / files.length) * 95),
+                detail: `${f.name} (หน้า ${p}/${total})`,
+              });
+              const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/jpeg', 0.9));
+              if (blob) {
+                const item = await pushImageFile(
+                  new File([blob], `${getBaseName(f.name)}_p${String(p).padStart(2, '0')}.jpg`, {
+                    type: 'image/jpeg',
+                  }),
+                  'PDF'
+                );
+                if (item) added.push(item);
+              }
+            },
+            importCtrl.signal
+          );
+        } catch (err) {
+          if (importCtrl.signal.aborted) {
+            notify('ยกเลิกการนำเข้า PDF แล้ว', 'warning');
+            break;
+          }
+          notify(`แยกหน้า PDF ${f.name} ไม่สำเร็จ (${(err as Error).message || 'ไฟล์อาจเสียหาย'})`, 'warning');
         }
       } else if (f.type.startsWith('image/')) {
         const item = await pushImageFile(f, 'IMG');
