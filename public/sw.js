@@ -48,6 +48,7 @@ self.addEventListener('activate', (event) => {
 const SHARE_CACHE = 'personal-space-shared-files';
 
 async function handleShareTarget(req) {
+  const scopeUrl = (self.registration && self.registration.scope) || new URL('./', self.location.href).href;
   try {
     const formData = await req.formData();
     const files = formData
@@ -60,7 +61,7 @@ async function handleShareTarget(req) {
       const manifest = [];
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
-        const key = `/__krt_shared_file_${i}`;
+        const key = new URL(`/__krt_shared_file_${i}`, scopeUrl).href;
         const name = f.name || `shared_${i + 1}`;
         const type = f.type || 'application/octet-stream';
         manifest.push({ key, name, type, lastModified: f.lastModified || Date.now() });
@@ -74,12 +75,12 @@ async function handleShareTarget(req) {
         );
       }
       await cache.put(
-        new Request('/__krt_shared_manifest.json'),
+        new Request(new URL('/__krt_shared_manifest.json', scopeUrl).href),
         new Response(JSON.stringify(manifest), {
           headers: { 'Content-Type': 'application/json' },
         })
       );
-      return Response.redirect('./?shared_files=1', 303);
+      return Response.redirect(new URL('?shared_files=1', scopeUrl).href, 303);
     }
 
     const qs = new URLSearchParams();
@@ -90,9 +91,9 @@ async function handleShareTarget(req) {
     if (typeof text === 'string' && text.trim()) qs.set('share_text', text.trim());
     if (typeof shareUrl === 'string' && shareUrl.trim()) qs.set('share_url', shareUrl.trim());
     const q = qs.toString();
-    return Response.redirect(q ? `./?${q}#downloader` : './#downloader', 303);
+    return Response.redirect(new URL(q ? `?${q}#downloader` : '#downloader', scopeUrl).href, 303);
   } catch {
-    return Response.redirect('./#downloader', 303);
+    return Response.redirect(new URL('#downloader', scopeUrl).href, 303);
   }
 }
 
