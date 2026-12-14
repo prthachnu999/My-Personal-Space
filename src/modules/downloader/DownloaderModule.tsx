@@ -1441,7 +1441,23 @@ export const DownloaderModule: React.FC = () => {
                   }`}
                   onClick={() => {
                     if (item.kind !== 'file') {
-                      setLightbox({
+                      const playable = visibleItems.filter(
+                        (v): v is MediaItem & { kind: 'image' | 'video' | 'audio' } => v.kind !== 'file'
+                      );
+                      const slides = playable.map((v) => {
+                        const ov = mergeLayers && v.kind === 'image' ? overlayInfo.overlayByBase.get(v.url) : undefined;
+                        const r = v.referer || scanUrl || manualBase;
+                        return {
+                          url: v.kind === 'image' ? (v.isBase64 ? v.url : buildCloudProxyUrl(v.url, false, '', r)) : v.url,
+                          overlayUrl: ov ? buildCloudProxyUrl(ov, false, '', r) : undefined,
+                          fallbackUrl:
+                            v.kind === 'video' && !v.isBase64 ? buildCloudProxyUrl(v.url, false, '', r) : undefined,
+                          title: v.title || v.url,
+                          kind: v.kind,
+                        };
+                      });
+                      const startIdx = Math.max(0, playable.findIndex((v) => v.id === item.id));
+                      const active = slides[startIdx] || {
                         url: item.kind === 'image' ? proxiedSrc : item.url,
                         overlayUrl: proxiedOverlay,
                         fallbackUrl:
@@ -1450,7 +1466,8 @@ export const DownloaderModule: React.FC = () => {
                             : undefined,
                         title: item.title || item.url,
                         kind: item.kind,
-                      });
+                      };
+                      setLightbox({ ...active, items: slides, index: startIdx });
                     }
                   }}
                 >

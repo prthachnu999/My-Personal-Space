@@ -38,12 +38,17 @@ export interface ToastItem {
   type: 'info' | 'success' | 'warning' | 'error';
 }
 
-export interface LightboxMedia {
+export interface LightboxSlide {
   url: string;
   overlayUrl?: string;
   fallbackUrl?: string;
   title?: string;
   kind: 'image' | 'video' | 'audio';
+}
+
+export interface LightboxMedia extends LightboxSlide {
+  items?: LightboxSlide[];
+  index?: number;
 }
 
 export interface ModuleMeta {

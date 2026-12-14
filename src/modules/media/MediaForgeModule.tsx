@@ -344,16 +344,19 @@ export const MediaForgeModule: React.FC = () => {
   };
 
   const openFilePreview = async (item: MediaQueueItem) => {
-    if (item.kind === 'image' && item.origUrl) {
-      setLightbox({ url: item.outUrl || item.origUrl, title: item.name, kind: 'image' });
-      return;
-    }
-    if (item.kind === 'video' && item.origUrl) {
-      setLightbox({ url: item.outUrl || item.origUrl, title: item.name, kind: 'video' });
-      return;
-    }
-    if (item.kind === 'audio' && item.origUrl) {
-      setLightbox({ url: item.outUrl || item.origUrl, title: item.name, kind: 'audio' });
+    if ((item.kind === 'image' || item.kind === 'video' || item.kind === 'audio') && item.origUrl) {
+      const mediaQueue = items.filter(
+        (x): x is MediaQueueItem & { kind: 'image' | 'video' | 'audio'; origUrl: string } =>
+          (x.kind === 'image' || x.kind === 'video' || x.kind === 'audio') && Boolean(x.origUrl)
+      );
+      const slides = mediaQueue.map((x) => ({
+        url: x.outUrl || x.origUrl,
+        title: x.name,
+        kind: x.kind,
+      }));
+      const startIdx = Math.max(0, mediaQueue.findIndex((x) => x.id === item.id));
+      const active = slides[startIdx] || { url: item.outUrl || item.origUrl, title: item.name, kind: item.kind };
+      setLightbox({ ...active, items: slides, index: startIdx });
       return;
     }
     closeFilePreview();
@@ -500,13 +503,80 @@ export const MediaForgeModule: React.FC = () => {
         try {
           const zip = await JSZip.loadAsync(f);
           const tag = 'ZIP';
-          for (const [path, entry] of Object.entries(zip.files)) {
-            if (entry.dir) continue;
-            if (/\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(path)) {
+          const entries = Object.entries(zip.files)
+            .filter(([p, e]) => !e.dir && !p.startsWith('__MACOSX/') && !p.split('/').pop()?.startsWith('._'))
+            .sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }));
+          for (const [path, entry] of entries) {
+            const base = path.split('/').pop() || 'extracted';
+            const extLow = base.toLowerCase();
+            if (/\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(extLow)) {
               const blob = await entry.async('blob');
-              const base = path.split('/').pop() || 'extracted.png';
               const item = await pushImageFile(new File([blob], base, { type: blob.type || 'image/png' }), tag);
               if (item) added.push(item);
+            } else if (getOfficeType(base)) {
+              const blob = await entry.async('blob');
+              const docFile = new File([blob], base, { type: blob.type || 'application/octet-stream' });
+              const info = await inspectOfficeFile(docFile).catch(() => null);
+              if (info) {
+                added.push({
+                  id: uid('mf'),
+                  name: base,
+                  file: docFile,
+                  kind: 'document',
+                  sourceTag: tag,
+                  docInfo: info,
+                  status: 'idle',
+                });
+              }
+            } else if (isVideoFile(new File([], base))) {
+              const blob = await entry.async('blob');
+              const vf = new File([blob], base, { type: blob.type || 'video/mp4' });
+              sawVideo = true;
+              added.push({
+                id: uid('mf'),
+                name: base,
+                file: vf,
+                kind: 'video',
+                sourceTag: tag,
+                origUrl: URL.createObjectURL(vf),
+                durationLoading: true,
+                status: 'idle',
+              });
+            } else if (isAudioFile(new File([], base))) {
+              const blob = await entry.async('blob');
+              const af = new File([blob], base, { type: blob.type || 'audio/mpeg' });
+              added.push({
+                id: uid('mf'),
+                name: base,
+                file: af,
+                kind: 'audio',
+                sourceTag: tag,
+                origUrl: URL.createObjectURL(af),
+                durationLoading: true,
+                status: 'idle',
+              });
+            } else if (extLow.endsWith('.pdf')) {
+              const buf = await entry.async('arraybuffer');
+              await renderPdfPages(buf, 1.8, async (c, p) => {
+                const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/jpeg', 0.92));
+                if (blob) {
+                  const item = await pushImageFile(
+                    new File([blob], `${getBaseName(base)}_p${String(p).padStart(2, '0')}.jpg`, { type: 'image/jpeg' }),
+                    'ZIP›PDF'
+                  );
+                  if (item) added.push(item);
+                }
+              }).catch(() => {});
+            } else {
+              const blob = await entry.async('blob');
+              added.push({
+                id: uid('mf'),
+                name: base,
+                file: new File([blob], base, { type: blob.type || 'application/octet-stream' }),
+                kind: 'other',
+                sourceTag: tag,
+                status: 'idle',
+              });
             }
           }
         } catch {
@@ -2352,13 +2422,7 @@ export const MediaForgeModule: React.FC = () => {
                           {item.kind === 'image' && item.origUrl ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                setLightbox({
-                                  url: item.outUrl || item.origUrl!,
-                                  title: item.name,
-                                  kind: 'image',
-                                })
-                              }
+                              onClick={() => void openFilePreview(item)}
                               title="คลิกเพื่อขยายดูภาพเต็มจอ"
                               className="relative group w-12 h-12 rounded-lg overflow-hidden border border-[var(--border-subtle)] hover:border-purple-400 shrink-0 cursor-zoom-in"
                             >
@@ -2370,13 +2434,7 @@ export const MediaForgeModule: React.FC = () => {
                           ) : item.kind === 'video' && item.origUrl ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                setLightbox({
-                                  url: item.outUrl || item.origUrl!,
-                                  title: item.name,
-                                  kind: 'video',
-                                })
-                              }
+                              onClick={() => void openFilePreview(item)}
                               title="คลิกเพื่อเปิดดูวิดีโอ"
                               className="relative group w-12 h-12 rounded-lg overflow-hidden bg-red-500/15 text-red-400 border border-[var(--border-subtle)] hover:border-red-400 flex items-center justify-center shrink-0"
                             >
@@ -2397,13 +2455,7 @@ export const MediaForgeModule: React.FC = () => {
                           ) : item.kind === 'audio' && item.origUrl ? (
                             <button
                               type="button"
-                              onClick={() =>
-                                setLightbox({
-                                  url: item.outUrl || item.origUrl!,
-                                  title: item.name,
-                                  kind: 'audio',
-                                })
-                              }
+                              onClick={() => void openFilePreview(item)}
                               className="w-12 h-12 rounded-lg bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 flex items-center justify-center shrink-0"
                             >
                               <Music size={18} />
