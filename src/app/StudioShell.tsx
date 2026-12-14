@@ -63,6 +63,11 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
     setSettingsOpen,
     tasks,
     toasts,
+    pendingSharedFiles,
+    clearPendingSharedFiles,
+    sendFilesToModule,
+    addToVault,
+    notify,
   } = useApp();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -378,6 +383,109 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                     คลังไฟล์ชั่วคราว (IndexedDB)
                   </div>
                 </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Android PWA Share Target File Destination Modal */}
+      {pendingSharedFiles.length > 0 && (
+        <div
+          className="fixed inset-0 z-[110] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={clearPendingSharedFiles}
+        >
+          <div
+            className="studio-panel w-full max-w-md p-5 space-y-4 border border-cyan-500/35 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-display text-base font-bold text-white">
+                  รับไฟล์ที่แชร์มา {pendingSharedFiles.length} ไฟล์
+                </h2>
+                <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+                  เลือกเครื่องมือที่ต้องการส่งไฟล์ไปทำงานต่อ
+                </p>
+              </div>
+              <button
+                onClick={clearPendingSharedFiles}
+                className="studio-btn !py-1 !px-2 text-xs !text-zinc-400"
+              >
+                <X size={14} />
+              </button>
+            </div>
+
+            <div className="bg-[var(--bg-input)] rounded-lg p-2.5 space-y-1 max-h-28 overflow-y-auto text-xs">
+              {pendingSharedFiles.slice(0, 5).map((f, idx) => (
+                <div key={idx} className="flex items-center justify-between gap-2 text-[var(--text-primary)]">
+                  <span className="truncate">{f.name}</span>
+                  <span className="text-[10px] font-mono-code text-[var(--text-muted)] shrink-0">
+                    {(f.size / (1024 * 1024) >= 1
+                      ? `${(f.size / (1024 * 1024)).toFixed(1)} MB`
+                      : `${Math.max(1, Math.round(f.size / 1024))} KB`)}
+                  </span>
+                </div>
+              ))}
+              {pendingSharedFiles.length > 5 && (
+                <div className="text-[11px] text-cyan-400">
+                  และอีก {pendingSharedFiles.length - 5} ไฟล์...
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <button
+                onClick={() => {
+                  const files = [...pendingSharedFiles];
+                  clearPendingSharedFiles();
+                  void sendFilesToModule('media', files);
+                }}
+                className="studio-btn studio-btn-primary !py-2.5 text-xs justify-start"
+              >
+                <Layers size={15} /> แปลงไฟล์ & บีบอัด
+              </button>
+              <button
+                onClick={() => {
+                  const files = [...pendingSharedFiles];
+                  clearPendingSharedFiles();
+                  void sendFilesToModule('watermark', files);
+                }}
+                className="studio-btn !py-2.5 text-xs justify-start !border-amber-500/40 !text-amber-300"
+              >
+                <Copyright size={15} /> ใส่ลายน้ำ & AI
+              </button>
+              <button
+                onClick={() => {
+                  const files = [...pendingSharedFiles];
+                  clearPendingSharedFiles();
+                  void sendFilesToModule('renamer', files);
+                }}
+                className="studio-btn !py-2.5 text-xs justify-start !border-purple-500/40 !text-purple-300"
+              >
+                <Zap size={15} /> เปลี่ยนชื่อไฟล์
+              </button>
+              <button
+                onClick={() => {
+                  const files = [...pendingSharedFiles];
+                  clearPendingSharedFiles();
+                  void sendFilesToModule('pipeline', files);
+                }}
+                className="studio-btn !py-2.5 text-xs justify-start !border-emerald-500/40 !text-emerald-300"
+              >
+                <Workflow size={15} /> สูตรงานอัตโนมัติ
+              </button>
+              <button
+                onClick={async () => {
+                  const files = [...pendingSharedFiles];
+                  clearPendingSharedFiles();
+                  await addToVault(files, 'upload');
+                  setVaultDrawerOpen(true);
+                  notify(`บันทึก ${files.length} ไฟล์ลง Vault แล้ว`, 'success');
+                }}
+                className="studio-btn !py-2 text-xs justify-center sm:col-span-2"
+              >
+                <FolderArchive size={14} /> เก็บลง Vault ไว้ก่อน
               </button>
             </div>
           </div>

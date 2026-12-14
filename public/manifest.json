@@ -10,12 +10,47 @@
   "background_color": "#09090b",
   "theme_color": "#09090b",
   "share_target": {
-    "action": "./",
-    "method": "GET",
+    "action": "./share-target",
+    "method": "POST",
+    "enctype": "multipart/form-data",
     "params": {
       "title": "share_title",
       "text": "share_text",
-      "url": "share_url"
+      "url": "share_url",
+      "files": [
+        {
+          "name": "media",
+          "accept": [
+            "image/*",
+            "video/*",
+            "audio/*",
+            "application/pdf",
+            "application/zip",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            ".jpg",
+            ".jpeg",
+            ".png",
+            ".webp",
+            ".gif",
+            ".heic",
+            ".mp4",
+            ".mov",
+            ".mkv",
+            ".webm",
+            ".ts",
+            ".mp3",
+            ".m4a",
+            ".wav",
+            ".pdf",
+            ".docx",
+            ".xlsx",
+            ".pptx",
+            ".zip"
+          ]
+        }
+      ]
     }
   },
   "icons": [

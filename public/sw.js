@@ -45,11 +45,67 @@ self.addEventListener('activate', (event) => {
   self.clients.claim();
 });
 
+const SHARE_CACHE = 'personal-space-shared-files';
+
+async function handleShareTarget(req) {
+  try {
+    const formData = await req.formData();
+    const files = formData
+      .getAll('media')
+      .filter((f) => f && typeof f === 'object' && typeof f.arrayBuffer === 'function' && f.size > 0);
+
+    if (files.length > 0) {
+      await caches.delete(SHARE_CACHE);
+      const cache = await caches.open(SHARE_CACHE);
+      const manifest = [];
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const key = `./__shared_file_${i}`;
+        const name = f.name || `shared_${i + 1}`;
+        const type = f.type || 'application/octet-stream';
+        manifest.push({ key, name, type, lastModified: f.lastModified || Date.now() });
+        await cache.put(
+          new Request(key),
+          new Response(f, {
+            headers: {
+              'Content-Type': type,
+            },
+          })
+        );
+      }
+      await cache.put(
+        new Request('./__shared_manifest.json'),
+        new Response(JSON.stringify(manifest), {
+          headers: { 'Content-Type': 'application/json' },
+        })
+      );
+      return Response.redirect('./?shared_files=1', 303);
+    }
+
+    const qs = new URLSearchParams();
+    const title = formData.get('share_title');
+    const text = formData.get('share_text');
+    const shareUrl = formData.get('share_url');
+    if (typeof title === 'string' && title.trim()) qs.set('share_title', title.trim());
+    if (typeof text === 'string' && text.trim()) qs.set('share_text', text.trim());
+    if (typeof shareUrl === 'string' && shareUrl.trim()) qs.set('share_url', shareUrl.trim());
+    const q = qs.toString();
+    return Response.redirect(q ? `./?${q}#downloader` : './#downloader', 303);
+  } catch {
+    return Response.redirect('./#downloader', 303);
+  }
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
-  if (req.method !== 'GET') return;
-
   const url = new URL(req.url);
+
+  if (req.method === 'POST' && url.origin === self.location.origin && url.pathname.endsWith('/share-target')) {
+    event.respondWith(handleShareTarget(req));
+    return;
+  }
+
+  if (req.method !== 'GET') return;
 
   // Cache Google Fonts so Thai typography stays crisp offline
   if (

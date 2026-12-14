@@ -44,6 +44,8 @@ interface AppContextValue {
   setGeminiModel: (m: string) => void;
   companionUrl: string;
   setCompanionUrl: (u: string) => void;
+  pendingSharedFiles: File[];
+  clearPendingSharedFiles: () => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -87,6 +89,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [commandOpen, setCommandOpen] = useState(false);
   const [vaultDrawerOpen, setVaultDrawerOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingSharedFiles, setPendingSharedFiles] = useState<File[]>([]);
+  const clearPendingSharedFiles = useCallback(() => setPendingSharedFiles([]), []);
 
   const [geminiApiKey, setGeminiApiKeyState] = useState(
     () => localStorage.getItem('gemini_api_key') || ''
@@ -105,6 +109,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     vaultGetAll().then(setVault);
+  }, []);
+
+  // Load files handed off from Android PWA Share Target (POST -> sw.js -> Cache Storage)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('shared_files') !== '1') return;
+    try {
+      const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+    } catch {
+      // ignore
+    }
+    (async () => {
+      try {
+        if (!('caches' in window)) return;
+        const cache = await caches.open('personal-space-shared-files');
+        const mfRes = await cache.match('./__shared_manifest.json');
+        if (!mfRes) return;
+        const manifest: { key: string; name: string; type: string; lastModified?: number }[] = await mfRes.json();
+        const loaded: File[] = [];
+        for (const entry of manifest) {
+          const fileRes = await cache.match(entry.key);
+          if (!fileRes) continue;
+          const blob = await fileRes.blob();
+          loaded.push(
+            new File([blob], entry.name, {
+              type: entry.type || blob.type || 'application/octet-stream',
+              lastModified: entry.lastModified || Date.now(),
+            })
+          );
+        }
+        await caches.delete('personal-space-shared-files');
+        if (loaded.length > 0) {
+          setPendingSharedFiles(loaded);
+        }
+      } catch {
+        // ignore cache read errors
+      }
+    })();
   }, []);
 
   useEffect(() => {
@@ -342,6 +385,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setGeminiModel,
         companionUrl,
         setCompanionUrl,
+        pendingSharedFiles,
+        clearPendingSharedFiles,
       }}
     >
       {children}
