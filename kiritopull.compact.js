@@ -19,7 +19,7 @@ const mp=new Map(),ref=L.href,gs=e=>e.currentSrc||e.src||ga(e,'data-src'),
 add=(raw,fk,w,h)=>{
 if(!raw)return;
 let u=raw.trim().replace(/&amp;|\\u0026/gi,'&').replace(/\\u002f|\\\//gi,'/');
-if(!u||/^(blob|javascript|data:(?!image\/(?!svg))):/i.test(u))return;
+if(!u||/^(blob|javascript|data:(?!image\/(?!svg))):|[?&](bytestart|byteend|range)=/i.test(u))return;
 const isD=u.startsWith('data:');
 if(!isD){try{u=new URL(u,ref).href;}catch{return;}}
 const cl=u.split(/[?#]/)[0],ext=cl.split('.').pop().toLowerCase(),
@@ -28,15 +28,14 @@ if(!k)return;
 const it=mp.get(u);
 it?w&&!it.w&&(it.w=w,it.h=h||0):mp.set(u,{u,k,e:u.includes('.m3u8')?'m3u8':ext=='jpeg'?'jpg':ext||(k==='v'?'mp4':'jpg'),w:w||0,h:h||0,ad:!isD&&AD.test(u),dk:k+'|'+(isD?u.slice(0,80):cl),s:1});
 },
-sx=ht=>{
+sx=(ht,any)=>{
 const id=ref.match(/(?:\/(?:reels?|videos|p|tv)\/|[?&]v=)([\w-]+)/)?.[1];
 let m,p=-1;
 if(id)while((p=ht.indexOf('"'+id+'"',p+1))>-1&&!(m=SOC.exec(ht.slice(p>2500?p-2500:0,p+18e3))));
-if(m=m||SOC.exec(ht)){add(m[1]||m[2],'v');return 1;}
+if(m=m||(any||!id?SOC.exec(ht):0)){add(m[1]||m[2],'v');return 1;}
 },
 srt=()=>[...mp.values()].sort((a,b)=>(b.k=='v')-(a.k=='v')),
-ht=D.documentElement.innerHTML;
-sx(ht);
+ht=D.documentElement.innerHTML,got=sx(ht);
 performance.getEntries?.().forEach(r=>/\.m3u8|\/hls\/|\.(mp4|webm)(\?|$)/i.test(r.name)&&add(r.name,'v'));
 D.querySelectorAll('img,video,source,audio').forEach(e=>{
 if(e.tagName==='IMG'){
@@ -48,7 +47,7 @@ add(gs(e)||ga(e,'data-original')||ga(e,'data-lazy-src'),'i',nw,nh);
 const rx=/(https?:)?\/\/[^\s"'<>`\\)]+?\.(?:m3u8|mp4|webm|mp3|m4a|jpe?g|png|webp|gif)(\?[^\s"'<>`\\)]*)?/gi;
 for(let m;(m=rx.exec(ht))&&mp.size<250;)add(m[0]);
 const res=srt();
-!res.some(x=>x.k==='v')&&/(facebook|instagram)\.com\/(reel|watch|video|[pt]v?\/)/i.test(ref)&&fetch(ref,{credentials:'include'}).then(r=>r.text()).then(t=>sx(t)&&render(items=srt())).catch(_=>0);
+!got&&/(facebook|instagram)\.com\/(reel|watch|video|[pt]v?\/)/i.test(ref)&&fetch(ref,{credentials:'include'}).then(r=>r.text()).then(t=>sx(t,1)&&render(items=srt())).catch(_=>0);
 return res;
 }
 
