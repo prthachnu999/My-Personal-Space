@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "prebuild": "node -e \"import('fs').then(async fs=>{const {transformSync}=await import('esbuild');const s=fs.readFileSync('kiritopull.js','utf8');fs.writeFileSync('public/kiritopull.js',s);fs.writeFileSync('public/kiritopull.min.js',transformSync(s,{minify:true,target:'es2020'}).code);const c=fs.readFileSync('kiritopull.compact.js','utf8');fs.writeFileSync('public/kiritopull.compact.min.js',transformSync(c,{minify:true,target:'es2020'}).code);})\"",
+    "prebuild": "node -e \"import('fs').then(async fs=>{const {transformSync}=await import('esbuild');const s=fs.readFileSync('kiritopull.js','utf8');fs.writeFileSync('public/kiritopull.js',s);fs.writeFileSync('public/kiritopull.min.js',transformSync(s,{minify:true,target:'es2020'}).code);const c=fs.readFileSync('kiritopull.compact.js','utf8').replace(/T\\('([^']+)'\\)/g,(_,w)=>'T('+JSON.stringify([...w].map(ch=>ch.charCodeAt(0)>=3584?String.fromCharCode(ch.charCodeAt(0)-3545):ch).join(''))+')');fs.writeFileSync('public/kiritopull.compact.min.js',transformSync(c,{minify:true,target:'es2020'}).code);})\"",
     "build": "tsc -b && vite build",
     "preview": "vite preview"
   },
