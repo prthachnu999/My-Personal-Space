@@ -498,18 +498,40 @@ export async function renderPptxSlideThumb(slide: PptxSlideVisual, targetWidth =
       ctx.beginPath();
       ctx.rect(x, y, w, h);
       ctx.clip();
-      let curY = y + 4;
+      const pad = Math.max(3, 6 * scale);
+      const maxW = Math.max(12, w - pad * 2);
+      let curY = y + pad;
       for (const p of el.paragraphs) {
         const lineText = p.runs.map((r) => r.text).join('');
         const firstRun = p.runs[0];
-        const pxSize = Math.max(5.5, Math.min(28, (firstRun?.sizePt || 14) * 1.33 * scale));
-        ctx.font = `${firstRun?.bold ? '700 ' : ''}${pxSize.toFixed(1)}px "IBM Plex Sans Thai", sans-serif`;
+        const pxSize = Math.max(6, Math.min(72, (firstRun?.sizePt || 14) * 1.333 * scale));
+        ctx.font = `${firstRun?.bold ? '700 ' : ''}${pxSize.toFixed(1)}px "IBM Plex Sans Thai", "Segoe UI", sans-serif`;
         ctx.fillStyle = firstRun?.color || (slide.bg === '#ffffff' ? '#111827' : '#f4f4f5');
         ctx.textAlign = p.align === 'center' ? 'center' : p.align === 'right' ? 'right' : 'left';
         ctx.textBaseline = 'top';
-        const tx = p.align === 'center' ? x + w / 2 : p.align === 'right' ? x + w - 3 : x + 3;
-        ctx.fillText(lineText, tx, curY, Math.max(10, w - 6));
-        curY += pxSize * 1.25;
+        const tx = p.align === 'center' ? x + w / 2 : p.align === 'right' ? x + w - pad : x + pad;
+
+        // Wrap long Thai/English lines cleanly across multiple lines
+        for (const rawLine of lineText.split('\n')) {
+          let buf = '';
+          for (const ch of [...rawLine]) {
+            const test = buf + ch;
+            if (buf && ctx.measureText(test).width > maxW) {
+              ctx.fillText(buf, tx, curY);
+              curY += pxSize * 1.28;
+              buf = ch.trim() ? ch : '';
+              if (curY > y + h) break;
+            } else {
+              buf = test;
+            }
+          }
+          if (buf && curY <= y + h) {
+            ctx.fillText(buf, tx, curY);
+            curY += pxSize * 1.28;
+          }
+          if (curY > y + h) break;
+        }
+        curY += pxSize * 0.15;
         if (curY > y + h) break;
       }
       ctx.restore();

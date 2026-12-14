@@ -60,7 +60,7 @@ async function handleShareTarget(req) {
       const manifest = [];
       for (let i = 0; i < files.length; i++) {
         const f = files[i];
-        const key = `./__shared_file_${i}`;
+        const key = `/__krt_shared_file_${i}`;
         const name = f.name || `shared_${i + 1}`;
         const type = f.type || 'application/octet-stream';
         manifest.push({ key, name, type, lastModified: f.lastModified || Date.now() });
@@ -74,7 +74,7 @@ async function handleShareTarget(req) {
         );
       }
       await cache.put(
-        new Request('./__shared_manifest.json'),
+        new Request('/__krt_shared_manifest.json'),
         new Response(JSON.stringify(manifest), {
           headers: { 'Content-Type': 'application/json' },
         })

@@ -125,7 +125,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         if (!('caches' in window)) return;
         const cache = await caches.open('personal-space-shared-files');
-        const mfRes = await cache.match('./__shared_manifest.json');
+        const mfRes = await cache.match('/__krt_shared_manifest.json');
         if (!mfRes) return;
         const manifest: { key: string; name: string; type: string; lastModified?: number }[] = await mfRes.json();
         const loaded: File[] = [];
