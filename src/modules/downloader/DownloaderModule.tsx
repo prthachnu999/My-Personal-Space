@@ -158,10 +158,13 @@ export const DownloaderModule: React.FC = () => {
   const [dedupe, setDedupe] = useState(true);
   const [hideAds, setHideAds] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [apiWarning, setApiWarning] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
   const [standaloneReady, setStandaloneReady] = useState(false);
   const [standaloneFullCode, setStandaloneFullCode] = useState<string | null>(null);
+  const [compactReady, setCompactReady] = useState(false);
+  const [compactFullCode, setCompactFullCode] = useState<string | null>(null);
   const [compOnline, setCompOnline] = useState(false);
   const [compStatus, setCompStatus] = useState<{
     running: boolean;
@@ -202,23 +205,39 @@ export const DownloaderModule: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [companionUrl, compStatus?.running]);
 
-  // Auto-load URL handed off via ?autodl=...&title=...&thumb=... from Kirito Pull FULL
+  // Auto-load URL handed off via ?autodl=..., ?lite=..., or Android PWA Share Sheet (?share_url=...&share_text=...)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const autoUrl = params.get('autodl')?.trim();
-    if (!autoUrl) return;
-    const passedTitle = params.get('title')?.trim() || '';
+    const litePayload = params.get('lite')?.trim();
+    const rawShare = params.get('share_url')?.trim() || params.get('share_text')?.trim() || '';
+    const extractedShareUrl = rawShare.match(/https?:\/\/[^\s"'<>]+/i)?.[0] || '';
+    const autoUrl = params.get('autodl')?.trim() || extractedShareUrl;
+    if (!autoUrl && !litePayload) return;
+    const passedTitle = params.get('title')?.trim() || params.get('share_title')?.trim() || '';
     const passedThumb = params.get('thumb')?.trim() || '';
-    setScanUrl(autoUrl);
-    setTab('auto');
 
     // Clean query string so refreshing doesn't re-trigger
     try {
-      const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash}`;
+      const cleanUrl = `${window.location.origin}${window.location.pathname}${window.location.hash || '#downloader'}`;
       window.history.replaceState({}, '', cleanUrl);
     } catch {
       // ignore
     }
+
+    if (litePayload && !autoUrl) {
+      const extracted = extractMediaFromText(litePayload, '').map((it) =>
+        it.kind === 'video' ? { ...it, title: passedTitle || it.title, thumb: it.thumb || passedThumb || undefined } : it
+      );
+      setManualCode(litePayload);
+      setItems(extracted);
+      setTab('manual');
+      notify(`รับข้อมูลจาก Kirito Pull LITE สำเร็จ (${extracted.length} รายการ)`, 'success');
+      return;
+    }
+
+    setScanUrl(autoUrl);
+    setTab('auto');
+    setApiWarning(null);
 
     const g = guessMediaKind(autoUrl);
     if (g) {
@@ -233,9 +252,9 @@ export const DownloaderModule: React.FC = () => {
         selected: true,
       };
       setItems([item]);
-      notify(`รับลิงก์ "${item.title}" จาก Kirito Pull แล้ว — กดปุ่ม "โหลด" ได้เลย!`, 'success');
+      notify(`รับลิงก์ "${item.title}" แล้ว — กดปุ่ม "โหลด" ได้เลย!`, 'success');
     } else {
-      // Trigger Cloud API extraction for social URLs (FB / IG / TikTok)
+      // Trigger Cloud API extraction for social / shared URLs (FB / IG / TikTok / YouTube / X / Web)
       (async () => {
         setScanning(true);
         try {
@@ -247,21 +266,28 @@ export const DownloaderModule: React.FC = () => {
           });
           if (res.ok) {
             const data = await res.json();
+            if (data?.warning) setApiWarning(data.warning);
             if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
               setItems(
                 data.items.map(
-                  (it: { url: string; kind: 'image' | 'video' | 'audio'; ext?: string; thumb?: string; title?: string }) => ({
+                  (it: { url: string; kind: 'image' | 'video' | 'audio' | 'file'; ext?: string; thumb?: string; title?: string }) => ({
                     id: uid('dl'),
                     url: it.url,
                     kind: it.kind || 'video',
                     ext: it.ext || 'mp4',
                     thumb: it.thumb || passedThumb || undefined,
                     title: passedTitle || it.title || data.title,
+                    referer: data.finalUrl || autoUrl,
                     selected: true,
                   })
                 )
               );
-              notify(`ดึงสื่อจาก Kirito Pull สำเร็จ (${data.items.length} รายการ)`, 'success');
+              notify(
+                data.warning ? data.warning : `ดึงสื่อสำเร็จ (${data.items.length} รายการ)`,
+                data.warning ? 'warning' : 'success'
+              );
+            } else if (data?.warning) {
+              notify(data.warning, 'warning');
             }
           }
         } catch {
@@ -426,6 +452,7 @@ export const DownloaderModule: React.FC = () => {
       return;
     }
     setScanning(true);
+    setApiWarning(null);
     try {
       // 0. Direct media URL shortcut (.m3u8, .mp4, .mp3, .jpg, etc.) — no HTML scraping needed!
       const directGuess = guessMediaKind(target);
@@ -475,6 +502,7 @@ export const DownloaderModule: React.FC = () => {
         });
         if (res.ok) {
           const data = await res.json();
+          if (data?.warning) setApiWarning(data.warning);
           if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
             const extracted: MediaItem[] = data.items.map(
               (it: { url: string; kind: 'image' | 'video' | 'audio' | 'file'; ext?: string; thumb?: string; title?: string }) => ({
@@ -489,7 +517,14 @@ export const DownloaderModule: React.FC = () => {
               })
             );
             setItems(extracted);
-            notify(`ดึงสื่อสำเร็จ ${extracted.length} รายการ (Cloud Web API)`, 'success');
+            notify(
+              data.warning ? data.warning : `ดึงสื่อสำเร็จ ${extracted.length} รายการ (Cloud Web API)`,
+              data.warning ? 'warning' : 'success'
+            );
+            return;
+          }
+          if (data?.warning) {
+            notify(data.warning, 'warning');
             return;
           }
         }
@@ -687,29 +722,31 @@ export const DownloaderModule: React.FC = () => {
   const bookmarkletLiteCode = useMemo(
     () =>
       `javascript:${encodeURI(
-        `(function(){var href=location.href;if(/(?:facebook\\.com\\/(?:.*\\/videos\\/|reels?\\/|watch|share\\/|posts\\/)|fb\\.watch\\/|instagram\\.com\\/(?:reels?|p|tv)\\/|tiktok\\.com\\/|(?:x\\.com|twitter\\.com)\\/[^/]+\\/status\\/\\d+|youtube\\.com\\/(?:watch|shorts|live)|youtu\\.be\\/)/i.test(href)){var pt=(document.title||'').trim();var og=document.querySelector('meta[property="og:image"]');var thumb=og?og.content:'';var p=new URLSearchParams({autodl:href,title:pt,thumb:thumb});window.open('${baseFolder}?'+p.toString()+'#downloader','_blank');return;}var f=new Set();function a(u){if(!u||typeof u!=='string')return;if(u.startsWith('data:image/svg+xml'))return;if(u.startsWith('data:')&&!u.startsWith('data:image/'))return;if(u.startsWith('//'))u='https:'+u;else if(u.startsWith('/'))u=location.origin+u;else if(!u.startsWith('http')&&!u.startsWith('blob:'))try{u=new URL(u,location.href).href;}catch(e){return;}var e=u.split(/[?#]/)[0].split('.').pop().toLowerCase();if(['jpg','jpeg','png','webp','gif','svg','mp4','webm','mov','mp3','wav','m4a','m3u8'].includes(e)||u.includes('.m3u8')||u.startsWith('data:image/'))f.add(u);}try{performance.getEntriesByType('resource').forEach(function(r){if(r.name&&(r.name.includes('.m3u8')||r.name.includes('/hls/')))a(r.name);});}catch(e){}document.querySelectorAll('img,video,audio,source').forEach(function(el){a(el.currentSrc||el.src||el.getAttribute('data-src')||el.getAttribute('data-original')||el.poster);});document.querySelectorAll('*').forEach(function(el){var bg=getComputedStyle(el).backgroundImage;if(bg&&bg.startsWith('url(')){var m=bg.match(/url\\(['"]?([^'"]+)['"]?\\)/);if(m)a(m[1]);}});var r=/(https?:)?\\/\\/[^\\s"'<>;&\\\\]+\\.(jpg|jpeg|png|gif|webp|svg|mp4|webm|mp3|wav|m4a|m3u8)/gi,m,h=document.documentElement.innerHTML;while((m=r.exec(h))!==null)a(m[0]);if(f.size===0){alert('ไม่พบมีเดียบนหน้านี้ครับ');return;}var l=Array.from(f).join('\\n');var pt=(document.title||'').trim();var og=document.querySelector('meta[property="og:image"]');var thumb=og?og.content:'';try{navigator.clipboard.writeText(l);}catch(e){}var w=window.open('${targetDlUrl}','_blank');if(w){var n=0,iv=setInterval(function(){w.postMessage({type:'kirito_data',data:l,pageTitle:pt,pageThumb:thumb},'*');if(++n>30)clearInterval(iv);},500);window.addEventListener('message',function(ev){if(ev.data==='kirito_received')clearInterval(iv);});}else{alert('คัดลอก '+f.size+' ลิงก์เข้า Clipboard แล้ว! นำไปวางในแท็บ Manual Code ได้เลย');}})();`
+        `(function(){var href=location.href,pt=(document.title||'').trim(),og=document.querySelector('meta[property="og:image"]'),thumb=og?og.content:'';function go(u){var w=window.open(u,'_blank');if(!w)location.href=u;return w;}if(/(?:facebook\\.com\\/(?:.*\\/videos\\/|reels?\\/|watch|share\\/|posts\\/)|fb\\.watch\\/|instagram\\.com\\/(?:reels?|p|tv)\\/|tiktok\\.com\\/|(?:x\\.com|twitter\\.com)\\/[^/]+\\/status\\/\\d+|youtube\\.com\\/(?:watch|shorts|live)|youtu\\.be\\/)/i.test(href)){var p=new URLSearchParams({autodl:href,title:pt,thumb:thumb});go('${baseFolder}?'+p.toString()+'#downloader');return;}var v=[],f=new Set();function a(u){if(!u||typeof u!=='string')return;if(u.startsWith('data:image/svg+xml'))return;if(u.startsWith('data:')&&!u.startsWith('data:image/'))return;if(u.startsWith('//'))u='https:'+u;else if(u.startsWith('/'))u=location.origin+u;else if(!u.startsWith('http')&&!u.startsWith('blob:'))try{u=new URL(u,location.href).href;}catch(e){return;}if(u.startsWith('blob:'))return;var e=u.split(/[?#]/)[0].split('.').pop().toLowerCase();if(['mp4','webm','mov','m3u8'].includes(e)||u.includes('.m3u8')||u.includes('/hls/')){if(!f.has(u)){f.add(u);v.push(u);}}else if(['jpg','jpeg','png','webp','gif','mp3','wav','m4a'].includes(e)||u.startsWith('data:image/')){f.add(u);}}try{performance.getEntriesByType('resource').forEach(function(r){if(r.name&&(r.name.includes('.m3u8')||r.name.includes('/hls/')||/\\.(mp4|webm)(\\?|$)/i.test(r.name)))a(r.name);});}catch(e){}document.querySelectorAll('img,video,audio,source').forEach(function(el){a(el.currentSrc||el.src||el.getAttribute('data-src')||el.getAttribute('data-original')||el.poster);});var r=/(https?:)?\\/\\/[^\\s"'<>;&\\\\]+\\.(m3u8|mp4|webm|mp3|wav|m4a|jpg|jpeg|png|gif|webp)/gi,m,h=document.documentElement.innerHTML;while((m=r.exec(h))!==null){a(m[0]);if(f.size>250)break;}if(v.length===0){var p2=new URLSearchParams({autodl:href,title:pt,thumb:thumb});go('${baseFolder}?'+p2.toString()+'#downloader');return;}var ordered=v.concat(Array.from(f).filter(function(x){return !v.includes(x);})),l=ordered.join('\\n');try{navigator.clipboard.writeText(l);}catch(e){}var shortList='',i=0;for(;i<ordered.length;i++){var nxt=shortList?(shortList+'\\n'+ordered[i]):ordered[i];if(nxt.length>1400)break;shortList=nxt;}var q=new URLSearchParams({lite:shortList,title:pt,thumb:thumb});var w=go('${baseFolder}?'+q.toString()+'#downloader');if(w){var n=0,iv=setInterval(function(){try{w.postMessage({type:'kirito_data',data:l,pageTitle:pt,pageThumb:thumb},'*');}catch(e){}if(++n>20)clearInterval(iv);},500);window.addEventListener('message',function(ev){if(ev.data==='kirito_received')clearInterval(iv);});}})();`
       ).replace(/#/g, '%23')}`,
-    [baseFolder, targetDlUrl]
-  );
-
-  const fallbackFullCode = useMemo(
-    () =>
-      `javascript:${encodeURIComponent(
-        `(function(){var s=document.createElement('script');s.src='${baseFolder}kiritopull.js?v='+Date.now();s.onerror=function(){alert('เว็บนี้ติด CSP บล็อกสคริปต์ภายนอก แนะนำลากปุ่ม FULL ใหม่หลังโหลด Standalone เสร็จ หรือใช้ LITE แทนครับ');};document.body.appendChild(s);})();`
-      )}`,
     [baseFolder]
   );
 
   useEffect(() => {
     let cancelled = false;
     const v = Date.now();
+    // 1. Compact Standalone FULL (6.8 KB — works on BOTH Chrome Mobile & Chrome Desktop, syncs via Chrome Sync, 100% CSP-free!)
+    fetch(`${baseFolder}kiritopull.compact.min.js?v=${v}`)
+      .then((r) => (r.ok ? r.text() : ''))
+      .then((jsContent) => {
+        if (!cancelled && jsContent && jsContent.length > 500) {
+          setCompactFullCode('javascript:' + encodeURI(jsContent).replace(/#/g, '%23'));
+          setCompactReady(true);
+        }
+      })
+      .catch(() => {});
+
+    // 2. Full Pro Standalone (95 KB — Desktop Chrome Bookmark Bar)
     fetch(`${baseFolder}kiritopull.min.js?v=${v}`)
       .then((r) => (r.ok ? r.text() : fetch(`${baseFolder}kiritopull.js?v=${v}`).then((r2) => (r2.ok ? r2.text() : ''))))
       .then((jsContent) => {
         if (!cancelled && jsContent && jsContent.length > 500) {
-          const standalone =
-            'javascript:' + encodeURI(jsContent).replace(/#/g, '%23');
-          setStandaloneFullCode(standalone);
+          setStandaloneFullCode('javascript:' + encodeURI(jsContent).replace(/#/g, '%23'));
           setStandaloneReady(true);
         }
       })
@@ -719,15 +756,16 @@ export const DownloaderModule: React.FC = () => {
     };
   }, [baseFolder]);
 
-  const activeFullCode = standaloneFullCode || fallbackFullCode;
   const liteBookmarkRef = useRef<HTMLAnchorElement>(null);
+  const compactBookmarkRef = useRef<HTMLAnchorElement>(null);
   const fullBookmarkRef = useRef<HTMLAnchorElement>(null);
 
   useEffect(() => {
     if (tab !== 'bookmarklet') return;
     liteBookmarkRef.current?.setAttribute('href', bookmarkletLiteCode);
-    fullBookmarkRef.current?.setAttribute('href', activeFullCode);
-  }, [tab, bookmarkletLiteCode, activeFullCode]);
+    if (compactFullCode) compactBookmarkRef.current?.setAttribute('href', compactFullCode);
+    if (standaloneFullCode) fullBookmarkRef.current?.setAttribute('href', standaloneFullCode);
+  }, [tab, bookmarkletLiteCode, compactFullCode, standaloneFullCode]);
 
   return (
     <div className="space-y-5">
@@ -895,58 +933,67 @@ export const DownloaderModule: React.FC = () => {
             <div className="studio-elevated p-4 space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-sm font-semibold text-red-400">Kirito Pull (FULL Overlay)</div>
-                {standaloneReady && (
-                  <span className="text-[10px] font-mono-code px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-                    คอม (Standalone • ไม่ติด CSP)
-                  </span>
-                )}
+                <span className="text-[10px] font-mono-code px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                  Chrome มือถือ + คอม • ไม่ติด CSP
+                </span>
               </div>
               <p className="text-xs text-[var(--text-secondary)]">
-                ฝังโค้ด <code className="font-mono-code">kiritopull.min.js</code> แบบ Standalone รันแกลเลอรีครอบบนหน้าเว็บได้เลย (รองรับทั้งลากวางและคัดลอกบนคอม • สำหรับมือถือแนะนำใช้ LITE เพราะ Chrome มือถือจำกัดความยาว URL บุ๊กมาร์ก)
+                รุ่น <strong className="text-emerald-300">Chrome + มือถือ (~10 KB)</strong> ฝังโค้ด Standalone เต็มตัว (กรองประเภท/ขนาด, ซ่อนโฆษณา/ซ้ำ, ติ๊กเลือกหลายไฟล์, ซูมภาพ, โหลด Proxy/HLS) ซิงค์ผ่าน Chrome Sync ได้ ไม่ติด CSP และไม่ติด Trusted Types — หรือใช้รุ่น <strong className="text-red-300">Pro (คอม)</strong> สำหรับแถบบุ๊กมาร์ก PC
               </p>
               <div className="flex flex-wrap gap-2">
+                <a
+                  ref={compactBookmarkRef}
+                  onClick={(e) => {
+                    e.preventDefault();
+                    notify(
+                      compactReady
+                        ? 'ลากปุ่มนี้ไปวางบนแถบบุ๊กมาร์ก Chrome ได้เลย (ซิงค์ลงมือถือได้ ไม่ติด CSP!)'
+                        : 'กำลังเตรียมโค้ด Chrome Standalone...',
+                      'info'
+                    );
+                  }}
+                  title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์ก Chrome (6.8 KB ซิงค์ลง Chrome มือถือได้ ไม่ติด CSP)"
+                  className="studio-btn text-xs !border-emerald-500/40 !bg-emerald-500/15 !text-emerald-300"
+                >
+                  <Bookmark size={13} />{' '}
+                  {compactReady ? 'Kirito Pull (FULL Chrome+มือถือ)' : 'กำลังโหลด...'}
+                </a>
+                <button
+                  disabled={!compactReady}
+                  onClick={() => {
+                    if (!compactReady || !compactFullCode) return;
+                    navigator.clipboard.writeText(compactFullCode);
+                    notify('คัดลอกโค้ด FULL (Chrome + มือถือ 6.8 KB ไม่ติด CSP) เรียบร้อย!', 'success');
+                  }}
+                  className="studio-btn text-xs disabled:opacity-50"
+                >
+                  <Copy size={13} /> คัดลอก (Chrome+มือถือ)
+                </button>
                 <a
                   ref={fullBookmarkRef}
                   onClick={(e) => {
                     e.preventDefault();
                     notify(
                       standaloneReady
-                        ? 'ลากปุ่มนี้ไปปล่อยบนแถบบุ๊กมาร์กด้านบนของเบราว์เซอร์ได้เลยครับ'
-                        : 'กำลังเตรียมโค้ด Standalone สักครู่...',
+                        ? 'ลากปุ่มนี้ไปปล่อยบนแถบบุ๊กมาร์ก Chrome บนคอมได้เลยครับ'
+                        : 'กำลังเตรียมโค้ด Pro Standalone สักครู่...',
                       'info'
                     );
                   }}
-                  title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์ก (Standalone ไม่ติด CSP)"
+                  title="ลากปุ่มนี้ไปวางที่แถบบุ๊กมาร์กบนคอม (Standalone Pro 95 KB ไม่ติด CSP)"
                   className="studio-btn text-xs !border-red-500/40 !text-red-300"
                 >
                   <Bookmark size={13} />{' '}
-                  {standaloneReady ? 'Kirito Pull (FULL)' : 'กำลังโหลด Standalone...'}
+                  {standaloneReady ? 'Kirito Pull (FULL Pro คอม)' : 'กำลังโหลด Pro...'}
                 </a>
-                <button
-                  disabled={!standaloneReady}
-                  onClick={() => {
-                    if (!standaloneReady || !standaloneFullCode) {
-                      notify('กำลังโหลดโค้ด Standalone กรุณารอสักครู่ครับ', 'warning');
-                      return;
-                    }
-                    navigator.clipboard.writeText(standaloneFullCode);
-                    notify(
-                      'คัดลอกโค้ด FULL (Standalone บีบอัดแล้ว ไม่ติด CSP) เรียบร้อย!',
-                      'success'
-                    );
-                  }}
-                  className="studio-btn text-xs disabled:opacity-50"
-                >
-                  <Copy size={13} /> {standaloneReady ? 'คัดลอกโค้ด (Standalone)' : 'กำลังเตรียม Standalone...'}
-                </button>
                 <a
                   href={`${baseFolder}kiritopull.user.js`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="studio-btn text-xs !border-emerald-500/40 !text-emerald-300"
-                  title="สำหรับ Tampermonkey / Violentmonkey ทั้งมือถือ (Firefox/Lemur) และคอม — ไม่ติด CSP อัปเดตอัตโนมัติ"
+                  className="studio-btn text-xs !border-zinc-500/40 !text-zinc-300"
+                  title="สำหรับ Tampermonkey / Violentmonkey — ไม่ติด CSP อัปเดตอัตโนมัติ"
                 >
-                  <ExternalLink size={13} /> ติดตั้ง Userscript (มือถือ+คอม)
+                  <ExternalLink size={13} /> Userscript
                 </a>
               </div>
             </div>
@@ -1070,6 +1117,19 @@ export const DownloaderModule: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Cloud API Warning Banner (e.g. Age-restricted IG Reel, Login-gated FB) */}
+      {apiWarning && (
+        <div className="studio-panel p-3.5 border-l-4 border-l-amber-400 bg-amber-500/10 text-amber-200 text-xs flex items-start justify-between gap-3">
+          <span>⚠️ {apiWarning}</span>
+          <button
+            onClick={() => setApiWarning(null)}
+            className="text-amber-300/70 hover:text-amber-100 shrink-0"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Media Gallery */}
       <div className="studio-panel p-4 min-h-[340px]">

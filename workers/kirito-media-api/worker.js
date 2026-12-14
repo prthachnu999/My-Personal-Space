@@ -74,7 +74,7 @@ function getMetaValues(html, prop) {
   return out;
 }
 
-async function fetchHtml(url) {
+async function fetchHtml(url, extraHeaders = {}) {
   const res = await fetch(url, {
     redirect: 'follow',
     headers: {
@@ -84,6 +84,9 @@ async function fetchHtml(url) {
       'Sec-Fetch-Dest': 'document',
       'Sec-Fetch-Mode': 'navigate',
       'Sec-Fetch-Site': 'none',
+      'Sec-Fetch-User': '?1',
+      'Upgrade-Insecure-Requests': '1',
+      ...extraHeaders,
     },
   });
   const text = await res.text();
@@ -163,7 +166,18 @@ async function extractInstagram(url) {
     items.push({ url: ogImg, kind: 'image', ext: 'jpg', title });
   }
 
-  return { platform: 'instagram', title, finalUrl, items: dedupeItems(items) };
+  let warning = '';
+  if (!items.some((i) => i.kind === 'video') && isSingleReel) {
+    if (/Age-restricted|"gating_ruling"|"if_not_gated_logged_out"\s*:\s*null/i.test(html)) {
+      warning =
+        'คลิปนี้ติดจำกัดอายุ (Age-restricted) บน Instagram — ระบบ Cloud แบบไม่ล็อกอินจึงดึงได้เฉพาะภาพปก แนะนำใช้ Kirito Pull บนเว็บที่ล็อกอินแล้ว หรือส่งให้ Local Engine (yt-dlp)';
+    } else if (/PolarisErrorRoot|require_login|login_required/i.test(html)) {
+      warning =
+        'โพสต์นี้เป็นส่วนตัวหรือ Instagram บังคับล็อกอิน — แนะนำใช้ Kirito Pull บนหน้าเว็บที่ล็อกอินแล้ว หรือ Local Engine (yt-dlp)';
+    }
+  }
+
+  return { platform: 'instagram', title, finalUrl, items: dedupeItems(items), ...(warning ? { warning } : {}) };
 }
 
 async function extractFacebook(url) {
@@ -197,8 +211,13 @@ async function extractFacebook(url) {
   const vidPatterns = [
     /"browser_native_hd_url"\s*:\s*"(https:[^"]+)"/g,
     /"playable_url_quality_hd"\s*:\s*"(https:[^"]+)"/g,
+    /"hd_src_no_ratelimit"\s*:\s*"(https:[^"]+)"/g,
+    /"hd_src"\s*:\s*"(https:[^"]+)"/g,
     /"browser_native_sd_url"\s*:\s*"(https:[^"]+)"/g,
     /"playable_url"\s*:\s*"(https:[^"]+)"/g,
+    /"progressive_url"\s*:\s*"(https:[^"]+)"/g,
+    /"sd_src_no_ratelimit"\s*:\s*"(https:[^"]+)"/g,
+    /"sd_src"\s*:\s*"(https:[^"]+)"/g,
   ];
 
   // Try scoping around the target video/reel ID first so we never grab a recommended feed Reel
@@ -214,23 +233,47 @@ async function extractFacebook(url) {
   }
 
   let pickedPrimaryVideo = false;
-  for (const pat of vidPatterns) {
-    pat.lastIndex = 0;
-    const m = pat.exec(scopedHtml);
-    if (m && m[1]) {
-      const u = unescapeStr(m[1]);
-      if (u.startsWith('http')) {
-        items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
-        pickedPrimaryVideo = true;
-        break;
+  for (const sourceHtml of scopedHtml !== html ? [scopedHtml, html] : [html]) {
+    for (const pat of vidPatterns) {
+      pat.lastIndex = 0;
+      const m = pat.exec(sourceHtml);
+      if (m && m[1]) {
+        const u = unescapeStr(m[1]);
+        if (u.startsWith('http')) {
+          items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+          pickedPrimaryVideo = true;
+          break;
+        }
       }
     }
+    if (pickedPrimaryVideo) break;
   }
   if (!pickedPrimaryVideo) {
     for (const v of getMetaValues(html, 'og:video')) {
       items.push({ url: v, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+      pickedPrimaryVideo = true;
       break;
     }
+  }
+  // Fallback: Official Facebook video embed plugin (bypasses datacenter /login redirects!)
+  if (!pickedPrimaryVideo && /(?:watch|videos|reel|fb\.watch)/i.test(targetUrl)) {
+    try {
+      const emb = await fetchHtml(
+        `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(targetUrl)}&show_text=0`
+      );
+      for (const pat of vidPatterns) {
+        pat.lastIndex = 0;
+        const m = pat.exec(emb.html);
+        if (m && m[1]) {
+          const u = unescapeStr(m[1]);
+          if (u.startsWith('http')) {
+            items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+            pickedPrimaryVideo = true;
+            break;
+          }
+        }
+      }
+    } catch {}
   }
 
   // 2. High-res Post Images (og:image + multi-photo all_subattachments)
@@ -251,15 +294,99 @@ async function extractFacebook(url) {
     }
   }
 
-  return { platform: 'facebook', title, finalUrl, items: dedupeItems(items) };
+  let warning = '';
+  if (items.length === 0 && (/\/login/i.test(finalUrl) || /login_form|You must log in/i.test(html))) {
+    warning =
+      'Facebook บังคับล็อกอินสำหรับลิงก์นี้ (อาจเป็นโพสต์ส่วนตัวหรือบล็อกไอพีเซิร์ฟเวอร์) — แนะนำใช้ Kirito Pull บนหน้าเว็บที่ล็อกอินแล้ว หรือ Local Engine (yt-dlp)';
+  }
+
+  return { platform: 'facebook', title, finalUrl, items: dedupeItems(items), ...(warning ? { warning } : {}) };
 }
 
 async function extractTikTok(url) {
-  const apiUrl = `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&hd=1`;
-  const res = await fetch(apiUrl, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
-  const data = await res.json();
-  const d = data?.data;
-  if (!d) return { platform: 'tiktok', title: 'TikTok', finalUrl: url, items: [] };
+  let d = null;
+  // 1. Primary: TikWM POST API (with 1 retry on 1 req/s shared IP rate-limit)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch('https://www.tikwm.com/api/', {
+        method: 'POST',
+        headers: {
+          'User-Agent': UA,
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Referer: 'https://www.tikwm.com/',
+        },
+        body: new URLSearchParams({ url, hd: '1' }).toString(),
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.data) {
+        d = data.data;
+        break;
+      }
+      if (data?.code === -1 && attempt === 0) {
+        await new Promise((r) => setTimeout(r, 1150));
+        continue;
+      }
+    } catch {}
+    break;
+  }
+
+  // 2. Fallback: TikWM GET API
+  if (!d) {
+    try {
+      const res = await fetch(`https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&hd=1`, {
+        headers: { 'User-Agent': UA, Accept: 'application/json' },
+      });
+      const data = await res.json().catch(() => null);
+      if (data?.data) d = data.data;
+    } catch {}
+  }
+
+  if (!d) {
+    // 3. Fallback: tnktok.com (vxTikTok/fxTikTok style Discord embed resolver — works reliably on Cloudflare Workers!)
+    try {
+      const parsed = new URL(url);
+      const tnkUrl = `https://www.tnktok.com${parsed.pathname}${parsed.search}`;
+      const r = await fetch(tnkUrl, {
+        redirect: 'follow',
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)' },
+      });
+      if (r.ok) {
+        const h = await r.text();
+        const ogV = getMetaValues(h, 'og:video')[0] || '';
+        const ogI = getMetaValues(h, 'og:image')[0] || '';
+        const ogT = getMetaValues(h, 'og:title')[0] || 'TikTok_Video';
+        if (ogV && ogV.startsWith('http')) {
+          const tItems = [{ url: ogV, kind: 'video', ext: 'mp4', thumb: ogI, title: ogT }];
+          if (ogI) tItems.push({ url: ogI, kind: 'image', ext: 'jpg', title: ogT });
+          return { platform: 'tiktok', title: ogT, finalUrl: url, items: dedupeItems(tItems) };
+        }
+      }
+    } catch {}
+    // 4. Fallback oEmbed so user at least gets metadata + clear reason
+    try {
+      const oe = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`, {
+        headers: { 'User-Agent': UA },
+      }).then((r) => (r.ok ? r.json() : null));
+      if (oe?.thumbnail_url) {
+        return {
+          platform: 'tiktok',
+          title: oe.title || 'TikTok',
+          finalUrl: url,
+          items: [{ url: oe.thumbnail_url, kind: 'image', ext: 'jpg', title: oe.title || 'TikTok' }],
+          warning: 'TikTok API ปลายทางติดจำกัดอัตราชั่วคราว — ลองกดสแกนใหม่อีกครั้งใน 2 วินาที หรือส่งให้ Local Engine (yt-dlp)',
+        };
+      }
+    } catch {}
+    return {
+      platform: 'tiktok',
+      title: 'TikTok',
+      finalUrl: url,
+      items: [],
+      warning: 'ไม่สามารถดึงวิดีโอ TikTok ได้ในขณะนี้ (ปลายทางติดจำกัดอัตราชั่วคราว) ลองกดสแกนใหม่ใน 2 วินาทีครับ',
+    };
+  }
+
   const title = d.title || d.author?.nickname || 'TikTok_Video';
   const items = [];
   const bestVid = d.hdplay || d.play;
@@ -335,40 +462,71 @@ async function extractYouTube(url) {
   const items = [];
   let title = `YouTube_${videoId}`;
 
-  try {
-    const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
-      },
-      body: JSON.stringify({
-        videoId,
-        context: {
-          client: { clientName: 'ANDROID_VR', clientVersion: '1.60.19', hl: 'en', gl: 'US' },
-        },
-      }),
-    });
-    if (res.ok) {
+  const ytClients = [
+    {
+      clientName: 'ANDROID_VR',
+      clientVersion: '1.60.19',
+      ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    },
+    {
+      clientName: 'IOS',
+      clientVersion: '20.10.4',
+      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    },
+  ];
+
+  let ytWarning = '';
+  for (const cli of ytClients) {
+    try {
+      const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'User-Agent': cli.ua },
+        body: JSON.stringify({
+          videoId,
+          context: { client: { clientName: cli.clientName, clientVersion: cli.clientVersion, hl: 'en', gl: 'US' } },
+        }),
+      });
+      if (!res.ok) continue;
       const data = await res.json();
       if (data?.videoDetails?.title) title = data.videoDetails.title;
       const fmts = data?.streamingData?.formats || [];
-      // Pick highest quality progressive MP4 (video + audio)
+      const afmts = data?.streamingData?.adaptiveFormats || [];
+      // 1. Progressive MP4 (video + audio)
       const mp4s = fmts.filter((f) => f.url && /mp4/i.test(f.mimeType || '')).sort((a, b) => (b.height || 0) - (a.height || 0));
       if (mp4s[0]?.url) {
         items.push({ url: mp4s[0].url, kind: 'video', ext: 'mp4', thumb, title });
+      } else if (data?.streamingData?.hlsManifestUrl) {
+        // 2. HLS manifest (video + audio)
+        items.push({ url: data.streamingData.hlsManifestUrl, kind: 'video', ext: 'm3u8', thumb, title });
+      } else {
+        // 3. Adaptive video MP4 (IOS fallback when progressive is unavailable)
+        const vAdaptive = afmts
+          .filter((f) => f.url && /video\/mp4/i.test(f.mimeType || '') && (f.height || 0) <= 1080)
+          .sort((a, b) => (b.height || 0) - (a.height || 0));
+        if (vAdaptive[0]?.url) {
+          items.push({ url: vAdaptive[0].url, kind: 'video', ext: 'mp4', thumb, title: `${title} (${vAdaptive[0].height || 'HD'}p)` });
+        }
       }
-      // Also offer best M4A audio track if available
-      const afmts = data?.streamingData?.adaptiveFormats || [];
+      // Best M4A audio track
       const audios = afmts.filter((f) => f.url && /audio\/mp4/i.test(f.mimeType || '')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
       if (audios[0]?.url) {
         items.push({ url: audios[0].url, kind: 'audio', ext: 'm4a', thumb, title: `${title}_audio` });
       }
-    }
-  } catch {}
+      if (items.some((i) => i.kind === 'video')) break;
+      if (data?.playabilityStatus?.status === 'LOGIN_REQUIRED') {
+        ytWarning = 'YouTube ขอการยืนยันตัวตนสำหรับคลิปนี้ — แนะนำส่งให้ Local Engine (yt-dlp) แทนครับ';
+      }
+    } catch {}
+  }
 
   items.push({ url: thumb, kind: 'image', ext: 'jpg', title });
-  return { platform: 'youtube', title, finalUrl: url, items: dedupeItems(items) };
+  return {
+    platform: 'youtube',
+    title,
+    finalUrl: url,
+    items: dedupeItems(items),
+    ...(!items.some((i) => i.kind === 'video') && ytWarning ? { warning: ytWarning } : {}),
+  };
 }
 
 const AD_BLACKLIST_RE =
@@ -433,6 +591,34 @@ async function extractGeneral(url) {
     if (items.length >= 500) break;
   }
 
+  // 4. Embedded video player <iframe> fallback (if 0 videos found on main page)
+  if (!items.some((i) => i.kind === 'video')) {
+    const iframeUrls = [];
+    for (const m of html.matchAll(/<iframe[^>]+src=["']([^"']+)["']/gi)) {
+      let src = unescapeStr(m[1]);
+      if (!src || src.startsWith('about:') || src.startsWith('javascript:')) continue;
+      try {
+        if (src.startsWith('//')) src = 'https:' + src;
+        else if (!src.startsWith('http')) src = new URL(src, finalUrl).href;
+      } catch {
+        continue;
+      }
+      if (!AD_BLACKLIST_RE.test(src) && !iframeUrls.includes(src)) {
+        iframeUrls.push(src);
+        if (iframeUrls.length >= 2) break;
+      }
+    }
+    for (const ifUrl of iframeUrls) {
+      try {
+        const sub = await fetchHtml(ifUrl, { Referer: finalUrl });
+        for (const m of sub.html.matchAll(mediaRe)) {
+          const u = unescapeStr(m[0]);
+          if (/\.(?:m3u8|mp4|webm|mov)(?:\?|$)/i.test(u)) pushCandidate(u, 'video');
+        }
+      } catch {}
+    }
+  }
+
   return { platform: 'web', title, finalUrl, items: dedupeItems(items) };
 }
 
@@ -445,7 +631,7 @@ export default {
     const reqUrl = new URL(request.url);
 
     if (reqUrl.pathname === '/' || reqUrl.pathname === '/health') {
-      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.6' });
+      return jsonResp({ ok: true, service: 'kirito-media-api', version: '1.8' });
     }
 
     if (reqUrl.pathname === '/extract') {

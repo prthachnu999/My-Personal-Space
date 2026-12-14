@@ -49,6 +49,10 @@ interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 function parseInitialModule(): ModuleId {
+  const qs = new URLSearchParams(window.location.search);
+  if (qs.has('autodl') || qs.has('lite') || qs.has('share_url') || qs.has('share_text')) {
+    return 'downloader';
+  }
   const hash = window.location.hash.replace('#', '').toLowerCase();
   const map: Record<string, ModuleId> = {
     hub: 'hub',
