@@ -301,9 +301,17 @@ export const DownloaderModule: React.FC = () => {
   }, []);
 
   // Listen for Kirito Pull LITE postMessage handoff from external tabs
+  const lastPostMsgRef = useRef<string>('');
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.data && e.data.type === 'kirito_data' && typeof e.data.data === 'string') {
+        try {
+          (e.source as Window | null)?.postMessage('kirito_received', '*');
+        } catch {
+          // ignore
+        }
+        if (lastPostMsgRef.current === e.data.data) return;
+        lastPostMsgRef.current = e.data.data;
         const pageTitle = typeof e.data.pageTitle === 'string' ? e.data.pageTitle.trim() : '';
         const pageThumb = typeof e.data.pageThumb === 'string' ? e.data.pageThumb.trim() : '';
         const extracted = extractMediaFromText(e.data.data, '').map((it) => {
@@ -319,12 +327,7 @@ export const DownloaderModule: React.FC = () => {
         setManualCode(e.data.data);
         setItems(extracted);
         setTab('manual');
-        notify(`รับข้อมูลจาก Kirito Pull LITE สำเร็จ (${extracted.length} รายการ)`, 'success');
-        try {
-          (e.source as Window | null)?.postMessage('kirito_received', '*');
-        } catch {
-          // ignore
-        }
+        notify(`รับข้อมูลจาก Kirito Pull สำเร็จ (${extracted.length} รายการ)`, 'success');
       }
     };
     window.addEventListener('message', onMessage);
