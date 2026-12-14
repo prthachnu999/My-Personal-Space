@@ -730,12 +730,13 @@ export const DownloaderModule: React.FC = () => {
   useEffect(() => {
     let cancelled = false;
     const v = Date.now();
-    // 1. Compact Standalone FULL (6.8 KB — works on BOTH Chrome Mobile & Chrome Desktop, syncs via Chrome Sync, 100% CSP-free!)
+    // 1. Compact Standalone FULL (~7.7 KB — strictly under Chrome Sync's 8 KB limit, 100% CSP-free!)
     fetch(`${baseFolder}kiritopull.compact.min.js?v=${v}`)
       .then((r) => (r.ok ? r.text() : ''))
       .then((jsContent) => {
         if (!cancelled && jsContent && jsContent.length > 500) {
-          setCompactFullCode('javascript:' + encodeURI(jsContent).replace(/#/g, '%23'));
+          const minimal = jsContent.trim().replace(/%/g, '%25').replace(/#/g, '%23').replace(/\r?\n/g, '');
+          setCompactFullCode('javascript:' + minimal);
           setCompactReady(true);
         }
       })
@@ -938,7 +939,7 @@ export const DownloaderModule: React.FC = () => {
                 </span>
               </div>
               <p className="text-xs text-[var(--text-secondary)]">
-                รุ่น <strong className="text-emerald-300">Chrome + มือถือ (~10 KB)</strong> ฝังโค้ด Standalone เต็มตัว (กรองประเภท/ขนาด, ซ่อนโฆษณา/ซ้ำ, ติ๊กเลือกหลายไฟล์, ซูมภาพ, โหลด Proxy/HLS) ซิงค์ผ่าน Chrome Sync ได้ ไม่ติด CSP และไม่ติด Trusted Types — หรือใช้รุ่น <strong className="text-red-300">Pro (คอม)</strong> สำหรับแถบบุ๊กมาร์ก PC
+                รุ่น <strong className="text-emerald-300">Chrome + มือถือ (~7.7 KB)</strong> ฝังโค้ด Standalone เต็มตัว (กรองประเภท/ขนาด, ซ่อนโฆษณา/ซ้ำ, ติ๊กเลือกหลายไฟล์, ซูมภาพ, โหลด Proxy/HLS) เล็กกว่าลิมิต Chrome Sync (8 KB) ซิงค์ลงมือถือได้แน่นอน ไม่ติด CSP — หรือใช้รุ่น <strong className="text-red-300">Pro (คอม)</strong> สำหรับแถบบุ๊กมาร์ก PC
               </p>
               <div className="flex flex-wrap gap-2">
                 <a
