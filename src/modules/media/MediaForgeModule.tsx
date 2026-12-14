@@ -447,7 +447,8 @@ export const MediaForgeModule: React.FC = () => {
   const [cmpQuality, setCmpQuality] = useState(75);
   const [cmpResize, setCmpResize] = useState('1');
   const [cmpFormat, setCmpFormat] = useState('auto');
-  const [cmpBundleOutput, setCmpBundleOutput] = useState<OutEntry | null>(null);
+  const [cmpBundleOutput, setCmpBundleOutput] = useState<OutEntry[]>([]);
+  const [cmpBundledAllImages, setCmpBundledAllImages] = useState(false);
   const [targetKb, setTargetKb] = useState(500);
   const [vidHeight, setVidHeight] = useState(720);
   const [vidBitrate, setVidBitrate] = useState(1200000);
@@ -1193,17 +1194,19 @@ export const MediaForgeModule: React.FC = () => {
       return;
     }
     setBusyMode('compress');
-    setCmpBundleOutput(null);
+    setCmpBundleOutput([]); setCmpBundledAllImages(false);
     const controller = new AbortController();
     abortRef.current = controller;
     const taskId = startTask('กำลังบีบอัดไฟล์ทั้งหมด', 'media', undefined, () => controller.abort());
     let okCount = 0;
     let errCount = 0;
-    const compressedImgBlobs: { blob: Blob; name: string }[] = [];
+    const compressedImgBlobs: { blob: Blob; name: string; sourceTag: string; origName: string }[] = [];
 
     const imgQueue = items.filter((x) => x.kind === 'image');
     const nonImgQueue = items.filter((x) => x.kind !== 'image');
-    const imgOutSlots: ({ blob: Blob; name: string } | null)[] = new Array(imgQueue.length).fill(null);
+    const imgOutSlots: ({ blob: Blob; name: string; sourceTag: string; origName: string } | null)[] = new Array(
+      imgQueue.length
+    ).fill(null);
     let completedTotal = 0;
 
     // 1. 4-way parallel image compression (3x-4x faster on large batches!)
@@ -1228,7 +1231,7 @@ export const MediaForgeModule: React.FC = () => {
               );
               let outBlob: Blob = res.blob;
               let outName = `${prefix || 'min_'}${getBaseName(item.name)}.${res.ext}`;
-              imgOutSlots[idx] = { blob: outBlob, name: outName };
+              imgOutSlots[idx] = { blob: outBlob, name: outName, sourceTag: item.sourceTag, origName: item.name };
               const allowKeepOriginal = cmpFormat === 'auto' || cmpFormat === 'original';
               let keptOriginal = false;
               let doneNote = '';
@@ -1318,7 +1321,7 @@ export const MediaForgeModule: React.FC = () => {
           );
           outBlob = res.blob;
           outName = `${prefix || 'min_'}${getBaseName(item.name)}.${res.ext}`;
-          compressedImgBlobs.push({ blob: outBlob, name: outName });
+          compressedImgBlobs.push({ blob: outBlob, name: outName, sourceTag: item.sourceTag, origName: item.name });
           // An explicitly chosen output format is respected even if it ends up larger
           allowKeepOriginal = cmpFormat === 'auto' || cmpFormat === 'original';
         } else if (item.kind === 'document') {
@@ -1443,39 +1446,72 @@ export const MediaForgeModule: React.FC = () => {
       }
     }
 
-    // If user chose PDF / DOCX / PPTX — OR chose "original" when all images came from PDF — bundle back into 1 file
-    const allFromPdf =
-      compressedImgBlobs.length > 0 &&
-      items.filter((x) => x.kind === 'image').every((x) => x.sourceTag === 'PDF');
-    const effectiveBundle =
-      cmpFormat === 'pdf' || ((cmpFormat === 'original' || cmpFormat === 'auto') && allFromPdf)
-        ? 'pdf'
-        : null;
+    // Re-bundle PDF pages back into .pdf (even when mixed with normal photos/videos!),
+    // or bundle ALL images into 1 PDF if user explicitly chose cmpFormat === 'pdf'.
+    const shouldBundleAll = cmpFormat === 'pdf' && compressedImgBlobs.length > 0;
+    const pdfOnlyBlobs = compressedImgBlobs.filter((x) => x.sourceTag === 'PDF' || x.sourceTag === 'ZIP›PDF');
+    const shouldBundlePdfGroups =
+      !shouldBundleAll && (cmpFormat === 'original' || cmpFormat === 'auto') && pdfOnlyBlobs.length > 0;
 
-    if (!controller.signal.aborted && compressedImgBlobs.length > 0 && effectiveBundle) {
+    if (!controller.signal.aborted && (shouldBundleAll || shouldBundlePdfGroups)) {
       try {
-        const firstPdfItem = items.find((x) => x.kind === 'image' && x.sourceTag === 'PDF');
-        const firstPdfBase = firstPdfItem
-          ? firstPdfItem.name.replace(/_p\d+\.[^.]+$/i, '')
-          : `MediaForge_${todayStamp()}`;
-        {
-          updateTask(taskId, { progress: 94, detail: 'กำลังรวมหน้าเป็นไฟล์ PDF ที่บีบอัดแล้ว...' });
-          const pdf = new jsPDF({ unit: 'px', compress: true });
-          for (let i = 0; i < compressedImgBlobs.length; i++) {
-            const img = await loadImageFromBlob(compressedImgBlobs[i].blob);
-            const dataUrl = await new Promise<string>((res) => {
+        updateTask(taskId, { progress: 94, detail: 'กำลังรวมหน้าเป็นไฟล์ PDF ที่บีบอัดแล้ว...' });
+        const blobToJpegDataUrl = async (blob: Blob, img: HTMLImageElement): Promise<string> => {
+          if (blob.type === 'image/jpeg') {
+            return new Promise<string>((res) => {
               const r = new FileReader();
               r.onload = () => res(String(r.result));
-              r.readAsDataURL(compressedImgBlobs[i].blob);
+              r.readAsDataURL(blob);
             });
+          }
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          const ctx = c.getContext('2d')!;
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0);
+          const url = c.toDataURL('image/jpeg', Math.max(0.5, cmpQuality / 100));
+          c.width = 0;
+          c.height = 0;
+          return url;
+        };
+
+        const groups = new Map<string, typeof compressedImgBlobs>();
+        if (shouldBundleAll) {
+          const firstPdf = compressedImgBlobs.find((x) => x.sourceTag === 'PDF' || x.sourceTag === 'ZIP›PDF');
+          const baseName = firstPdf
+            ? firstPdf.origName.replace(/_p\d+\.[^.]+$/i, '')
+            : `MediaForge_${todayStamp()}`;
+          groups.set(baseName, compressedImgBlobs);
+        } else {
+          for (const entry of pdfOnlyBlobs) {
+            const baseName = entry.origName.replace(/_p\d+\.[^.]+$/i, '') || `MediaForge_${todayStamp()}`;
+            const arr = groups.get(baseName) || [];
+            arr.push(entry);
+            groups.set(baseName, arr);
+          }
+        }
+
+        const builtPdfs: OutEntry[] = [];
+        for (const [baseName, pages] of groups.entries()) {
+          if (controller.signal.aborted) break;
+          const pdf = new jsPDF({ unit: 'px', compress: true });
+          for (let i = 0; i < pages.length; i++) {
+            const img = await loadImageFromBlob(pages[i].blob);
+            const dataUrl = await blobToJpegDataUrl(pages[i].blob, img);
             if (i === 0) pdf.deletePage(1);
             pdf.addPage([img.naturalWidth, img.naturalHeight], img.naturalWidth > img.naturalHeight ? 'l' : 'p');
             pdf.addImage(dataUrl, 'JPEG', 0, 0, img.naturalWidth, img.naturalHeight);
           }
-          setCmpBundleOutput({
-            name: `${prefix || 'min_'}${firstPdfBase}.pdf`,
+          builtPdfs.push({
+            name: `${prefix || 'min_'}${baseName}.pdf`,
             blob: pdf.output('blob'),
           });
+        }
+        if (!controller.signal.aborted && builtPdfs.length > 0) {
+          setCmpBundleOutput(builtPdfs);
+          setCmpBundledAllImages(shouldBundleAll);
         }
       } catch {
         notify('รวมไฟล์ PDF ไม่สำเร็จ (ยังดาวน์โหลดไฟล์แยกรายการได้)', 'warning');
@@ -1502,11 +1538,14 @@ export const MediaForgeModule: React.FC = () => {
   const activeOutputs: OutEntry[] =
     tab === 'convert'
       ? convOutputs
-      : cmpBundleOutput
+      : cmpBundleOutput.length > 0
       ? [
-          cmpBundleOutput,
+          ...cmpBundleOutput,
           ...doneCompressed
-            .filter((i) => i.kind !== 'image')
+            .filter((i) => {
+              if (cmpBundledAllImages) return i.kind !== 'image';
+              return !(i.kind === 'image' && (i.sourceTag === 'PDF' || i.sourceTag === 'ZIP›PDF'));
+            })
             .map((i) => ({ name: i.outName!, blob: i.outBlob! })),
         ]
       : doneCompressed.map((i) => ({ name: i.outName!, blob: i.outBlob! }));
@@ -2079,7 +2118,7 @@ export const MediaForgeModule: React.FC = () => {
                         value={cmpFormat}
                         onChange={(v) => {
                           setCmpFormat(v);
-                          setCmpBundleOutput(null);
+                          setCmpBundleOutput([]); setCmpBundledAllImages(false);
                         }}
                         compact
                         options={[
@@ -2363,7 +2402,7 @@ export const MediaForgeModule: React.FC = () => {
                       items.forEach(revokeItemUrls);
                       setItems([]);
                       setConvOutputs([]);
-                      setCmpBundleOutput(null);
+                      setCmpBundleOutput([]); setCmpBundledAllImages(false);
                       setCompareId(null);
                     }}
                     className="studio-btn !py-1 !px-2.5 text-xs hover:!text-red-400"
