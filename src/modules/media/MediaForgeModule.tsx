@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Eye,
   ZoomIn,
+  Copy,
   Film,
   Music,
   FileIcon,
@@ -3035,9 +3036,27 @@ export const MediaForgeModule: React.FC = () => {
                   </div>
                 )
               ) : filePreview.text !== undefined ? (
-                <pre className="text-xs font-mono-code text-[var(--text-secondary)] bg-[var(--bg-input)] p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-words leading-relaxed">
-                  {filePreview.text}
-                </pre>
+                <div className="space-y-2">
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(filePreview.text || '');
+                          notify('คัดลอกข้อความทั้งหมดแล้ว', 'success');
+                        } catch {
+                          notify('ไม่สามารถคัดลอกได้', 'warning');
+                        }
+                      }}
+                      className="studio-btn !py-1 !px-2.5 text-xs"
+                    >
+                      <Copy size={12} /> คัดลอกทั้งหมด
+                    </button>
+                  </div>
+                  <pre className="text-xs font-mono-code text-[var(--text-secondary)] bg-[var(--bg-input)] p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-words leading-relaxed select-text cursor-text">
+                    {filePreview.text}
+                  </pre>
+                </div>
               ) : (
                 <div className="py-12 text-center space-y-2 text-xs text-[var(--text-muted)]">
                   <FileIcon size={32} className="mx-auto opacity-40" />

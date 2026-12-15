@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, ZoomIn, ZoomOut, RotateCcw, AlertCircle, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
+import { X, ZoomIn, ZoomOut, RotateCcw, AlertCircle, ChevronLeft, ChevronRight, ExternalLink, Copy, Check } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import type { OfficePreviewData } from '../utils/officeDoc';
 import { DocxVisualView, PptxSlideView } from './OfficeVisualPreview';
@@ -15,6 +15,7 @@ export const LightboxModal: React.FC = () => {
   const [audioError, setAudioError] = useState(false);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [textLoading, setTextLoading] = useState(false);
+  const [textCopied, setTextCopied] = useState(false);
   const [officePreview, setOfficePreview] = useState<OfficePreviewData | null>(null);
   const [officeLoading, setOfficeLoading] = useState(false);
   const [officeError, setOfficeError] = useState<string | null>(null);
@@ -70,6 +71,7 @@ export const LightboxModal: React.FC = () => {
     }
     let cancelled = false;
     setTextLoading(true);
+    setTextCopied(false);
     fetch(current.url)
       .then((r) => r.text())
       .then((txt) => {
@@ -420,12 +422,30 @@ export const LightboxModal: React.FC = () => {
         {current.kind === 'text' && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-[92vw] max-w-4xl max-h-[82vh] flex flex-col rounded-xl overflow-hidden border border-white/15 bg-zinc-950 shadow-2xl"
+            className="w-[92vw] max-w-4xl max-h-[82vh] flex flex-col rounded-xl overflow-hidden border border-white/15 bg-zinc-950 shadow-2xl select-text"
           >
-            <div className="px-4 py-2 bg-zinc-900 border-b border-white/10 text-xs text-zinc-400 font-mono-code">
-              {current.title || 'Text Preview'}
+            <div className="px-4 py-2 bg-zinc-900 border-b border-white/10 text-xs text-zinc-400 font-mono-code flex items-center justify-between gap-2 select-none">
+              <span className="truncate">{current.title || 'Text Preview'}</span>
+              <button
+                type="button"
+                disabled={textLoading || !textContent}
+                onClick={async () => {
+                  if (!textContent) return;
+                  try {
+                    await navigator.clipboard.writeText(textContent);
+                    setTextCopied(true);
+                    window.setTimeout(() => setTextCopied(false), 1800);
+                  } catch {
+                    // fallback ignored
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white transition shrink-0 disabled:opacity-40 cursor-pointer"
+              >
+                {textCopied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                {textCopied ? 'คัดลอกแล้ว' : 'คัดลอกทั้งหมด'}
+              </button>
             </div>
-            <pre className="p-4 overflow-auto text-xs font-mono-code text-zinc-200 whitespace-pre-wrap break-words leading-relaxed">
+            <pre className="p-4 overflow-auto text-xs font-mono-code text-zinc-200 whitespace-pre-wrap break-words leading-relaxed select-text cursor-text">
               {textLoading ? 'กำลังโหลดข้อความ...' : textContent ?? ''}
             </pre>
           </div>

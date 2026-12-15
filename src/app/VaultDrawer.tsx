@@ -392,17 +392,37 @@ export const VaultDrawer: React.FC = () => {
                         </button>
                       );
                     }
+                    const extBadge = (item.name.split('.').pop() || '').toUpperCase().slice(0, 4);
+                    const badgeColor =
+                      meta?.kind === 'video'
+                        ? 'bg-rose-600/90'
+                        : meta?.kind === 'audio'
+                        ? 'bg-amber-600/90'
+                        : meta?.kind === 'text'
+                        ? 'bg-sky-600/90'
+                        : meta?.kind === 'office'
+                        ? 'bg-purple-600/90'
+                        : meta?.kind === 'pdf'
+                        ? 'bg-red-600/90'
+                        : 'bg-zinc-700/90';
                     return (
                       <button
                         type="button"
                         onClick={() => meta && openVaultLightbox(item.id)}
                         disabled={!meta}
-                        className={`w-10 h-10 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0 ${
+                        className={`relative w-10 h-10 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--border-subtle)] flex items-center justify-center shrink-0 overflow-hidden ${
                           meta ? 'cursor-pointer hover:brightness-110' : 'cursor-default'
                         }`}
                         title={meta ? 'คลิกเพื่อดูตัวอย่างไฟล์' : undefined}
                       >
-                        <FileIcon size={16} />
+                        <FileIcon size={16} className="mb-1.5" />
+                        {extBadge && (
+                          <span
+                            className={`absolute bottom-0 inset-x-0 py-[1px] text-[8px] font-bold ${badgeColor} text-white leading-tight text-center tracking-wide`}
+                          >
+                            {extBadge}
+                          </span>
+                        )}
                       </button>
                     );
                   })()}
