@@ -12,6 +12,7 @@ export const LightboxModal: React.FC = () => {
   const [useVideoFallback, setUseVideoFallback] = useState(false);
   const [audioError, setAudioError] = useState(false);
   const dragStartRef = useRef({ x: 0, y: 0, origX: 0, origY: 0 });
+  const didDragRef = useRef(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -75,7 +76,13 @@ export const LightboxModal: React.FC = () => {
   return (
     <div
       className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-md flex flex-col select-none"
-      onClick={close}
+      onClick={() => {
+        if (didDragRef.current) {
+          didDragRef.current = false;
+          return;
+        }
+        close();
+      }}
     >
       <div
         className="flex items-center justify-between px-4 md:px-5 py-3 border-b border-white/10 shrink-0"
@@ -166,6 +173,7 @@ export const LightboxModal: React.FC = () => {
         onPointerDown={(e) => {
           if (current.kind !== 'image' || scale <= 1) return;
           e.stopPropagation();
+          didDragRef.current = false;
           (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
           setDragging(true);
           dragStartRef.current = {
@@ -178,9 +186,12 @@ export const LightboxModal: React.FC = () => {
         onPointerMove={(e) => {
           if (!dragging) return;
           e.stopPropagation();
+          const dx = e.clientX - dragStartRef.current.x;
+          const dy = e.clientY - dragStartRef.current.y;
+          if (Math.abs(dx) > 3 || Math.abs(dy) > 3) didDragRef.current = true;
           setPos({
-            x: dragStartRef.current.origX + (e.clientX - dragStartRef.current.x),
-            y: dragStartRef.current.origY + (e.clientY - dragStartRef.current.y),
+            x: dragStartRef.current.origX + dx,
+            y: dragStartRef.current.origY + dy,
           });
         }}
         onPointerUp={(e) => {
@@ -226,10 +237,13 @@ export const LightboxModal: React.FC = () => {
               else zoomTo(2.2);
             }}
             style={{
-              transform: `translate(${pos.x}px, ${pos.y}px) scale(${scale})`,
+              transform: `translate3d(${pos.x}px, ${pos.y}px, 0) scale(${scale})`,
+              willChange: 'transform',
               cursor: scale > 1 ? (dragging ? 'grabbing' : 'grab') : 'zoom-in',
             }}
-            className="relative inline-flex items-center justify-center transition-transform duration-75"
+            className={`relative inline-flex items-center justify-center ${
+              dragging ? '' : 'transition-transform duration-150 ease-out'
+            }`}
           >
             <img
               src={current.url}
