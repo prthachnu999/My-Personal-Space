@@ -72,15 +72,9 @@ const MODULE_THAI: Record<string, string> = {
 function formatVaultTime(ts: number): string {
   if (!ts) return '';
   const d = new Date(ts);
-  const now = new Date();
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
+  const datePart = d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
   const hhmm = d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false });
-  if (sameDay) return hhmm;
-  const datePart = d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
-  return `${datePart} ${hhmm}`;
+  return `${datePart} • ${hhmm}`;
 }
 
 function formatVaultFullTime(ts: number): string {
@@ -369,17 +363,21 @@ export const VaultDrawer: React.FC = () => {
                       </button>
                     );
                   })()}
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium truncate text-[var(--text-primary)]">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-medium truncate text-[var(--text-primary)]" title={item.name}>
                       {item.name}
                     </div>
-                    <div
-                      className="text-[11px] text-[var(--text-muted)] font-mono-code truncate"
-                      title={item.createdAt ? `เก็บเมื่อ ${formatVaultFullTime(item.createdAt)}` : undefined}
-                    >
+                    <div className="text-[11px] text-[var(--text-muted)] font-mono-code truncate">
                       {formatBytes(item.size)} • {MODULE_THAI[item.sourceModule] || item.sourceModule}
-                      {item.createdAt ? ` • ${formatVaultTime(item.createdAt)}` : ''}
                     </div>
+                    {item.createdAt ? (
+                      <div
+                        className="text-[10px] text-[var(--text-muted)]/80 font-mono-code leading-tight mt-0.5"
+                        title={`เก็บเมื่อ ${formatVaultFullTime(item.createdAt)}`}
+                      >
+                        {formatVaultTime(item.createdAt)}
+                      </div>
+                    ) : null}
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
