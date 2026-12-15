@@ -5,6 +5,15 @@ import { useApp } from '../store/AppContext';
 import { formatBytes } from '../utils/format';
 import { ModuleId } from '../types';
 
+const MODULE_THAI: Record<string, string> = {
+  media: 'แปลง&บีบอัด',
+  watermark: 'ลายน้ำ',
+  renamer: 'เปลี่ยนชื่อ',
+  pipeline: 'สูตรงานอัตโนมัติ',
+  downloader: 'ดูดสื่อ',
+  upload: 'อัปโหลด',
+};
+
 export const VaultDrawer: React.FC = () => {
   const {
     vaultDrawerOpen,
@@ -73,7 +82,7 @@ export const VaultDrawer: React.FC = () => {
                   onClick={() => sendAllTo(m)}
                   className="studio-btn !py-1 !px-2 text-[11px]"
                 >
-                  <Send size={11} /> {m.toUpperCase()}
+                  <Send size={11} /> {MODULE_THAI[m] || m}
                 </button>
               ))}
             </div>
@@ -119,7 +128,7 @@ export const VaultDrawer: React.FC = () => {
                       {item.name}
                     </div>
                     <div className="text-[11px] text-[var(--text-muted)] font-mono-code">
-                      {formatBytes(item.size)} • จาก {item.sourceModule}
+                      {formatBytes(item.size)} • จาก {MODULE_THAI[item.sourceModule] || item.sourceModule}
                     </div>
                   </div>
                 </div>
