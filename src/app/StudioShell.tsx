@@ -114,7 +114,7 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             onClick={() => setCollapsed((c) => !c)}
-            className="hidden md:inline-flex studio-btn !p-1.5 !border-transparent !bg-transparent hover:!bg-[var(--bg-hover)]"
+            className="!hidden md:!inline-flex studio-btn !p-1.5 !border-transparent !bg-transparent hover:!bg-[var(--bg-hover)]"
             title={collapsed ? 'ขยายแถบเมนู' : 'ย่อแถบเมนู'}
           >
             {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
