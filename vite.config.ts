@@ -5,9 +5,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 /**
- * Automatically generates dist/precache-manifest.json listing every built asset
- * so the Service Worker can precache 100% of the app for true Offline Mode.
+ * Automatically generates dist/precache-manifest.json listing core app shell assets
+ * for fast Offline Mode, while excluding heavy on-demand binaries/chunks
+ * (which public/sw.js caches automatically on first use).
  */
+const ON_DEMAND_PATTERNS = [
+  /\.wasm$/i,
+  /^ffmpeg\//i,
+  /(^|\/)(heic2any|pdf\.worker|pdf-|jspdf|pptxgenjs|docx|html2canvas|purify)/i,
+  /^kiritopull\.js$/i,
+];
+
 function offlinePrecachePlugin(): Plugin {
   return {
     name: 'offline-precache-manifest',
@@ -22,7 +30,11 @@ function offlinePrecachePlugin(): Plugin {
           const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
           if (entry.isDirectory()) {
             walk(full, nextRel);
-          } else if (entry.name !== 'sw.js' && entry.name !== 'precache-manifest.json') {
+          } else if (
+            entry.name !== 'sw.js' &&
+            entry.name !== 'precache-manifest.json' &&
+            !ON_DEMAND_PATTERNS.some((re) => re.test(nextRel))
+          ) {
             files.push(`./${nextRel}`);
           }
         }
@@ -56,7 +68,6 @@ export default defineConfig({
         manualChunks: {
           vendor: ['react', 'react-dom', 'lucide-react'],
           archive: ['jszip', 'file-saver'],
-          docs: ['jspdf', 'pptxgenjs', 'docx'],
         },
       },
     },

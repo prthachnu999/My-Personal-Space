@@ -85,16 +85,20 @@ export const RenamerModule: React.FC = () => {
   const [sortBy, setSortBy] = useState('custom');
 
   const previewUrls = useMemo(() => {
-    const map = new Map<string, { url: string; kind: 'image' | 'video' | 'audio' }>();
+    const map = new Map<string, { url: string; kind: 'image' | 'video' | 'audio' | 'pdf' | 'text' }>();
     for (const item of items) {
       const t = item.file.type;
       const n = item.file.name.toLowerCase();
-      if (t.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(n)) {
+      if (t.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|avif|svg|ico)$/i.test(n)) {
         map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'image' });
       } else if (t.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv)$/i.test(n)) {
         map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'video' });
       } else if (t.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(n)) {
         map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'audio' });
+      } else if (t === 'application/pdf' || /\.pdf$/i.test(n)) {
+        map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'pdf' });
+      } else if (t.startsWith('text/') || t === 'application/json' || /\.(txt|md|json|csv|xml|log)$/i.test(n)) {
+        map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'text' });
       }
     }
     return map;
@@ -113,7 +117,7 @@ export const RenamerModule: React.FC = () => {
         if (!meta) return null;
         return { id: p.id, url: meta.url, title: `${p.item.file.name} → ${p.finalName}`, kind: meta.kind };
       })
-      .filter((x): x is { id: string; url: string; title: string; kind: 'image' | 'video' | 'audio' } => x !== null);
+      .filter((x): x is { id: string; url: string; title: string; kind: 'image' | 'video' | 'audio' | 'pdf' | 'text' } => x !== null);
     const idx = playable.findIndex((x) => x.id === targetId);
     if (idx < 0) return;
     const slides = playable.map(({ url, title, kind }) => ({ url, title, kind }));

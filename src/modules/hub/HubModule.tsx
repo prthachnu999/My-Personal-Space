@@ -92,8 +92,11 @@ export const HubModule: React.FC = () => {
         <div className="flex items-center gap-4">
           <div className="relative shrink-0">
             <img
-              src="./assets/avatar-dark.jpg"
+              src="./assets/avatar-dark.webp"
               alt="Porathat_012"
+              width={80}
+              height={80}
+              decoding="async"
               className="w-16 h-16 md:w-20 md:h-20 rounded-2xl object-cover border-2 border-[var(--accent)] shadow-lg"
             />
             <span className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-emerald-400 border-2 border-[var(--bg-surface)]" />

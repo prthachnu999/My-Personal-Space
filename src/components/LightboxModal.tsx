@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, ZoomIn, ZoomOut, RotateCcw, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
+import { X, ZoomIn, ZoomOut, RotateCcw, AlertCircle, ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { useApp } from '../store/AppContext';
+import type { OfficePreviewData } from '../utils/officeDoc';
+import { DocxVisualView, PptxSlideView } from './OfficeVisualPreview';
 
 export const LightboxModal: React.FC = () => {
   const { lightbox, setLightbox } = useApp();
@@ -11,6 +13,11 @@ export const LightboxModal: React.FC = () => {
   const [videoError, setVideoError] = useState(false);
   const [useVideoFallback, setUseVideoFallback] = useState(false);
   const [audioError, setAudioError] = useState(false);
+  const [textContent, setTextContent] = useState<string | null>(null);
+  const [textLoading, setTextLoading] = useState(false);
+  const [officePreview, setOfficePreview] = useState<OfficePreviewData | null>(null);
+  const [officeLoading, setOfficeLoading] = useState(false);
+  const [officeError, setOfficeError] = useState<string | null>(null);
   const dragStartRef = useRef({ x: 0, y: 0, origX: 0, origY: 0 });
   const didDragRef = useRef(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -54,6 +61,67 @@ export const LightboxModal: React.FC = () => {
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lightbox, hasNav]);
+
+  useEffect(() => {
+    if (!lightbox || !current || current.kind !== 'text') {
+      setTextContent(null);
+      setTextLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setTextLoading(true);
+    fetch(current.url)
+      .then((r) => r.text())
+      .then((txt) => {
+        if (cancelled) return;
+        const limit = 200_000;
+        setTextContent(txt.length > limit ? `${txt.slice(0, limit)}\n\n... (ตัดแสดงเฉพาะ 200,000 ตัวอักษรแรก)` : txt);
+      })
+      .catch(() => {
+        if (!cancelled) setTextContent('ไม่สามารถอ่านเนื้อหาไฟล์ข้อความนี้ได้');
+      })
+      .finally(() => {
+        if (!cancelled) setTextLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [lightbox, current?.url, current?.kind]);
+
+  useEffect(() => {
+    if (!lightbox || !current || current.kind !== 'office' || !current.file) {
+      setOfficePreview(null);
+      setOfficeLoading(false);
+      setOfficeError(null);
+      return;
+    }
+    let cancelled = false;
+    let created: OfficePreviewData | null = null;
+    setOfficeLoading(true);
+    setOfficeError(null);
+    import('../utils/officeDoc')
+      .then(({ previewOfficeFile }) => previewOfficeFile(current.file!))
+      .then((data) => {
+        if (cancelled) return;
+        created = data;
+        setOfficePreview(data);
+      })
+      .catch((err) => {
+        if (!cancelled) setOfficeError((err as Error)?.message || 'ไม่สามารถอ่านเอกสาร Office นี้ได้');
+      })
+      .finally(() => {
+        if (!cancelled) setOfficeLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      if (created?.thumbUrl) URL.revokeObjectURL(created.thumbUrl);
+      created?.images.forEach((im) => URL.revokeObjectURL(im.url));
+      created?.slides?.forEach((s) => {
+        if (s.bgImgUrl) URL.revokeObjectURL(s.bgImgUrl);
+        s.elements.forEach((el) => el.imgUrl && URL.revokeObjectURL(el.imgUrl));
+      });
+    };
+  }, [lightbox, current?.file, current?.kind]);
 
   if (!lightbox || !current) return null;
 
@@ -325,6 +393,90 @@ export const LightboxModal: React.FC = () => {
               />
             </div>
           ))}
+        {current.kind === 'pdf' && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-[92vw] max-w-5xl h-[82vh] flex flex-col rounded-xl overflow-hidden border border-white/15 bg-zinc-900 shadow-2xl"
+          >
+            <div className="flex items-center justify-between px-3 py-2 bg-zinc-950/90 border-b border-white/10 text-xs text-zinc-300">
+              <span className="truncate">พรีวิวเอกสาร PDF</span>
+              <a
+                href={current.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white transition shrink-0"
+              >
+                <ExternalLink size={12} /> เปิดแท็บใหม่
+              </a>
+            </div>
+            <iframe
+              key={current.url}
+              src={current.url}
+              title={current.title || 'PDF Preview'}
+              className="w-full flex-1 bg-white"
+            />
+          </div>
+        )}
+        {current.kind === 'text' && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-[92vw] max-w-4xl max-h-[82vh] flex flex-col rounded-xl overflow-hidden border border-white/15 bg-zinc-950 shadow-2xl"
+          >
+            <div className="px-4 py-2 bg-zinc-900 border-b border-white/10 text-xs text-zinc-400 font-mono-code">
+              {current.title || 'Text Preview'}
+            </div>
+            <pre className="p-4 overflow-auto text-xs font-mono-code text-zinc-200 whitespace-pre-wrap break-words leading-relaxed">
+              {textLoading ? 'กำลังโหลดข้อความ...' : textContent ?? ''}
+            </pre>
+          </div>
+        )}
+        {current.kind === 'office' && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-[92vw] max-w-5xl max-h-[84vh] flex flex-col rounded-xl overflow-hidden border border-white/15 bg-zinc-950 shadow-2xl"
+          >
+            <div className="px-4 py-2.5 bg-zinc-900 border-b border-white/10 text-xs text-zinc-300 flex items-center justify-between">
+              <span className="truncate font-medium">{current.title || 'Office Preview'}</span>
+              {officePreview?.type && (
+                <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono-code uppercase text-[10px]">
+                  {officePreview.type}
+                </span>
+              )}
+            </div>
+            <div className="p-4 overflow-y-auto space-y-4">
+              {officeLoading && (
+                <div className="py-12 text-center text-xs text-zinc-400">กำลังโหลดตัวอย่างเอกสาร...</div>
+              )}
+              {officeError && (
+                <div className="py-10 text-center text-xs text-red-400">{officeError}</div>
+              )}
+              {!officeLoading && !officeError && officePreview?.type === 'pptx' && officePreview.slides && officePreview.slides.length > 0 && (
+                <div className="space-y-5">
+                  {officePreview.slides.map((slide, idx) => (
+                    <PptxSlideView key={idx} slide={slide} />
+                  ))}
+                </div>
+              )}
+              {!officeLoading && !officeError && officePreview?.type === 'docx' && current.file && (
+                <DocxVisualView file={current.file} />
+              )}
+              {!officeLoading && !officeError && officePreview && officePreview.type === 'xlsx' && (
+                <div className="space-y-3">
+                  {officePreview.sections.map((sec, idx) => (
+                    <div key={idx} className="rounded-lg border border-white/10 bg-zinc-900/70 p-3 space-y-1">
+                      <div className="text-xs font-semibold text-emerald-300">{sec.title}</div>
+                      {sec.lines.map((line, li) => (
+                        <div key={li} className="text-xs text-zinc-200 font-mono-code whitespace-pre-wrap">
+                          {line}
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

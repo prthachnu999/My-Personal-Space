@@ -133,15 +133,8 @@ export async function inspectOfficeFile(file: File): Promise<OfficeInfo> {
     mediaBytes += typeof size === 'number' ? size : (await entry.async('uint8array')).length;
   }
   let thumbUrl: string | undefined;
-  if (thumbEntry) {
-    try {
-      const blob = await thumbEntry.async('blob');
-      if (blob.size > 0) thumbUrl = URL.createObjectURL(blob);
-    } catch {
-      // ignore thumbnail decode errors
-    }
-  }
-  if (!thumbUrl && type === 'pptx') {
+  // For PPTX, always render Slide 1 directly first (embedded docProps/thumbnail.* is often blank white or WMF)
+  if (type === 'pptx') {
     try {
       const slides = await parsePptxSlides(zip, 1);
       if (slides[0]) {
@@ -152,6 +145,14 @@ export async function inspectOfficeFile(file: File): Promise<OfficeInfo> {
       }
     } catch {
       // ignore slide render error
+    }
+  }
+  if (!thumbUrl && thumbEntry) {
+    try {
+      const blob = await thumbEntry.async('blob');
+      if (blob.size > 0) thumbUrl = URL.createObjectURL(blob);
+    } catch {
+      // ignore thumbnail decode errors
     }
   }
   if (!thumbUrl && firstMediaEntry) {

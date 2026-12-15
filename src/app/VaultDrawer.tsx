@@ -3,7 +3,62 @@ import { X, Trash2, Send, FolderArchive, Download, FileIcon, Eye, CheckSquare, S
 import { saveAs } from 'file-saver';
 import { useApp } from '../store/AppContext';
 import { formatBytes } from '../utils/format';
-import { ModuleId } from '../types';
+import { ModuleId, PreviewKind } from '../types';
+
+function detectVaultPreviewKind(type: string, name: string): PreviewKind | null {
+  const t = (type || '').toLowerCase();
+  const n = (name || '').toLowerCase();
+  if (t.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|avif|svg|ico)$/i.test(n)) return 'image';
+  if (t.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv)$/i.test(n)) return 'video';
+  if (t.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(n)) return 'audio';
+  if (t === 'application/pdf' || /\.pdf$/i.test(n)) return 'pdf';
+  if (/\.(pptx|docx|xlsx)$/i.test(n) || t.includes('officedocument')) return 'office';
+  if (t.startsWith('text/') || t === 'application/json' || /\.(txt|md|json|csv|xml|log|js|ts|css|html)$/i.test(n)) return 'text';
+  return null;
+}
+
+async function renderOfficeCoverThumb(blob: Blob, name: string): Promise<string | null> {
+  try {
+    const { inspectOfficeFile } = await import('../utils/officeDoc');
+    const file = new File([blob], name, { type: blob.type || 'application/octet-stream' });
+    const info = await inspectOfficeFile(file);
+    return info?.thumbUrl || null;
+  } catch {
+    return null;
+  }
+}
+
+async function renderPdfCoverThumb(blob: Blob): Promise<string | null> {
+  try {
+    const pdfjs = await import('pdfjs-dist');
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+      'pdfjs-dist/build/pdf.worker.min.mjs',
+      import.meta.url
+    ).toString();
+    const data = new Uint8Array(await blob.arrayBuffer());
+    const pdf = await pdfjs.getDocument({ data }).promise;
+    try {
+      const page = await pdf.getPage(1);
+      const base = page.getViewport({ scale: 1 });
+      const scale = Math.min(1, 120 / Math.max(1, Math.max(base.width, base.height)));
+      const viewport = page.getViewport({ scale: Math.max(0.15, scale) });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round(viewport.width));
+      canvas.height = Math.max(1, Math.round(viewport.height));
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: ctx, viewport }).promise;
+      const webp = canvas.toDataURL('image/webp', 0.78);
+      return webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', 0.8);
+    } finally {
+      void pdf.destroy();
+    }
+  } catch {
+    return null;
+  }
+}
 
 const MODULE_THAI: Record<string, string> = {
   media: 'แปลง&บีบอัด',
@@ -26,6 +81,8 @@ export const VaultDrawer: React.FC = () => {
   } = useApp();
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [pdfThumbs, setPdfThumbs] = useState<Record<string, string>>({});
+  const [officeThumbs, setOfficeThumbs] = useState<Record<string, string>>({});
 
   useEffect(() => {
     setSelectedIds((prev) => {
@@ -37,12 +94,13 @@ export const VaultDrawer: React.FC = () => {
     });
   }, [vault]);
 
-  const thumbUrls = useMemo(() => {
-    const map = new Map<string, string>();
+  const previewMeta = useMemo(() => {
+    const map = new Map<string, { url: string; kind: PreviewKind }>();
     if (!vaultDrawerOpen) return map;
     for (const item of vault) {
-      if (item.type.startsWith('image/')) {
-        map.set(item.id, URL.createObjectURL(item.blob));
+      const kind = detectVaultPreviewKind(item.type, item.name);
+      if (kind) {
+        map.set(item.id, { url: URL.createObjectURL(item.blob), kind });
       }
     }
     return map;
@@ -50,9 +108,73 @@ export const VaultDrawer: React.FC = () => {
 
   useEffect(() => {
     return () => {
-      thumbUrls.forEach((u) => URL.revokeObjectURL(u));
+      previewMeta.forEach((m) => URL.revokeObjectURL(m.url));
     };
-  }, [thumbUrls]);
+  }, [previewMeta]);
+
+  useEffect(() => {
+    if (!vaultDrawerOpen) return;
+    const missingPdfs = vault.filter(
+      (item) => previewMeta.get(item.id)?.kind === 'pdf' && !pdfThumbs[item.id]
+    );
+    if (missingPdfs.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const item of missingPdfs) {
+        if (cancelled) break;
+        const thumb = await renderPdfCoverThumb(item.blob);
+        if (!cancelled && thumb) {
+          setPdfThumbs((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: thumb }));
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [vaultDrawerOpen, vault, previewMeta, pdfThumbs]);
+
+  useEffect(() => {
+    if (!vaultDrawerOpen) return;
+    const missingOffice = vault.filter(
+      (item) => previewMeta.get(item.id)?.kind === 'office' && !officeThumbs[item.id]
+    );
+    if (missingOffice.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const item of missingOffice) {
+        if (cancelled) break;
+        const thumb = await renderOfficeCoverThumb(item.blob, item.name);
+        if (!cancelled && thumb) {
+          setOfficeThumbs((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: thumb }));
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [vaultDrawerOpen, vault, previewMeta, officeThumbs]);
+
+  const openVaultLightbox = (targetId: string) => {
+    const playable = vault
+      .map((item) => {
+        const m = previewMeta.get(item.id);
+        if (!m) return null;
+        const file =
+          m.kind === 'office'
+            ? new File([item.blob], item.name, { type: item.type, lastModified: item.lastModified })
+            : undefined;
+        return { id: item.id, url: m.url, title: item.name, kind: m.kind, file };
+      })
+      .filter((x): x is { id: string; url: string; title: string; kind: PreviewKind; file: File | undefined } => x !== null);
+    const idx = playable.findIndex((x) => x.id === targetId);
+    if (idx < 0) return;
+    const slides = playable.map(({ url, title, kind, file }) => ({ url, title, kind, file }));
+    setLightbox({ ...slides[idx], items: slides, index: idx });
+  };
 
   if (!vaultDrawerOpen) return null;
 
@@ -159,18 +281,71 @@ export const VaultDrawer: React.FC = () => {
                     onChange={() => toggleItem(item.id)}
                     className="w-4 h-4 accent-cyan-400 cursor-pointer shrink-0"
                   />
-                  {thumbUrls.get(item.id) ? (
-                    <img
-                      src={thumbUrls.get(item.id)}
-                      alt={item.name}
-                      onClick={() => setLightbox({ url: thumbUrls.get(item.id)!, title: item.name, kind: 'image' })}
-                      className="w-10 h-10 rounded-lg object-cover border border-[var(--border-subtle)] shrink-0 cursor-zoom-in"
-                    />
-                  ) : (
-                    <div className="w-10 h-10 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                      <FileIcon size={16} />
-                    </div>
-                  )}
+                  {(() => {
+                    const meta = previewMeta.get(item.id);
+                    if (meta?.kind === 'image') {
+                      return (
+                        <img
+                          src={meta.url}
+                          alt={item.name}
+                          onClick={() => openVaultLightbox(item.id)}
+                          className="w-10 h-10 rounded-lg object-cover border border-[var(--border-subtle)] shrink-0 cursor-zoom-in"
+                        />
+                      );
+                    }
+                    if (meta?.kind === 'pdf' && pdfThumbs[item.id]) {
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => openVaultLightbox(item.id)}
+                          className="relative w-10 h-10 rounded-lg overflow-hidden border border-[var(--border-subtle)] shrink-0 cursor-zoom-in bg-white"
+                          title="คลิกเพื่อดูตัวอย่าง PDF"
+                        >
+                          <img
+                            src={pdfThumbs[item.id]}
+                            alt={item.name}
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-0 right-0 px-1 py-[1px] text-[8px] font-bold bg-red-600/90 text-white leading-none rounded-tl">
+                            PDF
+                          </span>
+                        </button>
+                      );
+                    }
+                    if (meta?.kind === 'office' && officeThumbs[item.id]) {
+                      const badge = item.name.split('.').pop()?.toUpperCase() || 'DOC';
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => openVaultLightbox(item.id)}
+                          className="relative w-10 h-10 rounded-lg overflow-hidden border border-[var(--border-subtle)] shrink-0 cursor-zoom-in bg-white"
+                          title={`คลิกเพื่อดูตัวอย่าง ${badge}`}
+                        >
+                          <img
+                            src={officeThumbs[item.id]}
+                            alt={item.name}
+                            className="w-full h-full object-contain bg-white"
+                          />
+                          <span className="absolute bottom-0 right-0 px-1 py-[1px] text-[8px] font-bold bg-purple-600/90 text-white leading-none rounded-tl">
+                            {badge}
+                          </span>
+                        </button>
+                      );
+                    }
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => meta && openVaultLightbox(item.id)}
+                        disabled={!meta}
+                        className={`w-10 h-10 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0 ${
+                          meta ? 'cursor-pointer hover:brightness-110' : 'cursor-default'
+                        }`}
+                        title={meta ? 'คลิกเพื่อดูตัวอย่างไฟล์' : undefined}
+                      >
+                        <FileIcon size={16} />
+                      </button>
+                    );
+                  })()}
                   <div className="min-w-0">
                     <div className="text-xs font-medium truncate text-[var(--text-primary)]">
                       {item.name}
@@ -181,21 +356,11 @@ export const VaultDrawer: React.FC = () => {
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
-                  {(item.type.startsWith('image/') ||
-                    item.type.startsWith('video/') ||
-                    item.type.startsWith('audio/')) && (
+                  {previewMeta.has(item.id) && (
                     <button
                       className="studio-btn !p-1.5"
                       title="ดูตัวอย่างไฟล์"
-                      onClick={() => {
-                        const url = URL.createObjectURL(item.blob);
-                        const kind = item.type.startsWith('video/')
-                          ? 'video'
-                          : item.type.startsWith('audio/')
-                          ? 'audio'
-                          : 'image';
-                        setLightbox({ url, title: item.name, kind });
-                      }}
+                      onClick={() => openVaultLightbox(item.id)}
                     >
                       <Eye size={13} />
                     </button>

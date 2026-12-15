@@ -1,8 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
-import { jsPDF } from 'jspdf';
-import PptxGenJS from 'pptxgenjs';
-import { Document, ImageRun, Packer, Paragraph } from 'docx';
 import { saveAs } from 'file-saver';
 import {
   Layers,
@@ -10,6 +7,7 @@ import {
   Play,
   Square,
   Download,
+  FolderArchive,
   FolderOutput,
   Trash2,
   ShieldCheck,
@@ -244,6 +242,8 @@ async function compressImageBlob(
 ): Promise<{ blob: Blob; ext: string }> {
   const img = await loadImageFromBlob(file);
   const { w, h } = computeResize(img.naturalWidth, img.naturalHeight, resizeMode);
+  const unchangedSize = w === img.naturalWidth && h === img.naturalHeight;
+  const origExt = getExtension(file.name) || (file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg');
 
   const mime =
     outMime === 'original'
@@ -253,6 +253,13 @@ async function compressImageBlob(
       : outMime === 'pdf'
       ? 'image/jpeg'
       : outMime;
+
+  const canKeepOriginal = unchangedSize && (outMime === 'original' || outMime === 'auto' || mime === file.type);
+
+  // If the original file already fits under the target KB and no format/resize change is forced, keep original directly
+  if (canKeepOriginal && targetKb && targetKb > 0 && file.size <= targetKb * 1024) {
+    return { blob: file, ext: origExt };
+  }
 
   const c = document.createElement('canvas');
   const draw = (cw: number, ch: number) => {
@@ -279,6 +286,9 @@ async function compressImageBlob(
         draw(Math.round(w * scale), Math.round(h * scale));
         best = await encodeCanvas(c, mime);
       }
+      if (canKeepOriginal && best.blob.size >= file.size) {
+        return { blob: file, ext: origExt };
+      }
       return { blob: best.blob, ext: best.ext };
     }
     let lo = 0.1;
@@ -294,10 +304,16 @@ async function compressImageBlob(
         hi = mid;
       }
     }
+    if (canKeepOriginal && best.blob.size >= file.size) {
+      return { blob: file, ext: origExt };
+    }
     return { blob: best.blob, ext: best.ext };
   }
 
   const res = await encodeCanvas(c, mime, qualityPct / 100);
+  if (canKeepOriginal && res.blob.size >= file.size) {
+    return { blob: file, ext: origExt };
+  }
   return { blob: res.blob, ext: res.ext };
 }
 
@@ -314,7 +330,7 @@ function revokeItemUrls(item: MediaQueueItem) {
 const LOSSY_AUDIO_EXTS = ['mp3', 'm4a', 'aac', 'ogg', 'opus', 'wma'];
 
 export const MediaForgeModule: React.FC = () => {
-  const { consumeHandoff, notify, startTask, updateTask, finishTask, setLightbox, companionUrl } = useApp();
+  const { consumeHandoff, notify, startTask, updateTask, finishTask, setLightbox, companionUrl, addToVault } = useApp();
 
   const [tab, setTab] = useState<ForgeTab>('convert');
   const [items, setItems] = useState<MediaQueueItem[]>([]);
@@ -841,6 +857,7 @@ export const MediaForgeModule: React.FC = () => {
           if (convFormat === 'base64') {
             size = new Blob([canvas.toDataURL('image/webp', quality)]).size;
           } else if (convFormat === 'pdf') {
+            const { jsPDF } = await import('jspdf');
             const pdf = new jsPDF({
               unit: 'px',
               format: [canvas.width, canvas.height],
@@ -881,10 +898,7 @@ export const MediaForgeModule: React.FC = () => {
       notify('โหมดแปลงไฟล์ต้องการไฟล์รูปภาพ วิดีโอ เสียง เอกสาร Office หรือแตกจาก PDF/ZIP/HEIC', 'warning');
       return;
     }
-    if (docItems.length > 0 && docConvMode !== 'extract' && companionState !== 'ready') {
-      notify('แปลง Office เป็น PDF/หน้า ต้องเปิด Local Companion ที่มี Microsoft Office ก่อน', 'warning');
-      return;
-    }
+    // All Office types (.pptx, .docx, .xlsx) now have browser-side fallback when Companion is offline.
     setBusyMode('convert');
     const controller = new AbortController();
     abortRef.current = controller;
@@ -895,6 +909,7 @@ export const MediaForgeModule: React.FC = () => {
     try {
       if (imageItems.length > 0) {
         if (convFormat === 'pdf' && mergePdf) {
+          const { jsPDF } = await import('jspdf');
           const pdf = new jsPDF({ unit: 'px', compress: true });
           for (let i = 0; i < imageItems.length; i++) {
             if (controller.signal.aborted) break;
@@ -908,6 +923,7 @@ export const MediaForgeModule: React.FC = () => {
             results.push({ name: `${prefix || 'MediaForge_'}${todayStamp()}.pdf`, blob: pdf.output('blob') });
           }
         } else if (convFormat === 'pptx') {
+          const { default: PptxGenJS } = await import('pptxgenjs');
           const pptx = new PptxGenJS();
           pptx.layout = 'LAYOUT_16x9';
           for (let i = 0; i < imageItems.length; i++) {
@@ -930,7 +946,8 @@ export const MediaForgeModule: React.FC = () => {
             });
           }
         } else if (convFormat === 'docx') {
-          const children: Paragraph[] = [];
+          const { Document, ImageRun, Packer, Paragraph } = await import('docx');
+          const children: InstanceType<typeof Paragraph>[] = [];
           for (let i = 0; i < imageItems.length; i++) {
             if (controller.signal.aborted) break;
             const c = await renderConvertCanvas(imageItems[i]);
@@ -972,6 +989,7 @@ export const MediaForgeModule: React.FC = () => {
                 if (convFormat === 'base64') {
                   imgOut[i] = { name: `${base}.txt`, blob: new Blob([c.toDataURL('image/webp', q)], { type: 'text/plain' }) };
                 } else if (convFormat === 'pdf') {
+                  const { jsPDF } = await import('jspdf');
                   const pdf = new jsPDF({
                     unit: 'px',
                     format: [c.width, c.height],
@@ -1025,6 +1043,150 @@ export const MediaForgeModule: React.FC = () => {
             const imgs = await extractOfficeImages(item.file);
             imgs.forEach((f) => results.push({ name: `${docBase}_${f.name}`, blob: f }));
             setDoc({ status: 'done', progress: 100, outMode: 'convert', statusMsg: '', outNote: `แตกได้ ${imgs.length} รูป` });
+          } else if (companionState !== 'ready') {
+            const officeKind = item.docInfo?.type || getOfficeType(item.name);
+            const pageCanvases: HTMLCanvasElement[] = [];
+
+            if (officeKind === 'pptx') {
+              setDoc({ status: 'working', progress: 15, statusMsg: 'กำลังเรนเดอร์สไลด์ในเบราว์เซอร์...' });
+              updateTask(taskId, { detail: `${item.name}: เรนเดอร์สไลด์ในเบราว์เซอร์` });
+              const preview = await previewOfficeFile(item.file);
+              const slides = preview.slides || [];
+              if (!slides.length) throw new Error('ไม่พบสไลด์ในไฟล์ PPTX นี้');
+              try {
+                for (let s = 0; s < slides.length; s++) {
+                  if (controller.signal.aborted) break;
+                  const slideUrl = await renderPptxSlideThumb(slides[s], 1600);
+                  if (!slideUrl) continue;
+                  const blob = await (await fetch(slideUrl)).blob();
+                  URL.revokeObjectURL(slideUrl);
+                  const img = await loadImageFromBlob(blob);
+                  const c = document.createElement('canvas');
+                  c.width = img.naturalWidth;
+                  c.height = img.naturalHeight;
+                  const ctx = c.getContext('2d')!;
+                  ctx.fillStyle = '#ffffff';
+                  ctx.fillRect(0, 0, c.width, c.height);
+                  ctx.drawImage(img, 0, 0);
+                  pageCanvases.push(c);
+                  setDoc({ progress: 15 + Math.round(((s + 1) / slides.length) * 55), statusMsg: `เรนเดอร์สไลด์ ${s + 1}/${slides.length}` });
+                }
+              } finally {
+                if (preview.thumbUrl) URL.revokeObjectURL(preview.thumbUrl);
+                preview.images.forEach((im) => URL.revokeObjectURL(im.url));
+                slides.forEach((sl) => {
+                  if (sl.bgImgUrl) URL.revokeObjectURL(sl.bgImgUrl);
+                  sl.elements.forEach((el) => el.imgUrl && URL.revokeObjectURL(el.imgUrl));
+                });
+              }
+            } else if (officeKind === 'docx') {
+              setDoc({ status: 'working', progress: 15, statusMsg: 'กำลังเรนเดอร์เอกสาร Word ในเบราว์เซอร์...' });
+              updateTask(taskId, { detail: `${item.name}: เรนเดอร์ Word ในเบราว์เซอร์` });
+              const [{ renderAsync }, html2canvasMod] = await Promise.all([
+                import('docx-preview'),
+                import('html2canvas'),
+              ]);
+              const html2canvas = html2canvasMod.default;
+              const host = document.createElement('div');
+              host.style.cssText = 'position:fixed;left:-10000px;top:0;width:900px;background:#ffffff;color:#111827;z-index:-1;';
+              document.body.appendChild(host);
+              try {
+                await renderAsync(await item.file.arrayBuffer(), host, undefined, {
+                  inWrapper: true,
+                  breakPages: true,
+                  ignoreWidth: false,
+                  ignoreHeight: false,
+                });
+                const sections = Array.from(host.querySelectorAll('section.docx')) as HTMLElement[];
+                const targets = sections.length > 0 ? sections : [host];
+                for (let p = 0; p < targets.length; p++) {
+                  if (controller.signal.aborted) break;
+                  const canvas = await html2canvas(targets[p], {
+                    scale: 1.6,
+                    backgroundColor: '#ffffff',
+                    useCORS: true,
+                    logging: false,
+                  });
+                  pageCanvases.push(canvas);
+                  setDoc({ progress: 20 + Math.round(((p + 1) / targets.length) * 55), statusMsg: `เรนเดอร์หน้า ${p + 1}/${targets.length}` });
+                }
+              } finally {
+                host.remove();
+              }
+            } else if (officeKind === 'xlsx') {
+              setDoc({ status: 'working', progress: 15, statusMsg: 'กำลังเรนเดอร์ตาราง Excel ในเบราว์เซอร์...' });
+              updateTask(taskId, { detail: `${item.name}: เรนเดอร์ Excel ในเบราว์เซอร์` });
+              const [preview, html2canvasMod] = await Promise.all([
+                previewOfficeFile(item.file),
+                import('html2canvas'),
+              ]);
+              const html2canvas = html2canvasMod.default;
+              const host = document.createElement('div');
+              host.style.cssText = 'position:fixed;left:-10000px;top:0;width:1100px;background:#ffffff;color:#111827;padding:24px;font-family:"IBM Plex Sans Thai","Segoe UI",sans-serif;z-index:-1;';
+              document.body.appendChild(host);
+              try {
+                const secs = preview.sections.length ? preview.sections : [{ title: item.name, lines: ['(ไม่พบข้อมูลในชีต)'] }];
+                for (let s = 0; s < secs.length; s++) {
+                  if (controller.signal.aborted) break;
+                  const sec = secs[s];
+                  host.innerHTML = '';
+                  const h2 = document.createElement('h2');
+                  h2.textContent = sec.title;
+                  h2.style.cssText = 'font-size:18px;font-weight:700;margin:0 0 12px 0;color:#0f172a;';
+                  host.appendChild(h2);
+                  const table = document.createElement('table');
+                  table.style.cssText = 'width:100%;border-collapse:collapse;font-size:12px;';
+                  sec.lines.slice(0, 120).forEach((line, rowIdx) => {
+                    const tr = document.createElement('tr');
+                    if (rowIdx === 0) tr.style.background = '#f1f5f9';
+                    line.split('\t').forEach((cell) => {
+                      const td = document.createElement('td');
+                      td.textContent = cell;
+                      td.style.cssText = 'border:1px solid #cbd5e1;padding:5px 8px;text-align:left;vertical-align:top;';
+                      tr.appendChild(td);
+                    });
+                    table.appendChild(tr);
+                  });
+                  host.appendChild(table);
+                  const canvas = await html2canvas(host, {
+                    scale: 1.5,
+                    backgroundColor: '#ffffff',
+                    logging: false,
+                  });
+                  pageCanvases.push(canvas);
+                  setDoc({ progress: 20 + Math.round(((s + 1) / secs.length) * 55), statusMsg: `เรนเดอร์ชีต ${s + 1}/${secs.length}` });
+                }
+              } finally {
+                host.remove();
+                if (preview.thumbUrl) URL.revokeObjectURL(preview.thumbUrl);
+                preview.images.forEach((im) => URL.revokeObjectURL(im.url));
+              }
+            } else {
+              throw new Error('ไม่รองรับการแปลงเอกสารประเภทนี้ในเบราว์เซอร์');
+            }
+
+            if (!controller.signal.aborted && pageCanvases.length > 0) {
+              if (docConvMode === 'pdf') {
+                const { jsPDF } = await import('jspdf');
+                const pdf = new jsPDF({ unit: 'px', compress: true });
+                for (let p = 0; p < pageCanvases.length; p++) {
+                  const c = pageCanvases[p];
+                  if (p === 0) pdf.deletePage(1);
+                  pdf.addPage([c.width, c.height], c.width > c.height ? 'l' : 'p');
+                  pdf.addImage(c.toDataURL('image/jpeg', q), 'JPEG', 0, 0, c.width, c.height);
+                }
+                const pdfBlob = pdf.output('blob');
+                results.push({ name: `${docBase}.pdf`, blob: pdfBlob });
+                setDoc({ status: 'done', progress: 100, outMode: 'convert', statusMsg: '', outNote: `PDF (เบราว์เซอร์) • ${formatBytes(pdfBlob.size)}` });
+              } else {
+                const mime = docPageFormat === 'png' ? 'image/png' : docPageFormat === 'webp' ? 'image/webp' : 'image/jpeg';
+                for (let p = 0; p < pageCanvases.length; p++) {
+                  const enc = await encodeCanvas(pageCanvases[p], mime, q);
+                  results.push({ name: `${docBase}_${String(p + 1).padStart(2, '0')}.${enc.ext}`, blob: enc.blob });
+                }
+                setDoc({ status: 'done', progress: 100, outMode: 'convert', statusMsg: '', outNote: `แยกได้ ${pageCanvases.length} หน้า (เบราว์เซอร์)` });
+              }
+            }
           } else {
             setDoc({ status: 'working', progress: 10, statusMsg: 'ส่งให้ Microsoft Office สร้าง PDF...' });
             updateTask(taskId, { detail: `${item.name}: กำลังสร้าง PDF ด้วย Office` });
@@ -1494,6 +1656,7 @@ export const MediaForgeModule: React.FC = () => {
         }
 
         const builtPdfs: OutEntry[] = [];
+        const { jsPDF } = await import('jspdf');
         for (const [baseName, pages] of groups.entries()) {
           if (controller.signal.aborted) break;
           const pdf = new jsPDF({ unit: 'px', compress: true });
@@ -1648,6 +1811,20 @@ export const MediaForgeModule: React.FC = () => {
             }}
             disabled={!items.length}
           />
+          {activeOutputs.length > 0 && (
+            <button
+              onClick={async () => {
+                const outFiles = activeOutputs.map(
+                  (o) => new File([o.blob], o.name, { type: o.blob.type || 'application/octet-stream' })
+                );
+                await addToVault(outFiles, 'media');
+                notify(`เก็บ ${outFiles.length} ไฟล์ผลลัพธ์ลง Vault แล้ว`, 'success');
+              }}
+              className="studio-btn text-xs"
+            >
+              <FolderArchive size={14} /> เก็บลง Vault
+            </button>
+          )}
           {supportsDirectoryPicker() && activeOutputs.length > 0 && (
             <button
               onClick={() =>
@@ -1856,7 +2033,7 @@ export const MediaForgeModule: React.FC = () => {
                         ? 'กำลังตรวจ Local Companion...'
                         : companionState === 'no-office'
                         ? 'Companion เปิดอยู่ แต่ไม่พบ Microsoft Office ในเครื่อง'
-                        : 'ต้องเปิด เปิด_Local_Downloader.bat (Companion) ก่อน — browser เรนเดอร์สไลด์เองไม่ได้'}
+                        : 'แปลงเอกสาร Office เป็น PDF/รูปในเบราว์เซอร์ได้ทันที (หรือเปิด เปิด_Local_Downloader.bat เพื่อให้ Microsoft Office เรนเดอร์ตรงต้นฉบับ 100%)'}
                       {companionState !== 'ready' && companionState !== 'checking' && (
                         <button
                           type="button"
@@ -2530,7 +2707,7 @@ export const MediaForgeModule: React.FC = () => {
                             >
                               {item.docInfo?.thumbUrl ? (
                                 <>
-                                  <img src={item.docInfo.thumbUrl} alt="" className="w-full h-full object-cover" />
+                                  <img src={item.docInfo.thumbUrl} alt="" className="w-full h-full object-contain bg-white" />
                                   <span className="absolute bottom-0 right-0 px-1 py-0.5 text-[8px] font-mono-code bg-black/80 text-purple-200 rounded-tl">
                                     {item.docInfo.type.toUpperCase()}
                                   </span>

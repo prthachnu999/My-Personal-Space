@@ -38,12 +38,15 @@ export interface ToastItem {
   type: 'info' | 'success' | 'warning' | 'error';
 }
 
+export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'office';
+
 export interface LightboxSlide {
   url: string;
   overlayUrl?: string;
   fallbackUrl?: string;
   title?: string;
-  kind: 'image' | 'video' | 'audio';
+  kind: PreviewKind;
+  file?: File;
 }
 
 export interface LightboxMedia extends LightboxSlide {

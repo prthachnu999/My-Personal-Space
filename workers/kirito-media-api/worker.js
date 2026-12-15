@@ -74,8 +74,15 @@ function getMetaValues(html, prop) {
   return out;
 }
 
+function fetchWithTimeout(url, init = {}, timeoutMs = 12000) {
+  return fetch(url, {
+    ...init,
+    signal: init.signal || AbortSignal.timeout(timeoutMs),
+  });
+}
+
 async function fetchHtml(url, extraHeaders = {}) {
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     redirect: 'follow',
     headers: {
       'User-Agent': UA,
@@ -185,10 +192,10 @@ async function extractFacebook(url) {
   // Resolve /share/r/, /share/v/, /share/p/ via manual 302 redirect first so FB doesn't bounce to /login/
   if (/facebook\.com\/share\//i.test(targetUrl)) {
     try {
-      const r = await fetch(targetUrl, {
+      const r = await fetchWithTimeout(targetUrl, {
         redirect: 'manual',
         headers: { 'User-Agent': 'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)' },
-      });
+      }, 10000);
       const loc = r.headers.get('location');
       if (loc && loc.startsWith('http') && !loc.includes('/login')) {
         targetUrl = loc;
@@ -308,7 +315,7 @@ async function extractTikTok(url) {
   // 1. Primary: TikWM POST API (with 1 retry on 1 req/s shared IP rate-limit)
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const res = await fetch('https://www.tikwm.com/api/', {
+      const res = await fetchWithTimeout('https://www.tikwm.com/api/', {
         method: 'POST',
         headers: {
           'User-Agent': UA,
@@ -334,7 +341,7 @@ async function extractTikTok(url) {
   // 2. Fallback: TikWM GET API
   if (!d) {
     try {
-      const res = await fetch(`https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&hd=1`, {
+      const res = await fetchWithTimeout(`https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&hd=1`, {
         headers: { 'User-Agent': UA, Accept: 'application/json' },
       });
       const data = await res.json().catch(() => null);
@@ -347,7 +354,7 @@ async function extractTikTok(url) {
     try {
       const parsed = new URL(url);
       const tnkUrl = `https://www.tnktok.com${parsed.pathname}${parsed.search}`;
-      const r = await fetch(tnkUrl, {
+      const r = await fetchWithTimeout(tnkUrl, {
         redirect: 'follow',
         headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)' },
       });
@@ -365,7 +372,7 @@ async function extractTikTok(url) {
     } catch {}
     // 4. Fallback oEmbed so user at least gets metadata + clear reason
     try {
-      const oe = await fetch(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`, {
+      const oe = await fetchWithTimeout(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`, {
         headers: { 'User-Agent': UA },
       }).then((r) => (r.ok ? r.json() : null));
       if (oe?.thumbnail_url) {
@@ -409,7 +416,7 @@ async function extractTwitter(url) {
 
   // Try api.fxtwitter.com first, then api.vxtwitter.com
   try {
-    const res = await fetch(`https://api.fxtwitter.com/${user}/status/${id}`, {
+    const res = await fetchWithTimeout(`https://api.fxtwitter.com/${user}/status/${id}`, {
       headers: { 'User-Agent': UA, Accept: 'application/json' },
     });
     if (res.ok) {
@@ -431,7 +438,7 @@ async function extractTwitter(url) {
 
   if (items.length === 0) {
     try {
-      const res = await fetch(`https://api.vxtwitter.com/${user}/status/${id}`, {
+      const res = await fetchWithTimeout(`https://api.vxtwitter.com/${user}/status/${id}`, {
         headers: { 'User-Agent': UA, Accept: 'application/json' },
       });
       if (res.ok) {
@@ -478,7 +485,7 @@ async function extractYouTube(url) {
   let ytWarning = '';
   for (const cli of ytClients) {
     try {
-      const res = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      const res = await fetchWithTimeout('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': cli.ua },
         body: JSON.stringify({
@@ -717,14 +724,14 @@ export default {
       }
       try {
         const parsed = new URL(target);
-        const upstream = await fetch(target, {
+        const upstream = await fetchWithTimeout(target, {
           redirect: 'follow',
           headers: {
             'User-Agent': UA,
             Referer: customReferer || `${parsed.origin}/`,
             Accept: '*/*',
           },
-        });
+        }, 25000);
         if (!upstream.ok) {
           return jsonResp({ ok: false, error: `Upstream HTTP ${upstream.status}` }, upstream.status);
         }

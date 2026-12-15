@@ -49,6 +49,26 @@ function formatTaskSeconds(seconds: number): string {
   return `${remainder} วิ`;
 }
 
+const StudioClock: React.FC = () => {
+  const [clock, setClock] = useState(() =>
+    new Date().toLocaleTimeString('th-TH', { hour12: false })
+  );
+
+  useEffect(() => {
+    const t = setInterval(
+      () => setClock(new Date().toLocaleTimeString('th-TH', { hour12: false })),
+      1000
+    );
+    return () => clearInterval(t);
+  }, []);
+
+  return (
+    <div className="hidden xl:block pl-2 ml-1 border-l border-[var(--border-subtle)] text-xs font-mono-code text-[var(--text-secondary)]">
+      {clock}
+    </div>
+  );
+};
+
 export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const {
     activeModule,
@@ -87,17 +107,6 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
       setSidebarPill({ top: btn.offsetTop, height: btn.offsetHeight, ready: true });
     }
   }, [activeModIdx, collapsed]);
-  const [clock, setClock] = useState(() =>
-    new Date().toLocaleTimeString('th-TH', { hour12: false })
-  );
-
-  useEffect(() => {
-    const t = setInterval(
-      () => setClock(new Date().toLocaleTimeString('th-TH', { hour12: false })),
-      1000
-    );
-    return () => clearInterval(t);
-  }, []);
 
   const currentMod = MODULES.find((m) => m.id === activeModule) || MODULES[0];
 
@@ -125,8 +134,11 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
             className="flex items-center gap-2.5 text-left group"
           >
             <img
-              src="./assets/avatar-dark.jpg"
+              src="./assets/avatar-dark.webp"
               alt="Porathat_012"
+              width={28}
+              height={28}
+              decoding="async"
               className="w-7 h-7 rounded-lg object-cover border border-[var(--border-strong)]"
             />
             <div className="hidden sm:block leading-tight">
@@ -220,9 +232,7 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
             <Settings size={15} />
           </button>
 
-          <div className="hidden xl:block pl-2 ml-1 border-l border-[var(--border-subtle)] text-xs font-mono-code text-[var(--text-secondary)]">
-            {clock}
-          </div>
+          <StudioClock />
         </div>
       </header>
 

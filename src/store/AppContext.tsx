@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { LightboxMedia, ModuleId, TaskItem, ThemeId, ToastItem, VaultItem } from '../types';
 import { uid } from '../utils/format';
 import { SFX } from '../utils/sfx';
@@ -197,18 +197,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addToVault = useCallback(
     async (files: File[], sourceModule: ModuleId | 'upload' = 'upload') => {
       const now = Date.now();
-      const items: VaultItem[] = files.map((f) => ({
-        id: uid('vf'),
-        name: f.name,
-        type: f.type || 'application/octet-stream',
-        size: f.size,
-        lastModified: f.lastModified || now,
-        blob: f,
-        sourceModule,
-        createdAt: now,
-      }));
+      // Deduplicate within the incoming batch and against existing Vault items (same name + size + type)
+      const existing = await vaultGetAll();
+      const existingByKey = new Map<string, VaultItem>();
+      for (const item of existing) {
+        const key = `${item.name}|${item.size}|${item.type}`;
+        if (!existingByKey.has(key)) existingByKey.set(key, item);
+      }
+
+      const items: VaultItem[] = [];
+      const seenBatch = new Set<string>();
+      const replacedIds = new Set<string>();
+
+      for (const f of files) {
+        const type = f.type || 'application/octet-stream';
+        const key = `${f.name}|${f.size}|${type}`;
+        if (seenBatch.has(key)) continue;
+        seenBatch.add(key);
+
+        const dup = existingByKey.get(key);
+        const id = dup ? dup.id : uid('vf');
+        if (dup) replacedIds.add(dup.id);
+
+        items.push({
+          id,
+          name: f.name,
+          type,
+          size: f.size,
+          lastModified: f.lastModified || now,
+          blob: f,
+          sourceModule,
+          createdAt: now,
+        });
+      }
+
+      if (items.length === 0) return [];
       await vaultPutMany(items);
-      setVault((prev) => [...items, ...prev]);
+      setVault((prev) => [...items, ...prev.filter((v) => !replacedIds.has(v.id))]);
       return items;
     },
     []
@@ -353,46 +378,81 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [setActiveModule]);
 
+  const contextValue = useMemo<AppContextValue>(
+    () => ({
+      activeModule,
+      setActiveModule,
+      theme,
+      setTheme,
+      soundEnabled,
+      toggleSound,
+      vault,
+      addToVault,
+      removeFromVault,
+      clearVault,
+      handoff,
+      sendFilesToModule,
+      consumeHandoff,
+      tasks,
+      startTask,
+      updateTask,
+      finishTask,
+      toasts,
+      notify,
+      lightbox,
+      setLightbox,
+      commandOpen,
+      setCommandOpen,
+      vaultDrawerOpen,
+      setVaultDrawerOpen,
+      settingsOpen,
+      setSettingsOpen,
+      geminiApiKey,
+      setGeminiApiKey,
+      geminiModel,
+      setGeminiModel,
+      companionUrl,
+      setCompanionUrl,
+      pendingSharedFiles,
+      clearPendingSharedFiles,
+    }),
+    [
+      activeModule,
+      setActiveModule,
+      theme,
+      setTheme,
+      soundEnabled,
+      toggleSound,
+      vault,
+      addToVault,
+      removeFromVault,
+      clearVault,
+      handoff,
+      sendFilesToModule,
+      consumeHandoff,
+      tasks,
+      startTask,
+      updateTask,
+      finishTask,
+      toasts,
+      notify,
+      lightbox,
+      commandOpen,
+      vaultDrawerOpen,
+      settingsOpen,
+      geminiApiKey,
+      setGeminiApiKey,
+      geminiModel,
+      setGeminiModel,
+      companionUrl,
+      setCompanionUrl,
+      pendingSharedFiles,
+      clearPendingSharedFiles,
+    ]
+  );
+
   return (
-    <AppContext.Provider
-      value={{
-        activeModule,
-        setActiveModule,
-        theme,
-        setTheme,
-        soundEnabled,
-        toggleSound,
-        vault,
-        addToVault,
-        removeFromVault,
-        clearVault,
-        handoff,
-        sendFilesToModule,
-        consumeHandoff,
-        tasks,
-        startTask,
-        updateTask,
-        finishTask,
-        toasts,
-        notify,
-        lightbox,
-        setLightbox,
-        commandOpen,
-        setCommandOpen,
-        vaultDrawerOpen,
-        setVaultDrawerOpen,
-        settingsOpen,
-        setSettingsOpen,
-        geminiApiKey,
-        setGeminiApiKey,
-        geminiModel,
-        setGeminiModel,
-        companionUrl,
-        setCompanionUrl,
-        pendingSharedFiles,
-        clearPendingSharedFiles,
-      }}
-    >
+    <AppContext.Provider value={contextValue}>
       {children}
     </AppContext.Provider>
   );
