@@ -10,6 +10,9 @@ import {
   ArrowDown,
   Save,
   RotateCcw,
+  Film,
+  Music,
+  FileIcon,
 } from 'lucide-react';
 import { useApp } from '../../store/AppContext';
 import { DropZone } from '../../components/DropZone';
@@ -77,9 +80,45 @@ function expandTokens(text: string, origName: string, index: number, cfg: Rename
 }
 
 export const RenamerModule: React.FC = () => {
-  const { consumeHandoff, notify, startTask, updateTask, finishTask } = useApp();
+  const { consumeHandoff, notify, startTask, updateTask, finishTask, setLightbox } = useApp();
   const [items, setItems] = useState<RenameItem[]>([]);
   const [sortBy, setSortBy] = useState('custom');
+
+  const previewUrls = useMemo(() => {
+    const map = new Map<string, { url: string; kind: 'image' | 'video' | 'audio' }>();
+    for (const item of items) {
+      const t = item.file.type;
+      const n = item.file.name.toLowerCase();
+      if (t.startsWith('image/') || /\.(jpe?g|png|webp|gif|bmp|avif)$/i.test(n)) {
+        map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'image' });
+      } else if (t.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv)$/i.test(n)) {
+        map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'video' });
+      } else if (t.startsWith('audio/') || /\.(mp3|wav|m4a|ogg|flac|aac)$/i.test(n)) {
+        map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'audio' });
+      }
+    }
+    return map;
+  }, [items]);
+
+  useEffect(() => {
+    return () => {
+      previewUrls.forEach((v) => URL.revokeObjectURL(v.url));
+    };
+  }, [previewUrls]);
+
+  const openRenamerLightbox = (targetId: string) => {
+    const playable = previews
+      .map((p) => {
+        const meta = previewUrls.get(p.id);
+        if (!meta) return null;
+        return { id: p.id, url: meta.url, title: `${p.item.file.name} → ${p.finalName}`, kind: meta.kind };
+      })
+      .filter((x): x is { id: string; url: string; title: string; kind: 'image' | 'video' | 'audio' } => x !== null);
+    const idx = playable.findIndex((x) => x.id === targetId);
+    if (idx < 0) return;
+    const slides = playable.map(({ url, title, kind }) => ({ url, title, kind }));
+    setLightbox({ ...slides[idx], items: slides, index: idx });
+  };
   const [cfg, setCfg] = useState<RenameConfig>(() => {
     try {
       const saved = localStorage.getItem('mps_renamer_cfg');
@@ -538,10 +577,65 @@ export const RenamerModule: React.FC = () => {
                   {previews.map((p, idx) => (
                     <tr key={p.id} className="hover:bg-[var(--bg-hover)] transition">
                       <td className="py-2.5 px-3 text-[var(--text-muted)]">{idx + 1}</td>
-                      <td className="py-2.5 px-3 max-w-[240px]">
-                        <div className="truncate text-[var(--text-secondary)]">{p.item.file.name}</div>
-                        <div className="text-[10px] text-[var(--text-muted)]">
-                          {formatBytes(p.item.file.size)}
+                      <td className="py-2.5 px-3 max-w-[260px]">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          {(() => {
+                            const meta = previewUrls.get(p.id);
+                            if (meta?.kind === 'image') {
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => openRenamerLightbox(p.id)}
+                                  title="คลิกเพื่อดูภาพเต็มจอ"
+                                  className="w-10 h-10 rounded-lg overflow-hidden border border-[var(--border-subtle)] hover:border-cyan-400 shrink-0 cursor-zoom-in"
+                                >
+                                  <img src={meta.url} alt="" className="w-full h-full object-cover" />
+                                </button>
+                              );
+                            }
+                            if (meta?.kind === 'video') {
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => openRenamerLightbox(p.id)}
+                                  title="คลิกเพื่อเล่นวิดีโอ"
+                                  className="relative w-10 h-10 rounded-lg overflow-hidden bg-black border border-[var(--border-subtle)] hover:border-red-400 shrink-0 cursor-pointer flex items-center justify-center"
+                                >
+                                  <video src={`${meta.url}#t=0.2`} muted playsInline preload="metadata" className="w-full h-full object-cover" />
+                                  <span className="absolute bottom-0.5 right-0.5 bg-black/75 rounded p-0.5 text-red-300">
+                                    <Film size={9} />
+                                  </span>
+                                </button>
+                              );
+                            }
+                            if (meta?.kind === 'audio') {
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => openRenamerLightbox(p.id)}
+                                  title="คลิกเพื่อฟังเสียง"
+                                  className="w-10 h-10 rounded-lg bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 shrink-0 cursor-pointer flex items-center justify-center"
+                                >
+                                  <Music size={15} />
+                                </button>
+                              );
+                            }
+                            return (
+                              <div className="w-10 h-10 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-muted)] shrink-0 flex items-center justify-center">
+                                <FileIcon size={15} />
+                              </div>
+                            );
+                          })()}
+                          <button
+                            type="button"
+                            onClick={() => previewUrls.has(p.id) && openRenamerLightbox(p.id)}
+                            className={`min-w-0 text-left ${previewUrls.has(p.id) ? 'cursor-pointer hover:text-cyan-300 transition' : 'cursor-default'}`}
+                          >
+                            <div className="truncate text-[var(--text-secondary)]">{p.item.file.name}</div>
+                            <div className="text-[10px] text-[var(--text-muted)]">
+                              {formatBytes(p.item.file.size)}
+                            </div>
+                          </button>
                         </div>
                       </td>
                       <td className="py-2.5 px-3 max-w-[280px]">

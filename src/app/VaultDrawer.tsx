@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo } from 'react';
-import { X, Trash2, Send, FolderArchive, Download, FileIcon, Eye } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { X, Trash2, Send, FolderArchive, Download, FileIcon, Eye, CheckSquare, Square } from 'lucide-react';
 import { saveAs } from 'file-saver';
 import { useApp } from '../store/AppContext';
 import { formatBytes } from '../utils/format';
@@ -25,6 +25,18 @@ export const VaultDrawer: React.FC = () => {
     setLightbox,
   } = useApp();
 
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      const next = new Set<string>();
+      for (const item of vault) {
+        if (prev.size === 0 || prev.has(item.id)) next.add(item.id);
+      }
+      return next;
+    });
+  }, [vault]);
+
   const thumbUrls = useMemo(() => {
     const map = new Map<string, string>();
     if (!vaultDrawerOpen) return map;
@@ -45,9 +57,27 @@ export const VaultDrawer: React.FC = () => {
   if (!vaultDrawerOpen) return null;
 
   const totalSize = vault.reduce((acc, v) => acc + v.size, 0);
+  const selectedVault = vault.filter((v) => selectedIds.has(v.id));
+  const allSelected = vault.length > 0 && selectedVault.length === vault.length;
 
-  const sendAllTo = async (target: ModuleId) => {
-    const files = vault.map((v) => new File([v.blob], v.name, { type: v.type, lastModified: v.lastModified }));
+  const toggleItem = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleAll = () => {
+    if (allSelected) setSelectedIds(new Set());
+    else setSelectedIds(new Set(vault.map((v) => v.id)));
+  };
+
+  const sendSelectedTo = async (target: ModuleId) => {
+    const targets = selectedVault.length > 0 ? selectedVault : vault;
+    if (!targets.length) return;
+    const files = targets.map((v) => new File([v.blob], v.name, { type: v.type, lastModified: v.lastModified }));
     setVaultDrawerOpen(false);
     await sendFilesToModule(target, files, false);
   };
@@ -74,24 +104,32 @@ export const VaultDrawer: React.FC = () => {
         </div>
 
         {vault.length > 0 && (
-          <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex flex-wrap gap-1.5 items-center justify-between">
+          <div className="px-4 py-3 border-b border-[var(--border-subtle)] bg-[var(--bg-elevated)] space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <button onClick={toggleAll} className="studio-btn !py-1 !px-2 text-[11px]">
+                {allSelected ? <CheckSquare size={12} /> : <Square size={12} />}
+                เลือก ({selectedVault.length}/{vault.length})
+              </button>
+              <button
+                onClick={clearVault}
+                className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 px-2 py-1"
+              >
+                <Trash2 size={13} /> ล้างคลัง
+              </button>
+            </div>
             <div className="flex flex-wrap gap-1.5">
               {(['media', 'watermark', 'renamer', 'pipeline'] as ModuleId[]).map((m) => (
                 <button
                   key={m}
-                  onClick={() => sendAllTo(m)}
-                  className="studio-btn !py-1 !px-2 text-[11px]"
+                  onClick={() => sendSelectedTo(m)}
+                  disabled={selectedVault.length === 0}
+                  className="studio-btn !py-1 !px-2 text-[11px] disabled:opacity-40"
+                  title={`ส่ง ${selectedVault.length} ไฟล์ที่เลือกไปหน้า ${MODULE_THAI[m] || m}`}
                 >
                   <Send size={11} /> {MODULE_THAI[m] || m}
                 </button>
               ))}
             </div>
-            <button
-              onClick={clearVault}
-              className="text-xs text-red-400 hover:text-red-300 flex items-center gap-1 px-2 py-1"
-            >
-              <Trash2 size={13} /> ล้างคลัง
-            </button>
           </div>
         )}
 
@@ -105,12 +143,22 @@ export const VaultDrawer: React.FC = () => {
               </p>
             </div>
           ) : (
-            vault.map((item) => (
+            vault.map((item) => {
+              const checked = selectedIds.has(item.id);
+              return (
               <div
                 key={item.id}
-                className="studio-elevated p-3 flex items-center justify-between gap-3"
+                className={`studio-elevated p-3 flex items-center justify-between gap-3 border transition ${
+                  checked ? 'border-[var(--accent)]/60' : 'border-transparent opacity-60'
+                }`}
               >
-                <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleItem(item.id)}
+                    className="w-4 h-4 accent-cyan-400 cursor-pointer shrink-0"
+                  />
                   {thumbUrls.get(item.id) ? (
                     <img
                       src={thumbUrls.get(item.id)}
@@ -168,7 +216,8 @@ export const VaultDrawer: React.FC = () => {
                   </button>
                 </div>
               </div>
-            ))
+              );
+            })
           )}
         </div>
       </aside>
