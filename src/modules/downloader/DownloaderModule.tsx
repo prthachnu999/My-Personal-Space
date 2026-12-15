@@ -599,6 +599,7 @@ export const DownloaderModule: React.FC = () => {
     }
     setScanning(true);
     setApiWarning(null);
+    setItems([]);
     try {
       // 0. Direct media URL shortcut (.m3u8, .mp4, .mp3, .jpg, etc.) — no HTML scraping needed!
       const directGuess = guessMediaKind(target);
