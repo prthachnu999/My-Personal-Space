@@ -69,6 +69,29 @@ const MODULE_THAI: Record<string, string> = {
   upload: 'อัปโหลด',
 };
 
+function formatVaultTime(ts: number): string {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() &&
+    d.getDate() === now.getDate();
+  const hhmm = d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false });
+  if (sameDay) return hhmm;
+  const datePart = d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' });
+  return `${datePart} ${hhmm}`;
+}
+
+function formatVaultFullTime(ts: number): string {
+  if (!ts) return '';
+  return new Date(ts).toLocaleString('th-TH', {
+    dateStyle: 'medium',
+    timeStyle: 'medium',
+    hour12: false,
+  });
+}
+
 export const VaultDrawer: React.FC = () => {
   const {
     vaultDrawerOpen,
@@ -350,8 +373,12 @@ export const VaultDrawer: React.FC = () => {
                     <div className="text-xs font-medium truncate text-[var(--text-primary)]">
                       {item.name}
                     </div>
-                    <div className="text-[11px] text-[var(--text-muted)] font-mono-code">
-                      {formatBytes(item.size)} • จาก {MODULE_THAI[item.sourceModule] || item.sourceModule}
+                    <div
+                      className="text-[11px] text-[var(--text-muted)] font-mono-code truncate"
+                      title={item.createdAt ? `เก็บเมื่อ ${formatVaultFullTime(item.createdAt)}` : undefined}
+                    >
+                      {formatBytes(item.size)} • {MODULE_THAI[item.sourceModule] || item.sourceModule}
+                      {item.createdAt ? ` • ${formatVaultTime(item.createdAt)}` : ''}
                     </div>
                   </div>
                 </div>
