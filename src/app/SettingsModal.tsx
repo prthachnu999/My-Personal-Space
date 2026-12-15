@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Key, Server, CheckCircle2, Palette } from 'lucide-react';
 import { useApp } from '../store/AppContext';
 import { ThemeId } from '../types';
@@ -24,11 +24,19 @@ export const SettingsModal: React.FC = () => {
   const [compUrl, setCompUrl] = useState(companionUrl);
   const [testing, setTesting] = useState(false);
 
+  useEffect(() => {
+    if (settingsOpen) {
+      setApiKey(geminiApiKey);
+      setModel(geminiModel);
+      setCompUrl(companionUrl);
+    }
+  }, [settingsOpen, geminiApiKey, geminiModel, companionUrl]);
+
   if (!settingsOpen) return null;
 
   const handleSave = () => {
     setGeminiApiKey(apiKey.trim());
-    setGeminiModel(model.trim() || 'gemini-2.5-flash');
+    setGeminiModel(model.trim() || 'gemini-3.5-flash-lite');
     setCompanionUrl(compUrl.trim() || 'http://127.0.0.1:8765');
     notify('บันทึกการตั้งค่าระบบเรียบร้อย', 'success');
     setSettingsOpen(false);
@@ -115,9 +123,9 @@ export const SettingsModal: React.FC = () => {
               value={model}
               onChange={setModel}
               options={[
-                { value: 'gemini-2.5-flash', label: 'gemini-2.5-flash (แนะนำ — เร็วและเสถียร)' },
+                { value: 'gemini-3.5-flash-lite', label: 'gemini-3.5-flash-lite (แนะนำ — รุ่นใหม่ล่าสุด)' },
+                { value: 'gemini-2.5-flash', label: 'gemini-2.5-flash (คีย์รุ่นเดิม)' },
                 { value: 'gemini-2.5-pro', label: 'gemini-2.5-pro (ละเอียดสูง)' },
-                { value: 'gemini-2.0-flash', label: 'gemini-2.0-flash' },
               ]}
             />
           </div>

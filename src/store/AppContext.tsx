@@ -95,9 +95,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [geminiApiKey, setGeminiApiKeyState] = useState(
     () => localStorage.getItem('gemini_api_key') || ''
   );
-  const [geminiModel, setGeminiModelState] = useState(
-    () => localStorage.getItem('mps_gemini_model') || 'gemini-2.5-flash'
-  );
+  const [geminiModel, setGeminiModelState] = useState(() => {
+    const saved = localStorage.getItem('mps_gemini_model');
+    if (!saved || saved === 'gemini-2.5-flash' || saved === 'gemini-2.0-flash') {
+      return 'gemini-3.5-flash-lite';
+    }
+    return saved;
+  });
   const [companionUrl, setCompanionUrlState] = useState(
     () => localStorage.getItem('mps_companion_url') || 'http://127.0.0.1:8765'
   );

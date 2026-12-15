@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { X, Trash2, Send, FolderArchive, Download, FileIcon, Eye } from 'lucide-react';
 import { saveAs } from 'file-saver';
 import { useApp } from '../store/AppContext';
@@ -15,6 +15,23 @@ export const VaultDrawer: React.FC = () => {
     sendFilesToModule,
     setLightbox,
   } = useApp();
+
+  const thumbUrls = useMemo(() => {
+    const map = new Map<string, string>();
+    if (!vaultDrawerOpen) return map;
+    for (const item of vault) {
+      if (item.type.startsWith('image/')) {
+        map.set(item.id, URL.createObjectURL(item.blob));
+      }
+    }
+    return map;
+  }, [vault, vaultDrawerOpen]);
+
+  useEffect(() => {
+    return () => {
+      thumbUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+  }, [thumbUrls]);
 
   if (!vaultDrawerOpen) return null;
 
@@ -85,9 +102,18 @@ export const VaultDrawer: React.FC = () => {
                 className="studio-elevated p-3 flex items-center justify-between gap-3"
               >
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
-                    <FileIcon size={16} />
-                  </div>
+                  {thumbUrls.get(item.id) ? (
+                    <img
+                      src={thumbUrls.get(item.id)}
+                      alt={item.name}
+                      onClick={() => setLightbox({ url: thumbUrls.get(item.id)!, title: item.name, kind: 'image' })}
+                      className="w-10 h-10 rounded-lg object-cover border border-[var(--border-subtle)] shrink-0 cursor-zoom-in"
+                    />
+                  ) : (
+                    <div className="w-10 h-10 rounded-lg bg-[var(--accent-soft)] text-[var(--accent)] flex items-center justify-center shrink-0">
+                      <FileIcon size={16} />
+                    </div>
+                  )}
                   <div className="min-w-0">
                     <div className="text-xs font-medium truncate text-[var(--text-primary)]">
                       {item.name}
