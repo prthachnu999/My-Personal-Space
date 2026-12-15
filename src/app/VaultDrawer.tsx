@@ -69,12 +69,28 @@ const MODULE_THAI: Record<string, string> = {
   upload: 'อัปโหลด',
 };
 
-function formatVaultTime(ts: number): string {
+function formatVaultClock(ts: number): string {
   if (!ts) return '';
+  return new Date(ts).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function getVaultDateKey(ts: number): string {
+  if (!ts) return 'unknown';
   const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function formatVaultDateGroup(ts: number): string {
+  if (!ts) return 'ไม่ระบุวันที่';
+  const d = new Date(ts);
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const itemStart = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((todayStart - itemStart) / 86_400_000);
   const datePart = d.toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' });
-  const hhmm = d.toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', hour12: false });
-  return `${datePart} • ${hhmm}`;
+  if (diffDays === 0) return `วันนี้ • ${datePart}`;
+  if (diffDays === 1) return `เมื่อวาน • ${datePart}`;
+  return datePart;
 }
 
 function formatVaultFullTime(ts: number): string {
@@ -193,6 +209,22 @@ export const VaultDrawer: React.FC = () => {
     setLightbox({ ...slides[idx], items: slides, index: idx });
   };
 
+  const groupedVault = useMemo(() => {
+    const groups: { key: string; label: string; items: typeof vault }[] = [];
+    const byKey = new Map<string, { key: string; label: string; items: typeof vault }>();
+    for (const item of vault) {
+      const key = getVaultDateKey(item.createdAt);
+      let g = byKey.get(key);
+      if (!g) {
+        g = { key, label: formatVaultDateGroup(item.createdAt), items: [] };
+        byKey.set(key, g);
+        groups.push(g);
+      }
+      g.items.push(item);
+    }
+    return groups;
+  }, [vault]);
+
   if (!vaultDrawerOpen) return null;
 
   const totalSize = vault.reduce((acc, v) => acc + v.size, 0);
@@ -272,7 +304,7 @@ export const VaultDrawer: React.FC = () => {
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {vault.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center text-[var(--text-muted)] px-6">
               <FolderArchive size={36} className="mb-3 opacity-40" />
@@ -282,12 +314,23 @@ export const VaultDrawer: React.FC = () => {
               </p>
             </div>
           ) : (
-            vault.map((item) => {
-              const checked = selectedIds.has(item.id);
-              return (
-              <div
-                key={item.id}
-                className={`studio-elevated p-3 flex items-center justify-between gap-3 border transition ${
+            groupedVault.map((group) => (
+              <div key={group.key} className="space-y-2">
+                <div className="flex items-center gap-2 px-1 pt-0.5">
+                  <span className="text-[11px] font-semibold text-[var(--text-secondary)] shrink-0">
+                    {group.label}
+                  </span>
+                  <span className="flex-1 h-px bg-[var(--border-subtle)]" />
+                  <span className="text-[10px] font-mono-code text-[var(--text-muted)] shrink-0">
+                    {group.items.length} ไฟล์
+                  </span>
+                </div>
+                {group.items.map((item) => {
+                  const checked = selectedIds.has(item.id);
+                  return (
+                  <div
+                    key={item.id}
+                    className={`studio-elevated p-3 flex items-center justify-between gap-2.5 border transition ${
                   checked ? 'border-[var(--accent)]/60' : 'border-transparent opacity-60'
                 }`}
               >
@@ -367,17 +410,17 @@ export const VaultDrawer: React.FC = () => {
                     <div className="text-xs font-medium truncate text-[var(--text-primary)]" title={item.name}>
                       {item.name}
                     </div>
-                    <div className="text-[11px] text-[var(--text-muted)] font-mono-code truncate">
-                      {formatBytes(item.size)} • {MODULE_THAI[item.sourceModule] || item.sourceModule}
+                    <div
+                      className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)] font-mono-code min-w-0"
+                      title={item.createdAt ? `เก็บเมื่อ ${formatVaultFullTime(item.createdAt)}` : undefined}
+                    >
+                      <span className="truncate">
+                        {formatBytes(item.size)} • {MODULE_THAI[item.sourceModule] || item.sourceModule}
+                      </span>
+                      {item.createdAt ? (
+                        <span className="shrink-0 opacity-85">• {formatVaultClock(item.createdAt)}</span>
+                      ) : null}
                     </div>
-                    {item.createdAt ? (
-                      <div
-                        className="text-[10px] text-[var(--text-muted)]/80 font-mono-code leading-tight mt-0.5"
-                        title={`เก็บเมื่อ ${formatVaultFullTime(item.createdAt)}`}
-                      >
-                        {formatVaultTime(item.createdAt)}
-                      </div>
-                    ) : null}
                   </div>
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
@@ -406,8 +449,10 @@ export const VaultDrawer: React.FC = () => {
                   </button>
                 </div>
               </div>
-              );
-            })
+                  );
+                })}
+              </div>
+            ))
           )}
         </div>
       </aside>
