@@ -574,12 +574,12 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         </div>
       )}
 
-      {/* Toasts (Top Right) */}
-      <div className="fixed top-14 right-4 z-[95] flex flex-col gap-2 pointer-events-none">
+      {/* Toasts (Bottom Center, non-blocking) */}
+      <div className="fixed bottom-20 md:bottom-4 left-1/2 -translate-x-1/2 z-[110] flex flex-col items-center gap-2 pointer-events-none max-w-[92vw]">
         {toasts.map((t) => (
           <div
             key={t.id}
-            className="studio-panel px-3.5 py-2.5 text-xs font-medium flex items-center gap-2 pointer-events-auto border-l-4"
+            className="studio-panel px-3.5 py-2.5 text-xs font-medium flex items-center gap-2 pointer-events-none border-l-4 shadow-xl"
             style={{
               borderLeftColor:
                 t.type === 'success'

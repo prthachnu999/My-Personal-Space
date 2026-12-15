@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 import {
@@ -363,6 +364,18 @@ export const MediaForgeModule: React.FC = () => {
       return null;
     });
   };
+
+  useEffect(() => {
+    if (!filePreview) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeFilePreview();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [filePreview]);
 
   const openFilePreview = async (item: MediaQueueItem) => {
     if ((item.kind === 'image' || item.kind === 'video' || item.kind === 'audio') && item.origUrl) {
@@ -2870,12 +2883,16 @@ export const MediaForgeModule: React.FC = () => {
         </div>
       </div>
 
-      {/* Universal Document & File Preview Modal */}
-      {filePreview && (
-        <div
-          className="fixed inset-0 z-[105] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
-          onClick={closeFilePreview}
-        >
+      {/* Universal Document & File Preview Modal (Portaled to body so it sits above fixed Top Header) */}
+      {filePreview &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={filePreview.name}
+            className="fixed inset-0 z-[95] bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5"
+            onClick={closeFilePreview}
+          >
           <div
             className="studio-panel w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden border border-purple-500/35 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
@@ -3032,8 +3049,9 @@ export const MediaForgeModule: React.FC = () => {
               )}
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };
