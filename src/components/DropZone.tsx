@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { UploadCloud } from 'lucide-react';
+import { UploadCloud, Image as ImageIcon, Film, FolderOpen } from 'lucide-react';
 
 interface DropZoneProps {
   onFiles: (files: File[]) => void;
@@ -21,7 +21,14 @@ export const DropZone: React.FC<DropZoneProps> = ({
   accentColor,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const imgInputRef = useRef<HTMLInputElement>(null);
+  const vidInputRef = useRef<HTMLInputElement>(null);
   const [isOver, setIsOver] = useState(false);
+
+  // Only show mobile split pickers on multi-type DropZones (not image-only ones like Watermark)
+  const isImageOnly =
+    typeof accept === 'string' &&
+    /^image\/\*(\s*,\s*\.[a-z0-9]+)*$/i.test(accept.trim());
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -56,6 +63,34 @@ export const DropZone: React.FC<DropZoneProps> = ({
           e.target.value = '';
         }}
       />
+      {!isImageOnly && (
+        <>
+          <input
+            ref={imgInputRef}
+            type="file"
+            accept="image/*"
+            multiple={multiple}
+            className="hidden"
+            onChange={(e) => {
+              const list = Array.from(e.target.files || []);
+              if (list.length) onFiles(list);
+              e.target.value = '';
+            }}
+          />
+          <input
+            ref={vidInputRef}
+            type="file"
+            accept="video/*"
+            multiple={multiple}
+            className="hidden"
+            onChange={(e) => {
+              const list = Array.from(e.target.files || []);
+              if (list.length) onFiles(list);
+              e.target.value = '';
+            }}
+          />
+        </>
+      )}
       <div
         className={`rounded-xl flex items-center justify-center mb-2.5 ${
           compact ? 'w-9 h-9' : 'w-12 h-12'
@@ -71,6 +106,35 @@ export const DropZone: React.FC<DropZoneProps> = ({
         {title}
       </p>
       <p className="text-xs text-[var(--text-muted)] mt-1">{subtitle}</p>
+      {/* Mobile-only split pickers (hidden on Desktop) so Android Chrome opens Photo Picker directly */}
+      {!isImageOnly && (
+        <div
+          className="flex md:hidden flex-wrap items-center justify-center gap-1.5 mt-3"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => imgInputRef.current?.click()}
+            className="studio-btn !py-1.5 !px-2.5 text-[11px] !border-emerald-500/40 !bg-emerald-500/10 !text-emerald-300"
+          >
+            <ImageIcon size={12} /> เลือกรูป
+          </button>
+          <button
+            type="button"
+            onClick={() => vidInputRef.current?.click()}
+            className="studio-btn !py-1.5 !px-2.5 text-[11px] !border-cyan-500/40 !bg-cyan-500/10 !text-cyan-300"
+          >
+            <Film size={12} /> เลือกวิดีโอ
+          </button>
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            className="studio-btn !py-1.5 !px-2.5 text-[11px]"
+          >
+            <FolderOpen size={12} /> ไฟล์อื่น
+          </button>
+        </div>
+      )}
     </div>
   );
 };

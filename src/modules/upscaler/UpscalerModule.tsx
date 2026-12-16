@@ -476,6 +476,49 @@ export const UpscalerModule: React.FC = () => {
     return exact || categoryItems[0] || null;
   }, [items, selectedId, category, categoryItems]);
 
+  // Determine alternate enhancement modes applicable to the currently selected file
+  const alternateModes = useMemo<EnhancerCategory[]>(() => {
+    if (!selectedItem) return [];
+    const baseType = detectEnhancerCategory(selectedItem.file);
+    if (baseType === 'image') return ['image', 'document'];
+    if (baseType === 'video') return ['video', 'audio', 'gif'];
+    return [];
+  }, [selectedItem]);
+
+  const switchSelectedItemMode = (nextMode: EnhancerCategory) => {
+    if (!selectedItem || selectedItem.category === nextMode || processing) return;
+    setItems((prev) =>
+      prev.map((x) => {
+        if (x.id !== selectedItem.id) return x;
+        if (x.afterUrl) URL.revokeObjectURL(x.afterUrl);
+        if (x.beforeCompareUrl && x.beforeCompareUrl !== x.beforeUrl) {
+          URL.revokeObjectURL(x.beforeCompareUrl);
+        }
+        if (x.afterCompareUrl && x.afterCompareUrl !== x.afterUrl) {
+          URL.revokeObjectURL(x.afterCompareUrl);
+        }
+        x.previewPageUrls?.forEach((p) => {
+          URL.revokeObjectURL(p.beforeUrl);
+          URL.revokeObjectURL(p.afterUrl);
+        });
+        return {
+          ...x,
+          category: nextMode,
+          status: 'idle',
+          progress: 0,
+          message: 'พร้อมอัปคุณภาพ',
+          result: undefined,
+          afterUrl: undefined,
+          beforeCompareUrl: undefined,
+          afterCompareUrl: undefined,
+          previewPageUrls: undefined,
+          error: undefined,
+        };
+      })
+    );
+    setCategory(nextMode);
+  };
+
   const completedFiles = useMemo(
     () =>
       items
@@ -702,15 +745,44 @@ export const UpscalerModule: React.FC = () => {
           {/* Controls Panel — shown once user has uploaded files */}
           {categoryItems.length > 0 && (
           <div className="studio-panel p-4 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold flex items-center gap-2">
                 <Cpu size={15} className="text-emerald-400" />
                 ตั้งค่าการอัปคุณภาพ ({CATEGORY_TABS.find((t) => t.id === category)?.label})
               </h2>
-              <span className="text-[11px] font-mono-code text-[var(--text-muted)]">
+              <span className="text-[11px] font-mono-code text-[var(--text-muted)] shrink-0">
                 {categoryItems.length} ไฟล์ในคิว
               </span>
             </div>
+
+            {/* Cross-mode switcher for files that support multiple enhancement targets */}
+            {alternateModes.length > 1 && selectedItem && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px]">
+                <span className="text-[var(--text-muted)]">เปลี่ยนโหมดไฟล์นี้:</span>
+                <div className="flex flex-wrap items-center gap-1">
+                  {alternateModes.map((m) => {
+                    const tab = CATEGORY_TABS.find((t) => t.id === m)!;
+                    const active = selectedItem.category === m;
+                    return (
+                      <button
+                        key={m}
+                        type="button"
+                        disabled={processing}
+                        onClick={() => switchSelectedItemMode(m)}
+                        className={`px-2 py-1 rounded-lg font-medium transition cursor-pointer flex items-center gap-1 ${
+                          active
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
+                        }`}
+                      >
+                        {tab.icon}
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {/* IMAGE CONTROLS */}
             {category === 'image' && (
