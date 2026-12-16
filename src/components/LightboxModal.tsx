@@ -176,14 +176,19 @@ export const LightboxModal: React.FC = () => {
                 : 'เลื่อนลูกกลิ้งหรือดับเบิลคลิกเพื่อซูม'}
             </div>
           )}
+          {current.kind === 'office' && (
+            <div className="text-[11px] text-zinc-400">
+              เลื่อนลูกกลิ้งอ่านสไลด์ • กด Ctrl+ลูกกลิ้ง หรือปุ่ม +/- เพื่อซูม
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
-          {current.kind === 'image' && (
+          {(current.kind === 'image' || current.kind === 'office') && (
             <>
               <button
                 className="studio-btn !py-1.5 !px-2.5 text-xs"
-                onClick={() => zoomTo(scale - 0.35)}
+                onClick={() => zoomTo(scale - 0.25)}
                 title="ซูมออก"
               >
                 <ZoomOut size={14} />
@@ -193,7 +198,7 @@ export const LightboxModal: React.FC = () => {
               </span>
               <button
                 className="studio-btn !py-1.5 !px-2.5 text-xs"
-                onClick={() => zoomTo(scale + 0.35)}
+                onClick={() => zoomTo(scale + 0.25)}
                 title="ซูมเข้า"
               >
                 <ZoomIn size={14} />
@@ -463,7 +468,23 @@ export const LightboxModal: React.FC = () => {
                 </span>
               )}
             </div>
-            <div className="p-4 overflow-y-auto space-y-4">
+            <div
+              className="p-4 overflow-auto space-y-4"
+              onWheel={(e) => {
+                if (e.ctrlKey || e.metaKey) {
+                  e.preventDefault();
+                  zoomTo(scale + (e.deltaY < 0 ? 0.2 : -0.2));
+                }
+              }}
+            >
+              <div
+                style={{
+                  transform: `scale(${scale})`,
+                  transformOrigin: 'top left',
+                  width: scale > 1 ? `${Math.round(100 / scale)}%` : '100%',
+                  transition: 'transform 150ms ease',
+                }}
+              >
               {officeLoading && (
                 <div className="py-12 text-center text-xs text-zinc-400">กำลังโหลดตัวอย่างเอกสาร...</div>
               )}
@@ -514,6 +535,7 @@ export const LightboxModal: React.FC = () => {
                   ))}
                 </div>
               )}
+              </div>
             </div>
           </div>
         )}
