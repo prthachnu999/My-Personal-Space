@@ -27,6 +27,7 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const dragModeRef = useRef<'divider' | 'pan' | null>(null);
   const panStartRef = useRef({ x: 0, y: 0, origX: 0, origY: 0 });
+  const pinchRef = useRef<{ dist: number; zoom: number; midX: number; midY: number; origX: number; origY: number } | null>(null);
 
   const pos = controlledPos !== undefined ? controlledPos : internalPos;
 
@@ -110,6 +111,45 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
       }}
       onPointerUp={() => {
         dragModeRef.current = null;
+      }}
+      onTouchStart={(e) => {
+        if (e.touches.length === 2) {
+          dragModeRef.current = null;
+          const t0 = e.touches[0];
+          const t1 = e.touches[1];
+          pinchRef.current = {
+            dist: Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY),
+            zoom,
+            midX: (t0.clientX + t1.clientX) / 2,
+            midY: (t0.clientY + t1.clientY) / 2,
+            origX: pan.x,
+            origY: pan.y,
+          };
+        }
+      }}
+      onTouchMove={(e) => {
+        if (e.touches.length === 2 && pinchRef.current) {
+          const t0 = e.touches[0];
+          const t1 = e.touches[1];
+          const curDist = Math.hypot(t0.clientX - t1.clientX, t0.clientY - t1.clientY);
+          const curMidX = (t0.clientX + t1.clientX) / 2;
+          const curMidY = (t0.clientY + t1.clientY) / 2;
+          if (pinchRef.current.dist > 0) {
+            const nextZ = clampZoom(pinchRef.current.zoom * (curDist / pinchRef.current.dist));
+            setZoom(nextZ);
+            if (nextZ <= 1) {
+              setPan({ x: 0, y: 0 });
+            } else {
+              setPan({
+                x: pinchRef.current.origX + (curMidX - pinchRef.current.midX),
+                y: pinchRef.current.origY + (curMidY - pinchRef.current.midY),
+              });
+            }
+          }
+        }
+      }}
+      onTouchEnd={(e) => {
+        if (e.touches.length < 2) pinchRef.current = null;
       }}
     >
       {/* After image (full) */}

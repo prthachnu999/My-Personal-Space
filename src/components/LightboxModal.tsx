@@ -22,6 +22,9 @@ export const LightboxModal: React.FC = () => {
   const dragStartRef = useRef({ x: 0, y: 0, origX: 0, origY: 0 });
   const didDragRef = useRef(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pinchStartRef = useRef<{ dist: number; scale: number } | null>(null);
+  const officeScrollRef = useRef<HTMLDivElement>(null);
+  const officeDragRef = useRef<{ x: number; y: number; scrollLeft: number; scrollTop: number } | null>(null);
 
   useEffect(() => {
     setActiveIdx(lightbox?.index ?? 0);
@@ -178,7 +181,7 @@ export const LightboxModal: React.FC = () => {
           )}
           {current.kind === 'office' && (
             <div className="text-[11px] text-zinc-400">
-              เลื่อนลูกกลิ้งอ่านสไลด์ • กด Ctrl+ลูกกลิ้ง หรือปุ่ม +/- เพื่อซูม
+              เลื่อนลูกกลิ้งหรือถ่าง 2 นิ้วเพื่อซูม • ลากเพื่อเลื่อนอ่านสไลด์
             </div>
           )}
         </div>
@@ -469,12 +472,57 @@ export const LightboxModal: React.FC = () => {
               )}
             </div>
             <div
-              className="p-4 overflow-auto space-y-4"
+              ref={officeScrollRef}
+              className="p-4 overflow-auto space-y-4 cursor-grab active:cursor-grabbing"
+              style={{ touchAction: 'pan-x pan-y' }}
               onWheel={(e) => {
-                if (e.ctrlKey || e.metaKey) {
-                  e.preventDefault();
-                  zoomTo(scale + (e.deltaY < 0 ? 0.2 : -0.2));
+                e.preventDefault();
+                zoomTo(scale + (e.deltaY < 0 ? 0.2 : -0.2));
+              }}
+              onMouseDown={(e) => {
+                if (e.button !== 0 || !officeScrollRef.current) return;
+                officeDragRef.current = {
+                  x: e.clientX,
+                  y: e.clientY,
+                  scrollLeft: officeScrollRef.current.scrollLeft,
+                  scrollTop: officeScrollRef.current.scrollTop,
+                };
+              }}
+              onMouseMove={(e) => {
+                if (!officeDragRef.current || !officeScrollRef.current) return;
+                officeScrollRef.current.scrollLeft =
+                  officeDragRef.current.scrollLeft - (e.clientX - officeDragRef.current.x);
+                officeScrollRef.current.scrollTop =
+                  officeDragRef.current.scrollTop - (e.clientY - officeDragRef.current.y);
+              }}
+              onMouseUp={() => {
+                officeDragRef.current = null;
+              }}
+              onMouseLeave={() => {
+                officeDragRef.current = null;
+              }}
+              onTouchStart={(e) => {
+                if (e.touches.length === 2) {
+                  const dist = Math.hypot(
+                    e.touches[0].clientX - e.touches[1].clientX,
+                    e.touches[0].clientY - e.touches[1].clientY
+                  );
+                  pinchStartRef.current = { dist, scale };
                 }
+              }}
+              onTouchMove={(e) => {
+                if (e.touches.length === 2 && pinchStartRef.current) {
+                  const dist = Math.hypot(
+                    e.touches[0].clientX - e.touches[1].clientX,
+                    e.touches[0].clientY - e.touches[1].clientY
+                  );
+                  if (pinchStartRef.current.dist > 0) {
+                    zoomTo(pinchStartRef.current.scale * (dist / pinchStartRef.current.dist));
+                  }
+                }
+              }}
+              onTouchEnd={() => {
+                pinchStartRef.current = null;
               }}
             >
               <div
