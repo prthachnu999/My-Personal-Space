@@ -88,6 +88,7 @@ export const UpscalerModule: React.FC = () => {
     startTask,
     updateTask,
     finishTask,
+    addToVault,
     setLightbox,
   } = useApp();
 
@@ -402,6 +403,7 @@ export const UpscalerModule: React.FC = () => {
 
     let doneCount = 0;
     let errCount = 0;
+    const newlyCompleted: File[] = [];
 
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i];
@@ -465,6 +467,7 @@ export const UpscalerModule: React.FC = () => {
           })
         );
         setPreviewPageIdx(0);
+        newlyCompleted.push(new File([result.blob], result.filename, { type: result.mimeType }));
         doneCount++;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการประมวลผล';
@@ -479,6 +482,10 @@ export const UpscalerModule: React.FC = () => {
 
     setProcessing(false);
     abortRef.current = null;
+
+    if (newlyCompleted.length > 0) {
+      void addToVault(newlyCompleted, 'upscaler');
+    }
 
     if (ctrl.signal.aborted) {
       finishTask(taskId, 'error', 'ยกเลิกโดยผู้ใช้');

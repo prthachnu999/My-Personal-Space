@@ -470,12 +470,32 @@ export const LightboxModal: React.FC = () => {
               {officeError && (
                 <div className="py-10 text-center text-xs text-red-400">{officeError}</div>
               )}
-              {!officeLoading && !officeError && officePreview?.type === 'pptx' && officePreview.slides && officePreview.slides.length > 0 && (
-                <div className="space-y-5">
-                  {officePreview.slides.map((slide, idx) => (
-                    <PptxSlideView key={idx} slide={slide} />
-                  ))}
-                </div>
+              {!officeLoading && !officeError && officePreview?.type === 'pptx' && (
+                officePreview.slides && officePreview.slides.length > 0 ? (
+                  <div className="space-y-5">
+                    {officePreview.slides.map((slide, idx) => (
+                      <PptxSlideView key={idx} slide={slide} />
+                    ))}
+                  </div>
+                ) : officePreview.images.length > 0 ? (
+                  <div className="space-y-4">
+                    <div className="text-xs text-zinc-400">
+                      ไม่พบข้อมูลโครงสร้างสไลด์ แสดงรูปภาพภายในไฟล์ ({officePreview.images.length} รูป)
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {officePreview.images.map((im, idx) => (
+                        <div key={idx} className="rounded-lg border border-white/10 bg-zinc-900 p-2 space-y-1">
+                          <img src={im.url} alt={im.name} className="w-full max-h-80 object-contain rounded" />
+                          <div className="text-[11px] font-mono-code text-zinc-400 truncate">{im.name}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-10 text-center text-xs text-zinc-400">
+                    ไม่พบหน้าสไลด์หรือรูปภาพภายในไฟล์ PPTX นี้
+                  </div>
+                )
               )}
               {!officeLoading && !officeError && officePreview?.type === 'docx' && current.file && (
                 <DocxVisualView file={current.file} />
