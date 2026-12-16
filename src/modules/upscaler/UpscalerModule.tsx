@@ -80,22 +80,6 @@ const CATEGORY_TABS: SlidingTabOption<EnhancerCategory>[] = [
   { id: 'gif', label: 'GIF HD', icon: <Clapperboard size={14} />, accent: '#ec4899' },
 ];
 
-const CATEGORY_ACCEPT: Record<EnhancerCategory, string> = {
-  image: 'image/*,.heic,.heif',
-  video: 'video/*,.mkv,.mov,.avi,.webm,.ts',
-  audio: 'audio/*,video/*,.mp3,.wav,.m4a,.flac,.ogg,.aac',
-  document: 'application/pdf,image/*,.heic,.heif,.pptx,.docx,.xlsx',
-  gif: 'image/gif,image/webp,video/*',
-};
-
-const CATEGORY_SUBTITLE: Record<EnhancerCategory, string> = {
-  image: 'รองรับ PNG, JPG, WebP, HEIC — ขยาย 2x/4x เพิ่มความคม ลดนอยส์ พร้อมเทียบก่อน–หลัง',
-  video: 'รองรับ MP4, MOV, MKV, WebM — ขยาย 1080p/2K/4K, ปรับคม, ลื่น 60fps และคลีนเสียง',
-  audio: 'รองรับ MP3, WAV, M4A, FLAC หรือไฟล์วิดีโอ — ตัดเสียงซ่า ดันเสียงพูดใส ปรับดัง -14 LUFS',
-  document: 'รองรับ PDF สแกน, รูปถ่ายเอกสาร และไฟล์ Office (PPTX/DOCX/XLSX) — ล้างเงามืด ทำพื้นขาวสะอาด หรืออัปความคมรูปในสไลด์',
-  gif: 'รองรับ GIF / WebP / คลิปสั้น — ขยาย 2x ปรับคม ลดเม็ดสี ส่งออก GIF HD หรือ MP4',
-};
-
 export const UpscalerModule: React.FC = () => {
   const {
     consumeHandoff,
@@ -467,6 +451,21 @@ export const UpscalerModule: React.FC = () => {
     }
   };
 
+  const dynamicCategoryTabs = useMemo<SlidingTabOption<EnhancerCategory>[]>(() => {
+    const counts: Record<EnhancerCategory, number> = {
+      image: 0,
+      video: 0,
+      audio: 0,
+      document: 0,
+      gif: 0,
+    };
+    for (const it of items) counts[it.category]++;
+    return CATEGORY_TABS.map((t) => ({
+      ...t,
+      label: counts[t.id] > 0 ? `${t.label} (${counts[t.id]})` : t.label,
+    }));
+  }, [items]);
+
   const categoryItems = useMemo(
     () => items.filter((it) => it.category === category),
     [items, category]
@@ -646,7 +645,7 @@ export const UpscalerModule: React.FC = () => {
       {/* Category Tabs */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SlidingTabs
-          options={CATEGORY_TABS}
+          options={dynamicCategoryTabs}
           value={category}
           onChange={setCategory}
         />
@@ -688,11 +687,11 @@ export const UpscalerModule: React.FC = () => {
         <div className="lg:col-span-5 space-y-4">
           <DropZone
             onFiles={(f) => addFiles(f, false)}
-            accept={CATEGORY_ACCEPT[category]}
+            showMediaPicker
             compact={categoryItems.length > 0}
             accentColor={CATEGORY_TABS.find((t) => t.id === category)?.accent}
-            title={`ลากไฟล์${CATEGORY_TABS.find((t) => t.id === category)?.label}มาวาง หรือคลิกเลือกไฟล์`}
-            subtitle={CATEGORY_SUBTITLE[category]}
+            title="ลากหรือเลือกไฟล์อะไรก็ได้ — ระบบกรองแยกหมวด HD ให้อัตโนมัติ"
+            subtitle="รูปภาพ (PNG/JPG/WebP/HEIC) • วิดีโอ (MP4/MOV/MKV) • เสียง • เอกสาร PDF/Office • GIF"
           />
 
           {/* Controls Panel */}

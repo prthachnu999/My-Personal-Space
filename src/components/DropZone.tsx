@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { UploadCloud } from 'lucide-react';
+import { UploadCloud, Image as ImageIcon, FolderOpen } from 'lucide-react';
 
 interface DropZoneProps {
   onFiles: (files: File[]) => void;
@@ -9,6 +9,8 @@ interface DropZoneProps {
   subtitle?: string;
   compact?: boolean;
   accentColor?: string;
+  /** Show quick buttons for Gallery (image/*,video/*) vs All Files (great for Android Photo Picker) */
+  showMediaPicker?: boolean;
 }
 
 export const DropZone: React.FC<DropZoneProps> = ({
@@ -19,9 +21,17 @@ export const DropZone: React.FC<DropZoneProps> = ({
   subtitle = 'รองรับการเลือกหลายไฟล์พร้อมกัน ประมวลผลในเครื่อง 100%',
   compact = false,
   accentColor,
+  showMediaPicker,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
+  const mediaInputRef = useRef<HTMLInputElement>(null);
   const [isOver, setIsOver] = useState(false);
+
+  // Auto-enable dual picker whenever DropZone accepts mixed/all files (not strictly image-only)
+  const isImageOnly =
+    typeof accept === 'string' &&
+    /^image\/\*(\s*,\s*\.[a-z0-9]+)*$/i.test(accept.trim());
+  const enableMediaPicker = showMediaPicker ?? !isImageOnly;
 
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
@@ -56,6 +66,20 @@ export const DropZone: React.FC<DropZoneProps> = ({
           e.target.value = '';
         }}
       />
+      {enableMediaPicker && (
+        <input
+          ref={mediaInputRef}
+          type="file"
+          accept="image/*,video/*"
+          multiple={multiple}
+          className="hidden"
+          onChange={(e) => {
+            const list = Array.from(e.target.files || []);
+            if (list.length) onFiles(list);
+            e.target.value = '';
+          }}
+        />
+      )}
       <div
         className={`rounded-xl flex items-center justify-center mb-2.5 ${
           compact ? 'w-9 h-9' : 'w-12 h-12'
@@ -71,6 +95,29 @@ export const DropZone: React.FC<DropZoneProps> = ({
         {title}
       </p>
       <p className="text-xs text-[var(--text-muted)] mt-1">{subtitle}</p>
+      {enableMediaPicker && (
+        <div
+          className="flex flex-wrap items-center justify-center gap-2 mt-3"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => mediaInputRef.current?.click()}
+            className="studio-btn !py-1.5 !px-3 text-xs !border-cyan-500/45 !bg-cyan-500/10 !text-cyan-300 hover:!bg-cyan-500/20"
+            title="เปิดแกลเลอรีเลือกรูปภาพและวิดีโอ (Android Photo Picker)"
+          >
+            <ImageIcon size={13} /> รูป / วิดีโอ (แกลเลอรี)
+          </button>
+          <button
+            type="button"
+            onClick={() => inputRef.current?.click()}
+            className="studio-btn !py-1.5 !px-3 text-xs"
+            title="เปิดตัวจัดการไฟล์เพื่อเลือก PDF, Office, เสียง หรือไฟล์อื่นๆ"
+          >
+            <FolderOpen size={13} /> เลือกไฟล์ทั้งหมด
+          </button>
+        </div>
+      )}
     </div>
   );
 };
