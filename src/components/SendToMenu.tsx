@@ -10,7 +10,7 @@ interface SendToMenuProps {
   label?: string;
 }
 
-const TARGETS: ModuleId[] = ['media', 'watermark', 'renamer', 'pipeline'];
+const TARGETS: ModuleId[] = ['media', 'upscaler', 'watermark', 'renamer', 'pipeline'];
 
 export const SendToMenu: React.FC<SendToMenuProps> = ({
   currentModule,

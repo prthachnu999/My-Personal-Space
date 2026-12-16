@@ -5,6 +5,7 @@ import {
   Zap,
   Copyright,
   Layers,
+  Wand2,
   Minimize2,
   CloudDownload,
   Workflow,
@@ -20,6 +21,7 @@ import { useApp } from '../store/AppContext';
 const ICONS: Record<ModuleId, React.ReactNode> = {
   hub: <Home size={16} />,
   media: <Layers size={16} />,
+  upscaler: <Wand2 size={16} />,
   watermark: <Copyright size={16} />,
   renamer: <Zap size={16} />,
   downloader: <CloudDownload size={16} />,

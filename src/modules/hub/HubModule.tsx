@@ -3,6 +3,7 @@ import {
   Zap,
   Copyright,
   Layers,
+  Wand2,
   Minimize2,
   CloudDownload,
   Workflow,
@@ -23,6 +24,7 @@ import { formatBytes, inferBestModuleForFiles } from '../../utils/format';
 
 const CARD_ICONS: Partial<Record<ModuleId, React.ReactNode>> = {
   media: <Layers size={20} />,
+  upscaler: <Wand2 size={20} />,
   watermark: <Copyright size={20} />,
   renamer: <Zap size={20} />,
   downloader: <CloudDownload size={20} />,

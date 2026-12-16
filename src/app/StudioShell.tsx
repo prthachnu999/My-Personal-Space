@@ -4,6 +4,7 @@ import {
   Zap,
   Copyright,
   Layers,
+  Wand2,
   Minimize2,
   CloudDownload,
   Workflow,
@@ -33,6 +34,7 @@ import { FluidNotchNav } from '../components/FluidNotchNav';
 const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
   hub: <Home size={18} />,
   media: <Layers size={18} />,
+  upscaler: <Wand2 size={18} />,
   watermark: <Copyright size={18} />,
   renamer: <Zap size={18} />,
   downloader: <CloudDownload size={18} />,
@@ -353,7 +355,7 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
-              {(['downloader', 'pipeline'] as ModuleId[]).map((id) => {
+              {(['upscaler', 'downloader', 'pipeline'] as ModuleId[]).map((id) => {
                 const mod = MODULES.find((m) => m.id === id)!;
                 const active = activeModule === id;
                 return (
@@ -459,6 +461,16 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                 onClick={() => {
                   const files = [...pendingSharedFiles];
                   clearPendingSharedFiles();
+                  void sendFilesToModule('upscaler', files);
+                }}
+                className="studio-btn !py-2.5 text-xs justify-start !border-emerald-500/40 !text-emerald-300"
+              >
+                <Wand2 size={15} /> อัปคุณภาพ HD
+              </button>
+              <button
+                onClick={() => {
+                  const files = [...pendingSharedFiles];
+                  clearPendingSharedFiles();
                   void sendFilesToModule('watermark', files);
                 }}
                 className="studio-btn !py-2.5 text-xs justify-start !border-amber-500/40 !text-amber-300"
@@ -510,7 +522,10 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
             const remainingSeconds = task.progress > 0 && task.progress < 99
               ? (elapsedSeconds * (100 - task.progress)) / task.progress
               : undefined;
-            const showTaskTimer = task.module === 'media' && task.status === 'running' && !task.detail?.includes('ใช้เวลา');
+            const showTaskTimer =
+              (task.module === 'media' || task.module === 'upscaler') &&
+              task.status === 'running' &&
+              !task.detail?.includes('ใช้เวลา');
             return (
             <div key={task.id} className="studio-panel p-3 text-xs">
               <div className="flex items-center justify-between gap-2 mb-1.5">

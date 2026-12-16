@@ -7,6 +7,9 @@ import { ModuleId } from './types';
 const MediaForgeModule = lazy(() =>
   import('./modules/media/MediaForgeModule').then((m) => ({ default: m.MediaForgeModule }))
 );
+const UpscalerModule = lazy(() =>
+  import('./modules/upscaler/UpscalerModule').then((m) => ({ default: m.UpscalerModule }))
+);
 const WatermarkModule = lazy(() =>
   import('./modules/watermark/WatermarkModule').then((m) => ({ default: m.WatermarkModule }))
 );
@@ -23,6 +26,7 @@ const PipelineModule = lazy(() =>
 const MODULE_VIEWS: { id: ModuleId; Component: React.ComponentType }[] = [
   { id: 'hub', Component: HubModule },
   { id: 'media', Component: MediaForgeModule },
+  { id: 'upscaler', Component: UpscalerModule },
   { id: 'watermark', Component: WatermarkModule },
   { id: 'renamer', Component: RenamerModule },
   { id: 'downloader', Component: DownloaderModule },

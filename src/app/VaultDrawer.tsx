@@ -62,6 +62,7 @@ async function renderPdfCoverThumb(blob: Blob): Promise<string | null> {
 
 const MODULE_THAI: Record<string, string> = {
   media: 'แปลง&บีบอัด',
+  upscaler: 'อัปคุณภาพ HD',
   watermark: 'ลายน้ำ',
   renamer: 'เปลี่ยนชื่อ',
   pipeline: 'สูตรงานอัตโนมัติ',
@@ -289,7 +290,7 @@ export const VaultDrawer: React.FC = () => {
               </button>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {(['media', 'watermark', 'renamer', 'pipeline'] as ModuleId[]).map((m) => (
+              {(['media', 'upscaler', 'watermark', 'renamer', 'pipeline'] as ModuleId[]).map((m) => (
                 <button
                   key={m}
                   onClick={() => sendSelectedTo(m)}

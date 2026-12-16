@@ -1,0 +1,1117 @@
+export type EnhancerCategory = 'image' | 'video' | 'audio' | 'document' | 'gif';
+export type EnginePreference = 'auto' | 'web' | 'companion';
+
+export interface CompanionCapabilities {
+  online: boolean;
+  version?: string;
+  ffmpeg: boolean;
+  realesrgan: boolean;
+}
+
+export type ImageEnhanceMode = 'photo' | 'anime' | 'text' | 'restore';
+export type ImageOutputFormat = 'png' | 'jpg' | 'webp';
+
+export interface ImageEnhanceOptions {
+  scale: 1 | 2 | 3 | 4;
+  mode: ImageEnhanceMode;
+  sharpen: number; // 0..100
+  denoise: number; // 0..100
+  clarity: number; // 0..100
+  format: ImageOutputFormat;
+  engine: EnginePreference;
+  companionUrl: string;
+}
+
+export type VideoTargetHeight = 0 | 1080 | 1440 | 2160;
+export type VideoFpsMode = 'keep' | '60' | 'smooth60';
+
+export interface VideoEnhanceOptions {
+  targetHeight: VideoTargetHeight;
+  sharpen: number; // 0..100
+  denoise: boolean;
+  vibrance: boolean;
+  fpsMode: VideoFpsMode;
+  cleanAudio: boolean;
+  bitrateMbps: number; // 4..30
+  engine: EnginePreference;
+  companionUrl: string;
+}
+
+export type AudioEnhancePreset = 'podcast' | 'denoise' | 'music' | 'normalize';
+export type AudioOutputFormat = 'mp3' | 'wav' | 'm4a' | 'flac';
+
+export interface AudioEnhanceOptions {
+  preset: AudioEnhancePreset;
+  denoiseStrength: number; // 0..100
+  format: AudioOutputFormat;
+  engine: EnginePreference;
+  companionUrl: string;
+}
+
+export type DocumentEnhanceMode = 'clean-color' | 'crisp-bw' | 'photo-doc';
+
+export interface DocumentEnhanceOptions {
+  mode: DocumentEnhanceMode;
+  dpiScale: 2 | 3;
+  removeShadows: boolean;
+  sharpen: number; // 0..100
+  outputFormat: 'pdf' | 'png';
+}
+
+export interface GifEnhanceOptions {
+  scale: 1 | 2;
+  fps: number; // 15 | 24 | 30
+  sharpen: number; // 0..100
+  denoise: boolean;
+  outputFormat: 'gif' | 'mp4';
+  engine: EnginePreference;
+  companionUrl: string;
+}
+
+export interface EnhanceResult {
+  blob: Blob;
+  filename: string;
+  mimeType: string;
+  engineUsed: string;
+  origWidth?: number;
+  origHeight?: number;
+  width?: number;
+  height?: number;
+  pageCount?: number;
+  beforePreviewBlob?: Blob;
+  afterPreviewBlob?: Blob;
+}
+
+const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp|avif|heic|heif|tiff?)$/i;
+const GIF_EXT_RE = /\.gif$/i;
+const VIDEO_EXT_RE = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|3gp|ts|mts|m2ts|ogv)$/i;
+const AUDIO_EXT_RE = /\.(mp3|wav|m4a|aac|flac|ogg|opus|wma)$/i;
+const PDF_EXT_RE = /\.pdf$/i;
+
+export function detectEnhancerCategory(file: File): EnhancerCategory {
+  const t = (file.type || '').toLowerCase();
+  const n = file.name.toLowerCase();
+  if (t === 'image/gif' || GIF_EXT_RE.test(n)) return 'gif';
+  if (t === 'application/pdf' || PDF_EXT_RE.test(n)) return 'document';
+  if (t.startsWith('video/') || VIDEO_EXT_RE.test(n)) return 'video';
+  if (t.startsWith('audio/') || AUDIO_EXT_RE.test(n)) return 'audio';
+  if (t.startsWith('image/') || IMAGE_EXT_RE.test(n)) return 'image';
+  return 'image';
+}
+
+function stripExt(name: string): string {
+  return name.replace(/\.[^.]+$/, '');
+}
+
+function clampByte(v: number): number {
+  return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
+// ==========================================
+// 1. Companion Health & Capabilities
+// ==========================================
+export async function checkCompanionCapabilities(
+  companionUrl: string
+): Promise<CompanionCapabilities> {
+  const base = companionUrl.replace(/\/+$/, '');
+  try {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 2200);
+    const res = await fetch(`${base}/health`, { signal: ctrl.signal });
+    window.clearTimeout(timer);
+    if (!res.ok) return { online: false, ffmpeg: false, realesrgan: false };
+    const data = await res.json();
+    return {
+      online: Boolean(data?.ok),
+      version: data?.version,
+      ffmpeg: Boolean(data?.ffmpeg),
+      realesrgan: Boolean(data?.realesrgan),
+    };
+  } catch {
+    return { online: false, ffmpeg: false, realesrgan: false };
+  }
+}
+
+// ==========================================
+// 2. Shared FFmpeg WASM Singleton
+// ==========================================
+type FFmpegInstance = import('@ffmpeg/ffmpeg').FFmpeg;
+let ffmpegInst: FFmpegInstance | null = null;
+let ffmpegLoading: Promise<FFmpegInstance> | null = null;
+
+async function getFfmpeg(onStatus: (msg: string) => void): Promise<FFmpegInstance> {
+  if (ffmpegInst?.loaded) return ffmpegInst;
+  if (ffmpegLoading) return ffmpegLoading;
+
+  ffmpegLoading = (async () => {
+    onStatus('กำลังโหลดเอนจิน FFmpeg WASM...');
+    const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
+      import('@ffmpeg/ffmpeg'),
+      import('@ffmpeg/util'),
+    ]);
+    const ffmpeg = new FFmpeg();
+    const base = new URL(import.meta.env.BASE_URL || './', window.location.href).href;
+    const coreURL = await toBlobURL(new URL('ffmpeg/ffmpeg-core.js', base).href, 'text/javascript');
+    const wasmURL = await toBlobURL(new URL('ffmpeg/ffmpeg-core.wasm', base).href, 'application/wasm');
+    await ffmpeg.load({ coreURL, wasmURL });
+    ffmpegInst = ffmpeg;
+    ffmpegLoading = null;
+    return ffmpeg;
+  })();
+
+  try {
+    return await ffmpegLoading;
+  } catch (err) {
+    ffmpegLoading = null;
+    throw err;
+  }
+}
+
+async function runFfmpegJob(
+  file: File,
+  outputExt: string,
+  outputMime: string,
+  buildArgs: (inputPath: string, outputPath: string) => string[],
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void,
+  label: string
+): Promise<Blob> {
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+  const ffmpeg = await getFfmpeg((m) => onProgress(3, m));
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+
+  const [{ FFFSType }, { fetchFile }] = await Promise.all([
+    import('@ffmpeg/ffmpeg'),
+    import('@ffmpeg/util'),
+  ]);
+
+  const rawExt = file.name.split('.').pop()?.toLowerCase() || '';
+  const safeExt = /^[a-z0-9]{2,5}$/.test(rawExt) ? rawExt : 'bin';
+  const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const mountDir = `/enh_in_${stamp}`;
+  const fallbackInput = `enh_in_${stamp}.${safeExt}`;
+  const outputName = `enh_out_${stamp}.${outputExt}`;
+  let inputPath = fallbackInput;
+  let mounted = false;
+
+  const onAbort = () => {
+    try {
+      ffmpeg.terminate();
+    } catch {
+      // ignore
+    }
+    ffmpegInst = null;
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+
+  const progressHandler = ({ progress }: { progress: number }) => {
+    if (!isFinite(progress) || progress <= 0) return;
+    const pct = Math.max(8, Math.min(98, Math.round(progress * 100)));
+    onProgress(pct, `${label}... ${pct}%`);
+  };
+  ffmpeg.on('progress', progressHandler);
+
+  try {
+    onProgress(5, 'กำลังเตรียมไฟล์เข้า FFmpeg...');
+    try {
+      await ffmpeg.createDir(mountDir);
+      await ffmpeg.mount(FFFSType.WORKERFS, { files: [file] }, mountDir);
+      mounted = true;
+      inputPath = `${mountDir}/${file.name}`;
+    } catch {
+      await ffmpeg.writeFile(fallbackInput, await fetchFile(file));
+    }
+
+    onProgress(8, `${label}...`);
+    const args = buildArgs(inputPath, outputName);
+    const code = await ffmpeg.exec(args);
+    if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+    if (code !== 0) {
+      throw new Error(`FFmpeg ประมวลผลไม่สำเร็จ (exit=${code})`);
+    }
+
+    const data = await ffmpeg.readFile(outputName);
+    const bytes =
+      data instanceof Uint8Array ? new Uint8Array(data) : new TextEncoder().encode(String(data));
+    if (!bytes.byteLength) throw new Error('ไม่ได้รับไฟล์ผลลัพธ์จาก FFmpeg');
+    onProgress(100, 'ประมวลผลเสร็จสมบูรณ์');
+    return new Blob([bytes], { type: outputMime });
+  } finally {
+    signal.removeEventListener('abort', onAbort);
+    ffmpeg.off('progress', progressHandler);
+    if (mounted) {
+      try {
+        await ffmpeg.unmount(mountDir);
+        await ffmpeg.deleteDir(mountDir);
+      } catch {
+        // ignore
+      }
+    } else {
+      try {
+        await ffmpeg.deleteFile(fallbackInput);
+      } catch {
+        // ignore
+      }
+    }
+    try {
+      await ffmpeg.deleteFile(outputName);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+// ==========================================
+// 3. Image HD Engine (Web + Companion AI GPU)
+// ==========================================
+async function decodeImageFile(file: File): Promise<HTMLImageElement> {
+  let blob: Blob = file;
+  if (/\.heic$/i.test(file.name) || /\.heif$/i.test(file.name) || file.type.includes('heic')) {
+    const heic2any = (await import('heic2any')).default;
+    const converted = await heic2any({ blob: file, toType: 'image/png' });
+    blob = Array.isArray(converted) ? converted[0] : converted;
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    return await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('ไม่สามารถเปิดไฟล์รูปภาพนี้ได้'));
+      img.src = url;
+    });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function progressiveScaleCanvas(
+  source: HTMLImageElement | HTMLCanvasElement,
+  targetW: number,
+  targetH: number
+): HTMLCanvasElement {
+  let curW = 'naturalWidth' in source ? source.naturalWidth : source.width;
+  let curH = 'naturalHeight' in source ? source.naturalHeight : source.height;
+
+  let current = document.createElement('canvas');
+  current.width = curW;
+  current.height = curH;
+  const c0 = current.getContext('2d')!;
+  c0.imageSmoothingEnabled = true;
+  c0.imageSmoothingQuality = 'high';
+  c0.drawImage(source, 0, 0);
+
+  // Step up gradually (max 1.5x per pass) to preserve smoother edges than a single giant jump
+  while (curW < targetW || curH < targetH) {
+    const nextW = Math.min(targetW, Math.round(curW * 1.5));
+    const nextH = Math.min(targetH, Math.round(curH * 1.5));
+    const next = document.createElement('canvas');
+    next.width = nextW;
+    next.height = nextH;
+    const ctx = next.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(current, 0, 0, nextW, nextH);
+    current = next;
+    curW = nextW;
+    curH = nextH;
+  }
+  return current;
+}
+
+function applyEdgePreservingDenoise(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number,
+  strength: number
+): void {
+  if (strength <= 0) return;
+  const src = new Uint8ClampedArray(data);
+  const sigma = 14 + (strength / 100) * 42;
+  const blend = Math.min(0.85, (strength / 100) * 0.75);
+
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const idx = (y * w + x) * 4;
+      const r0 = src[idx];
+      const g0 = src[idx + 1];
+      const b0 = src[idx + 2];
+
+      let sumR = r0 * 2;
+      let sumG = g0 * 2;
+      let sumB = b0 * 2;
+      let wSum = 2;
+
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nIdx = ((y + dy) * w + (x + dx)) * 4;
+          const dr = src[nIdx] - r0;
+          const dg = src[nIdx + 1] - g0;
+          const db = src[nIdx + 2] - b0;
+          const dist = Math.abs(dr) + Math.abs(dg) + Math.abs(db);
+          if (dist < sigma * 3) {
+            const weight = Math.max(0.05, 1 - dist / (sigma * 3));
+            sumR += src[nIdx] * weight;
+            sumG += src[nIdx + 1] * weight;
+            sumB += src[nIdx + 2] * weight;
+            wSum += weight;
+          }
+        }
+      }
+
+      data[idx] = clampByte(r0 + (sumR / wSum - r0) * blend);
+      data[idx + 1] = clampByte(g0 + (sumG / wSum - g0) * blend);
+      data[idx + 2] = clampByte(b0 + (sumB / wSum - b0) * blend);
+    }
+  }
+}
+
+function applyUnsharpMask(
+  data: Uint8ClampedArray,
+  w: number,
+  h: number,
+  amount: number,
+  threshold = 3
+): void {
+  if (amount <= 0) return;
+  const src = new Uint8ClampedArray(data);
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const i = (y * w + x) * 4;
+      const up = ((y - 1) * w + x) * 4;
+      const dn = ((y + 1) * w + x) * 4;
+      const lf = (y * w + (x - 1)) * 4;
+      const rt = (y * w + (x + 1)) * 4;
+      const ul = ((y - 1) * w + (x - 1)) * 4;
+      const ur = ((y - 1) * w + (x + 1)) * 4;
+      const dl = ((y + 1) * w + (x - 1)) * 4;
+      const dr = ((y + 1) * w + (x + 1)) * 4;
+
+      for (let c = 0; c < 3; c++) {
+        const center = src[i + c];
+        const blur =
+          (center * 4 +
+            (src[up + c] + src[dn + c] + src[lf + c] + src[rt + c]) * 2 +
+            (src[ul + c] + src[ur + c] + src[dl + c] + src[dr + c])) /
+          16;
+        const diff = center - blur;
+        if (Math.abs(diff) >= threshold) {
+          data[i + c] = clampByte(center + diff * amount);
+        }
+      }
+    }
+  }
+}
+
+function applyClarityAndTone(
+  data: Uint8ClampedArray,
+  clarity: number,
+  mode: ImageEnhanceMode
+): void {
+  if (clarity <= 0 && mode === 'photo') return;
+  const cFactor = 1 + (clarity / 100) * (mode === 'text' ? 0.35 : mode === 'restore' ? 0.28 : 0.18);
+  const satBoost =
+    mode === 'anime'
+      ? 1 + (clarity / 100) * 0.22
+      : mode === 'photo'
+      ? 1 + (clarity / 100) * 0.14
+      : mode === 'restore'
+      ? 1 + (clarity / 100) * 0.18
+      : 1;
+
+  for (let i = 0; i < data.length; i += 4) {
+    let r = (data[i] - 128) * cFactor + 128;
+    let g = (data[i + 1] - 128) * cFactor + 128;
+    let b = (data[i + 2] - 128) * cFactor + 128;
+
+    if (satBoost !== 1) {
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      r = luma + (r - luma) * satBoost;
+      g = luma + (g - luma) * satBoost;
+      b = luma + (b - luma) * satBoost;
+    }
+
+    data[i] = clampByte(r);
+    data[i + 1] = clampByte(g);
+    data[i + 2] = clampByte(b);
+  }
+}
+
+export async function enhanceImageFile(
+  file: File,
+  opts: ImageEnhanceOptions,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<EnhanceResult> {
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+
+  const mimeMap: Record<ImageOutputFormat, string> = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    webp: 'image/webp',
+  };
+  const outMime = mimeMap[opts.format];
+  const outName = `${stripExt(file.name)}_HD_${opts.scale}x.${opts.format}`;
+
+  // Try Local Companion GPU / Native Engine if preferred or auto-available
+  if (opts.engine !== 'web') {
+    const caps = await checkCompanionCapabilities(opts.companionUrl);
+    if (caps.online && (caps.realesrgan || caps.ffmpeg)) {
+      try {
+        onProgress(
+          15,
+          caps.realesrgan
+            ? 'ส่งภาพไปอัปความชัดด้วย Real-ESRGAN GPU (Companion)...'
+            : 'ส่งภาพไปอัปความชัดด้วย Native FFmpeg (Companion)...'
+        );
+        const base = opts.companionUrl.replace(/\/+$/, '');
+        const qs = new URLSearchParams({
+          name: file.name,
+          scale: String(opts.scale),
+          mode: opts.mode,
+          sharpen: String(opts.sharpen),
+          denoise: String(opts.denoise),
+          format: opts.format,
+        });
+        const res = await fetch(`${base}/enhance/image?${qs.toString()}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: file,
+          signal,
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          const engineHeader = res.headers.get('X-Kirito-Engine') || (caps.realesrgan ? 'Real-ESRGAN GPU' : 'Companion Native');
+          const imgOut = await decodeImageFile(new File([blob], outName, { type: outMime }));
+          const imgIn = await decodeImageFile(file);
+          onProgress(100, `เสร็จสมบูรณ์ (${engineHeader})`);
+          return {
+            blob,
+            filename: outName,
+            mimeType: outMime,
+            engineUsed: engineHeader,
+            origWidth: imgIn.naturalWidth,
+            origHeight: imgIn.naturalHeight,
+            width: imgOut.naturalWidth,
+            height: imgOut.naturalHeight,
+          };
+        }
+      } catch (err) {
+        if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+        if (opts.engine === 'companion') {
+          throw new Error(
+            `เชื่อมต่อ Local Companion ไม่สำเร็จ: ${err instanceof Error ? err.message : 'ไม่ทราบสาเหตุ'}`
+          );
+        }
+        // Fallback to Web Engine in auto mode
+      }
+    } else if (opts.engine === 'companion') {
+      throw new Error('Local Companion ยังไม่เปิด หรือไม่พบ FFmpeg / Real-ESRGAN');
+    }
+  }
+
+  onProgress(10, 'กำลังถอดรหัสภาพต้นฉบับ...');
+  const img = await decodeImageFile(file);
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+
+  const origW = img.naturalWidth;
+  const origH = img.naturalHeight;
+  // Cap maximum output dimension to prevent browser OOM on huge images
+  const MAX_DIM = 8192;
+  let targetW = Math.round(origW * opts.scale);
+  let targetH = Math.round(origH * opts.scale);
+  if (targetW > MAX_DIM || targetH > MAX_DIM) {
+    const ratio = Math.min(MAX_DIM / targetW, MAX_DIM / targetH);
+    targetW = Math.max(1, Math.round(targetW * ratio));
+    targetH = Math.max(1, Math.round(targetH * ratio));
+  }
+
+  onProgress(35, `กำลังขยายความละเอียดเป็น ${targetW}×${targetH}...`);
+  const canvas = progressiveScaleCanvas(img, targetW, targetH);
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  const imgData = ctx.getImageData(0, 0, targetW, targetH);
+
+  // Mode-tuned defaults
+  const effDenoise =
+    opts.mode === 'restore'
+      ? Math.max(opts.denoise, 45)
+      : opts.mode === 'anime'
+      ? Math.max(opts.denoise, 30)
+      : opts.denoise;
+
+  if (effDenoise > 0) {
+    onProgress(55, 'กำลังลดนอยส์และคงความคมของขอบภาพ...');
+    await new Promise((r) => setTimeout(r, 0));
+    applyEdgePreservingDenoise(imgData.data, targetW, targetH, effDenoise);
+  }
+
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+
+  const sharpMult =
+    opts.mode === 'text' ? 2.4 : opts.mode === 'anime' ? 1.85 : opts.mode === 'restore' ? 1.9 : 1.5;
+  const amount = (opts.sharpen / 100) * sharpMult;
+  if (amount > 0) {
+    onProgress(75, 'กำลังเพิ่มความคมชัด (Adaptive Unsharp Mask)...');
+    await new Promise((r) => setTimeout(r, 0));
+    applyUnsharpMask(imgData.data, targetW, targetH, amount, opts.mode === 'text' ? 2 : 4);
+  }
+
+  onProgress(88, 'กำลังปรับมิติแสงสีและความใส (Clarity)...');
+  applyClarityAndTone(imgData.data, opts.clarity, opts.mode);
+  ctx.putImageData(imgData, 0, 0);
+
+  onProgress(95, `กำลังบันทึกไฟล์ ${opts.format.toUpperCase()}...`);
+  const quality = opts.format === 'png' ? undefined : 0.96;
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('ไม่สามารถสร้างไฟล์รูปภาพได้'))),
+      outMime,
+      quality
+    );
+  });
+
+  onProgress(100, 'อัปคุณภาพรูปภาพเสร็จสมบูรณ์');
+  return {
+    blob,
+    filename: outName,
+    mimeType: outMime,
+    engineUsed: 'Web HD Engine',
+    origWidth: origW,
+    origHeight: origH,
+    width: targetW,
+    height: targetH,
+  };
+}
+
+// ==========================================
+// 4. Video HD & Smooth Engine
+// ==========================================
+export async function enhanceVideoFile(
+  file: File,
+  opts: VideoEnhanceOptions,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<EnhanceResult> {
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+  const tag = opts.targetHeight ? `${opts.targetHeight}p` : 'HD';
+  const outName = `${stripExt(file.name)}_${tag}${opts.fpsMode !== 'keep' ? '_60fps' : ''}.mp4`;
+
+  // Try Local Companion Native FFmpeg first (much faster & handles 4K / long videos)
+  if (opts.engine !== 'web') {
+    const caps = await checkCompanionCapabilities(opts.companionUrl);
+    if (caps.online && caps.ffmpeg) {
+      try {
+        onProgress(10, 'ส่งวิดีโอไปประมวลผลด้วย Native FFmpeg (Companion)...');
+        const base = opts.companionUrl.replace(/\/+$/, '');
+        const qs = new URLSearchParams({
+          name: file.name,
+          height: String(opts.targetHeight),
+          sharpen: String(opts.sharpen),
+          denoise: opts.denoise ? '1' : '0',
+          vibrance: opts.vibrance ? '1' : '0',
+          fps: opts.fpsMode,
+          clean_audio: opts.cleanAudio ? '1' : '0',
+          bitrate: String(opts.bitrateMbps),
+        });
+        const res = await fetch(`${base}/enhance/video?${qs.toString()}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: file,
+          signal,
+        });
+        if (res.ok) {
+          onProgress(92, 'กำลังรับไฟล์วิดีโอ HD จาก Companion...');
+          const blob = await res.blob();
+          const engineHeader = res.headers.get('X-Kirito-Engine') || 'Companion Native FFmpeg';
+          onProgress(100, `เสร็จสมบูรณ์ (${engineHeader})`);
+          return {
+            blob,
+            filename: outName,
+            mimeType: 'video/mp4',
+            engineUsed: engineHeader,
+          };
+        }
+      } catch (err) {
+        if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+        if (opts.engine === 'companion') {
+          throw new Error(
+            `เชื่อมต่อ Local Companion ไม่สำเร็จ: ${err instanceof Error ? err.message : 'ไม่ทราบสาเหตุ'}`
+          );
+        }
+      }
+    } else if (opts.engine === 'companion') {
+      throw new Error('Local Companion ยังไม่เปิด หรือไม่พบ FFmpeg ในเครื่อง');
+    }
+  }
+
+  // Web FFmpeg WASM pipeline
+  const vfParts: string[] = [];
+  if (opts.targetHeight > 0) {
+    vfParts.push(`scale=-2:${opts.targetHeight}:flags=lanczos`);
+  } else {
+    vfParts.push('scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos');
+  }
+  if (opts.denoise) {
+    vfParts.push('hqdn3d=1.5:1.5:5:5');
+  }
+  if (opts.sharpen > 0) {
+    const luma = (0.35 + (opts.sharpen / 100) * 1.15).toFixed(2);
+    vfParts.push(`unsharp=5:5:${luma}:5:5:0.0`);
+  }
+  if (opts.vibrance) {
+    vfParts.push('eq=contrast=1.06:saturation=1.12:brightness=0.01');
+  }
+  if (opts.fpsMode === '60') {
+    vfParts.push('fps=60');
+  } else if (opts.fpsMode === 'smooth60') {
+    vfParts.push('minterpolate=fps=60:mi_mode=blend');
+  }
+
+  const kbps = Math.max(2500, Math.round(opts.bitrateMbps * 1000));
+  const blob = await runFfmpegJob(
+    file,
+    'mp4',
+    'video/mp4',
+    (inputPath, outputPath) => {
+      const args = [
+        '-i',
+        inputPath,
+        '-vf',
+        vfParts.join(','),
+        '-c:v',
+        'libx264',
+        '-preset',
+        'veryfast',
+        '-pix_fmt',
+        'yuv420p',
+        '-b:v',
+        `${kbps}k`,
+        '-maxrate',
+        `${Math.round(kbps * 1.4)}k`,
+        '-bufsize',
+        `${kbps * 2}k`,
+      ];
+      if (opts.cleanAudio) {
+        args.push('-af', 'highpass=f=80,afftdn=nf=-22,loudnorm=I=-14:TP=-1.5:LRA=11');
+      }
+      args.push('-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', '-y', outputPath);
+      return args;
+    },
+    signal,
+    onProgress,
+    `กำลังอัปคุณภาพวิดีโอ (${tag})`
+  );
+
+  return {
+    blob,
+    filename: outName,
+    mimeType: 'video/mp4',
+    engineUsed: 'Web FFmpeg WASM',
+  };
+}
+
+// ==========================================
+// 5. Audio Studio Engine (Voice / Denoise / Mastering)
+// ==========================================
+export async function enhanceAudioFile(
+  file: File,
+  opts: AudioEnhanceOptions,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<EnhanceResult> {
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+
+  const mimeMap: Record<AudioOutputFormat, string> = {
+    mp3: 'audio/mpeg',
+    wav: 'audio/wav',
+    m4a: 'audio/mp4',
+    flac: 'audio/flac',
+  };
+  const outMime = mimeMap[opts.format];
+  const outName = `${stripExt(file.name)}_Studio_${opts.preset}.${opts.format}`;
+
+  // Try Local Companion Native FFmpeg first
+  if (opts.engine !== 'web') {
+    const caps = await checkCompanionCapabilities(opts.companionUrl);
+    if (caps.online && caps.ffmpeg) {
+      try {
+        onProgress(15, 'ส่งไฟล์เสียงไปปรับคุณภาพด้วย Native FFmpeg (Companion)...');
+        const base = opts.companionUrl.replace(/\/+$/, '');
+        const qs = new URLSearchParams({
+          name: file.name,
+          preset: opts.preset,
+          denoise: String(opts.denoiseStrength),
+          format: opts.format,
+        });
+        const res = await fetch(`${base}/enhance/audio?${qs.toString()}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: file,
+          signal,
+        });
+        if (res.ok) {
+          const blob = await res.blob();
+          onProgress(100, 'เสร็จสมบูรณ์ (Companion Native FFmpeg)');
+          return {
+            blob,
+            filename: outName,
+            mimeType: outMime,
+            engineUsed: 'Companion Native FFmpeg',
+          };
+        }
+      } catch (err) {
+        if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+        if (opts.engine === 'companion') {
+          throw new Error(
+            `เชื่อมต่อ Local Companion ไม่สำเร็จ: ${err instanceof Error ? err.message : 'ไม่ทราบสาเหตุ'}`
+          );
+        }
+      }
+    } else if (opts.engine === 'companion') {
+      throw new Error('Local Companion ยังไม่เปิด หรือไม่พบ FFmpeg ในเครื่อง');
+    }
+  }
+
+  const nf = Math.round(-15 - (opts.denoiseStrength / 100) * 20); // -15 to -35 dB
+  const afMap: Record<AudioEnhancePreset, string> = {
+    podcast: `highpass=f=80,afftdn=nf=${nf},acompressor=threshold=-20dB:ratio=3:attack=5:release=60,treble=g=2.5:f=3500,loudnorm=I=-14:TP=-1.5:LRA=11`,
+    denoise: `highpass=f=70,lowpass=f=15000,afftdn=nf=${nf},loudnorm=I=-16:TP=-1.5:LRA=11`,
+    music: `equalizer=f=60:width_type=o:width=1.5:g=2,equalizer=f=12000:width_type=o:width=1.5:g=2,loudnorm=I=-14:TP=-1:LRA=9`,
+    normalize: `loudnorm=I=-14:TP=-1.5:LRA=11`,
+  };
+
+  const blob = await runFfmpegJob(
+    file,
+    opts.format,
+    outMime,
+    (inputPath, outputPath) => {
+      const args = ['-i', inputPath, '-vn', '-af', afMap[opts.preset]];
+      if (opts.format === 'mp3') {
+        args.push('-c:a', 'libmp3lame', '-b:a', '320k', '-ar', '48000');
+      } else if (opts.format === 'wav') {
+        args.push('-c:a', 'pcm_s16le', '-ar', '48000');
+      } else if (opts.format === 'm4a') {
+        args.push('-c:a', 'aac', '-b:a', '256k', '-ar', '48000');
+      } else if (opts.format === 'flac') {
+        args.push('-c:a', 'flac', '-ar', '48000');
+      }
+      args.push('-y', outputPath);
+      return args;
+    },
+    signal,
+    onProgress,
+    'กำลังปรับแต่งคุณภาพเสียง Studio'
+  );
+
+  return {
+    blob,
+    filename: outName,
+    mimeType: outMime,
+    engineUsed: 'Web FFmpeg Studio',
+  };
+}
+
+// ==========================================
+// 6. Document / PDF Scan HD Engine
+// ==========================================
+function enhanceDocumentCanvas(
+  srcCanvas: HTMLCanvasElement,
+  opts: DocumentEnhanceOptions
+): HTMLCanvasElement {
+  const w = srcCanvas.width;
+  const h = srcCanvas.height;
+  const out = document.createElement('canvas');
+  out.width = w;
+  out.height = h;
+  const ctx = out.getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(srcCanvas, 0, 0);
+
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const d = imgData.data;
+
+  // Step 1: Estimate local background illumination to remove shadows / uneven lighting
+  let bgData: Uint8ClampedArray | null = null;
+  if (opts.removeShadows) {
+    const smallW = Math.max(24, Math.round(w / 16));
+    const smallH = Math.max(24, Math.round(h / 16));
+    const small = document.createElement('canvas');
+    small.width = smallW;
+    small.height = smallH;
+    const sCtx = small.getContext('2d')!;
+    sCtx.filter = 'blur(4px)';
+    sCtx.drawImage(srcCanvas, 0, 0, smallW, smallH);
+
+    const bgCanvas = document.createElement('canvas');
+    bgCanvas.width = w;
+    bgCanvas.height = h;
+    const bCtx = bgCanvas.getContext('2d', { willReadFrequently: true })!;
+    bCtx.imageSmoothingEnabled = true;
+    bCtx.imageSmoothingQuality = 'high';
+    bCtx.drawImage(small, 0, 0, w, h);
+    bgData = bCtx.getImageData(0, 0, w, h).data;
+  }
+
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i];
+    let g = d[i + 1];
+    let b = d[i + 2];
+
+    if (bgData) {
+      const br = Math.max(40, bgData[i]);
+      const bg = Math.max(40, bgData[i + 1]);
+      const bb = Math.max(40, bgData[i + 2]);
+      r = Math.min(255, (r / br) * 248);
+      g = Math.min(255, (g / bg) * 248);
+      b = Math.min(255, (b / bb) * 248);
+    }
+
+    if (opts.mode === 'crisp-bw') {
+      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+      // High-contrast scanner curve: keep text deep black, push paper to pure white
+      const stretched = (gray - 125) * 2.15 + 148;
+      const v = stretched > 218 ? 255 : stretched < 35 ? 12 : clampByte(stretched);
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+    } else if (opts.mode === 'clean-color') {
+      // Whiten near-white paper while preserving colored ink/stamps
+      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      if (luma > 212 && chroma < 24) {
+        d[i] = 255;
+        d[i + 1] = 255;
+        d[i + 2] = 255;
+      } else {
+        d[i] = clampByte((r - 128) * 1.24 + 132);
+        d[i + 1] = clampByte((g - 128) * 1.24 + 132);
+        d[i + 2] = clampByte((b - 128) * 1.24 + 132);
+      }
+    } else {
+      // photo-doc: gentle contrast + brightness lift
+      d[i] = clampByte((r - 128) * 1.12 + 134);
+      d[i + 1] = clampByte((g - 128) * 1.12 + 134);
+      d[i + 2] = clampByte((b - 128) * 1.12 + 134);
+    }
+  }
+
+  if (opts.sharpen > 0) {
+    applyUnsharpMask(d, w, h, (opts.sharpen / 100) * 2.2, 3);
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return out;
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (b) => (b ? resolve(b) : reject(new Error('ไม่สามารถแปลงหน้าเอกสารได้'))),
+      type,
+      quality
+    );
+  });
+}
+
+export async function enhanceDocumentFile(
+  file: File,
+  opts: DocumentEnhanceOptions,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<EnhanceResult> {
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+
+  const isPdf = file.type === 'application/pdf' || PDF_EXT_RE.test(file.name);
+  const pageCanvases: HTMLCanvasElement[] = [];
+  let beforePreviewBlob: Blob | undefined;
+  let afterPreviewBlob: Blob | undefined;
+
+  if (isPdf) {
+    onProgress(5, 'กำลังโหลดเอกสาร PDF...');
+    const pdfjs = await import('pdfjs-dist');
+    pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+      'pdfjs-dist/build/pdf.worker.min.mjs',
+      import.meta.url
+    ).toString();
+
+    const buf = await file.arrayBuffer();
+    const pdf = await pdfjs.getDocument({ data: buf }).promise;
+    const total = pdf.numPages;
+
+    try {
+      for (let p = 1; p <= total; p++) {
+        if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+        onProgress(
+          Math.round(8 + ((p - 1) / total) * 76),
+          `กำลังปรับความคมชัดเอกสาร หน้า ${p}/${total}...`
+        );
+        const page = await pdf.getPage(p);
+        const viewport = page.getViewport({ scale: opts.dpiScale });
+        const rawCanvas = document.createElement('canvas');
+        rawCanvas.width = Math.round(viewport.width);
+        rawCanvas.height = Math.round(viewport.height);
+        const rCtx = rawCanvas.getContext('2d')!;
+        rCtx.fillStyle = '#ffffff';
+        rCtx.fillRect(0, 0, rawCanvas.width, rawCanvas.height);
+        await page.render({ canvasContext: rCtx, viewport }).promise;
+
+        const cleanCanvas = enhanceDocumentCanvas(rawCanvas, opts);
+        if (p === 1) {
+          beforePreviewBlob = await canvasToBlob(rawCanvas, 'image/jpeg', 0.88);
+          afterPreviewBlob = await canvasToBlob(cleanCanvas, 'image/jpeg', 0.92);
+        }
+        pageCanvases.push(cleanCanvas);
+      }
+    } finally {
+      void pdf.destroy();
+    }
+  } else {
+    onProgress(15, 'กำลังโหลดรูปถ่ายเอกสาร...');
+    const img = await decodeImageFile(file);
+    if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+
+    const scale = img.naturalWidth < 1200 ? opts.dpiScale : 1;
+    const rawCanvas = progressiveScaleCanvas(
+      img,
+      Math.min(4096, Math.round(img.naturalWidth * scale)),
+      Math.min(4096, Math.round(img.naturalHeight * scale))
+    );
+    onProgress(55, 'กำลังล้างเงาและเพิ่มความคมตัวหนังสือ...');
+    const cleanCanvas = enhanceDocumentCanvas(rawCanvas, opts);
+    beforePreviewBlob = await canvasToBlob(rawCanvas, 'image/jpeg', 0.88);
+    afterPreviewBlob = await canvasToBlob(cleanCanvas, 'image/jpeg', 0.94);
+    pageCanvases.push(cleanCanvas);
+  }
+
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+
+  if (opts.outputFormat === 'png' && pageCanvases.length === 1) {
+    onProgress(95, 'กำลังบันทึกภาพเอกสาร PNG...');
+    const blob = await canvasToBlob(pageCanvases[0], 'image/png');
+    onProgress(100, 'ปรับคุณภาพเอกสารเสร็จสมบูรณ์');
+    return {
+      blob,
+      filename: `${stripExt(file.name)}_CleanDoc.png`,
+      mimeType: 'image/png',
+      engineUsed: 'Web Document HD',
+      width: pageCanvases[0].width,
+      height: pageCanvases[0].height,
+      pageCount: 1,
+      beforePreviewBlob,
+      afterPreviewBlob,
+    };
+  }
+
+  onProgress(88, 'กำลังประกอบไฟล์ PDF คมชัด...');
+  const { jsPDF } = await import('jspdf');
+  const first = pageCanvases[0];
+  const firstOri = first.width > first.height ? 'l' : 'p';
+  const doc = new jsPDF({
+    orientation: firstOri,
+    unit: 'px',
+    format: [first.width, first.height],
+    hotfixes: ['px_scaling'],
+  });
+
+  for (let i = 0; i < pageCanvases.length; i++) {
+    const c = pageCanvases[i];
+    if (i > 0) {
+      doc.addPage([c.width, c.height], c.width > c.height ? 'l' : 'p');
+    }
+    const dataUrl = c.toDataURL('image/jpeg', 0.93);
+    doc.addImage(dataUrl, 'JPEG', 0, 0, c.width, c.height, undefined, 'FAST');
+  }
+
+  const pdfBlob = doc.output('blob');
+  onProgress(100, `สร้าง PDF คมชัด ${pageCanvases.length} หน้าเสร็จสมบูรณ์`);
+  return {
+    blob: pdfBlob,
+    filename: `${stripExt(file.name)}_HD_Scan.pdf`,
+    mimeType: 'application/pdf',
+    engineUsed: 'Web Document HD',
+    width: first.width,
+    height: first.height,
+    pageCount: pageCanvases.length,
+    beforePreviewBlob,
+    afterPreviewBlob,
+  };
+}
+
+// ==========================================
+// 7. GIF / Animation HD Engine
+// ==========================================
+export async function enhanceGifFile(
+  file: File,
+  opts: GifEnhanceOptions,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<EnhanceResult> {
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+
+  const outExt = opts.outputFormat;
+  const outMime = outExt === 'mp4' ? 'video/mp4' : 'image/gif';
+  const outName = `${stripExt(file.name)}_HD_${opts.scale}x.${outExt}`;
+
+  const filters: string[] = [`fps=${opts.fps}`];
+  if (opts.scale > 1) {
+    filters.push(`scale=iw*${opts.scale}:-2:flags=lanczos`);
+  } else {
+    filters.push('scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos');
+  }
+  if (opts.denoise) {
+    filters.push('hqdn3d=1.5:1.5:4:4');
+  }
+  if (opts.sharpen > 0) {
+    const luma = (0.35 + (opts.sharpen / 100) * 1.1).toFixed(2);
+    filters.push(`unsharp=5:5:${luma}:5:5:0.0`);
+  }
+
+  const filterChain = filters.join(',');
+
+  const blob = await runFfmpegJob(
+    file,
+    outExt,
+    outMime,
+    (inputPath, outputPath) => {
+      if (outExt === 'mp4') {
+        return [
+          '-i',
+          inputPath,
+          '-vf',
+          filterChain,
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-pix_fmt',
+          'yuv420p',
+          '-crf',
+          '18',
+          '-movflags',
+          '+faststart',
+          '-y',
+          outputPath,
+        ];
+      }
+      return [
+        '-i',
+        inputPath,
+        '-vf',
+        `${filterChain},split[s0][s1];[s0]palettegen=max_colors=256:stats_mode=diff[p];[s1][p]paletteuse=dither=sierra2_4a`,
+        '-y',
+        outputPath,
+      ];
+    },
+    signal,
+    onProgress,
+    outExt === 'mp4' ? 'กำลังแปลงภาพเคลื่อนไหวเป็น MP4 HD' : 'กำลังอัปความคมชัด GIF HD'
+  );
+
+  return {
+    blob,
+    filename: outName,
+    mimeType: outMime,
+    engineUsed: 'Web FFmpeg Palette HD',
+  };
+}

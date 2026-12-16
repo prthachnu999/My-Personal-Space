@@ -1,6 +1,7 @@
 export type ModuleId =
   | 'hub'
   | 'media'
+  | 'upscaler'
   | 'watermark'
   | 'renamer'
   | 'downloader'
@@ -84,13 +85,22 @@ export const MODULES: ModuleMeta[] = [
     shortcut: '2',
   },
   {
+    id: 'upscaler',
+    name: 'Quality Studio',
+    thaiName: 'อัปคุณภาพ HD',
+    codeName: 'HD STUDIO',
+    description: 'อัปคุณภาพรูป HD 2x/4x, วิดีโอ 1080p/4K & 60fps, เสียง Studio, เอกสาร PDF สแกน และ GIF HD',
+    accent: '#10b981',
+    shortcut: '3',
+  },
+  {
     id: 'watermark',
     name: 'Watermark Titanium',
     thaiName: 'ใส่ลายน้ำ & AI',
     codeName: 'WATERMARK',
     description: 'สตูดิโอลายน้ำข้อความ/โลโก้ PNG, ตาราง Anti-AI และ Gemini AI',
     accent: '#f97316',
-    shortcut: '3',
+    shortcut: '4',
   },
   {
     id: 'renamer',
@@ -99,7 +109,7 @@ export const MODULES: ModuleMeta[] = [
     codeName: 'RENAMER',
     description: 'ตั้งกฎเปลี่ยนชื่อไฟล์หลายชั้น พร้อม Diff เปรียบเทียบและกันชื่อซ้ำ',
     accent: '#38bdf8',
-    shortcut: '4',
+    shortcut: '5',
   },
   {
     id: 'downloader',
@@ -108,7 +118,7 @@ export const MODULES: ModuleMeta[] = [
     codeName: 'DOWNLOADER',
     description: 'สแกนดึงสื่อข้ามโดเมน, Bookmarklet Pull และเชื่อมต่อ kirito_dl.py',
     accent: '#ef4444',
-    shortcut: '5',
+    shortcut: '6',
   },
   {
     id: 'pipeline',
@@ -117,6 +127,6 @@ export const MODULES: ModuleMeta[] = [
     codeName: 'PIPELINE',
     description: 'ต่อเครื่องมือหลายขั้นตอนรวดเดียว เช่น ย่อ → ลายน้ำ → บีบอัด → เปลี่ยนชื่อ',
     accent: '#eab308',
-    shortcut: '6',
+    shortcut: '7',
   },
 ];

@@ -63,6 +63,10 @@ function parseInitialModule(): ModuleId {
     converter: 'media',
     cmp: 'media',
     compressor: 'media',
+    hd: 'upscaler',
+    upscaler: 'upscaler',
+    enhance: 'upscaler',
+    quality: 'upscaler',
     wm: 'watermark',
     watermark: 'watermark',
     dr: 'renamer',
@@ -363,6 +367,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const order: ModuleId[] = [
           'hub',
           'media',
+          'upscaler',
           'watermark',
           'renamer',
           'downloader',

@@ -633,6 +633,195 @@ def office_available() -> bool:
 OFFICE_OK = office_available()
 
 
+# ==========================================
+# 6. Native Media HD Enhancer (FFmpeg / Real-ESRGAN)
+# ==========================================
+ENHANCE_MAX_BYTES = 800 * 1024 * 1024  # 800 MB
+
+
+def _find_binary(env_key: str, names: tuple[str, ...]) -> str | None:
+    env_bin = os.environ.get(env_key, "").strip()
+    if env_bin and os.path.exists(env_bin):
+        return env_bin
+    for name in names:
+        found = shutil.which(name)
+        if found:
+            return found
+    here = Path(__file__).resolve().parent
+    py_dir = Path(sys.executable).resolve().parent
+    for base_dir in (here, here / "bin", here.parent / "bin", py_dir):
+        for name in names:
+            cand = base_dir / name
+            if cand.exists():
+                return str(cand)
+    return None
+
+
+FFMPEG_BIN = _find_binary("KIRITO_FFMPEG", ("ffmpeg.exe", "ffmpeg"))
+REALESRGAN_BIN = _find_binary(
+    "KIRITO_REALESRGAN",
+    ("realesrgan-ncnn-vulkan.exe", "realesrgan-ncnn-vulkan"),
+)
+
+
+def enhance_image_native(data: bytes, filename: str, params: dict[str, str]) -> tuple[bytes, str, str]:
+    ext = os.path.splitext(filename)[1].lower() or ".png"
+    scale = max(1, min(4, int(params.get("scale", "2") or 2)))
+    mode = params.get("mode", "photo")
+    sharpen = max(0, min(100, int(params.get("sharpen", "55") or 55)))
+    denoise = max(0, min(100, int(params.get("denoise", "20") or 20)))
+    out_fmt = params.get("format", "png").lower()
+    if out_fmt not in ("png", "jpg", "webp"):
+        out_fmt = "png"
+    mime_map = {"png": "image/png", "jpg": "image/jpeg", "webp": "image/webp"}
+
+    with tempfile.TemporaryDirectory(prefix="kirito_enh_img_") as tmp:
+        src = os.path.join(tmp, f"in{ext}")
+        out = os.path.join(tmp, f"out.{out_fmt}")
+        with open(src, "wb") as f:
+            f.write(data)
+
+        # Prefer Real-ESRGAN GPU AI when installed and scaling >= 2x
+        if REALESRGAN_BIN and scale >= 2:
+            model = "realesrgan-x4plus-anime" if mode == "anime" else "realesrgan-x4plus"
+            ai_out = os.path.join(tmp, f"ai_out.{out_fmt if out_fmt != 'jpg' else 'jpg'}")
+            cmd = [
+                REALESRGAN_BIN,
+                "-i", src,
+                "-o", ai_out,
+                "-s", str(min(4, scale)),
+                "-n", model,
+                "-f", out_fmt,
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=240)
+            if proc.returncode == 0 and os.path.exists(ai_out) and os.path.getsize(ai_out) > 0:
+                with open(ai_out, "rb") as f:
+                    return f.read(), mime_map[out_fmt], f"Real-ESRGAN GPU ({model})"
+
+        if not FFMPEG_BIN:
+            raise RuntimeError("ไม่พบ FFmpeg หรือ Real-ESRGAN ในเครื่อง")
+
+        vf = [f"scale=iw*{scale}:ih*{scale}:flags=lanczos"]
+        if denoise > 0:
+            strength = round(0.8 + (denoise / 100.0) * 3.5, 2)
+            vf.append(f"hqdn3d={strength}:{strength}:3:3")
+        if sharpen > 0:
+            luma = round(0.4 + (sharpen / 100.0) * 1.4, 2)
+            vf.append(f"unsharp=5:5:{luma}:5:5:0.0")
+
+        cmd = [FFMPEG_BIN, "-y", "-i", src, "-vf", ",".join(vf)]
+        if out_fmt == "jpg":
+            cmd += ["-q:v", "2"]
+        elif out_fmt == "webp":
+            cmd += ["-quality", "95"]
+        cmd.append(out)
+
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=180)
+        if proc.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+            err = (proc.stderr or "").strip().splitlines()
+            raise RuntimeError(err[-1][:220] if err else f"FFmpeg image enhance failed ({proc.returncode})")
+        with open(out, "rb") as f:
+            return f.read(), mime_map[out_fmt], "Companion Native FFmpeg"
+
+
+def enhance_video_native(data: bytes, filename: str, params: dict[str, str]) -> tuple[bytes, str, str]:
+    if not FFMPEG_BIN:
+        raise RuntimeError("ไม่พบ FFmpeg ในเครื่อง")
+    ext = os.path.splitext(filename)[1].lower() or ".mp4"
+    target_h = int(params.get("height", "1080") or 0)
+    sharpen = max(0, min(100, int(params.get("sharpen", "45") or 45)))
+    denoise = params.get("denoise", "1") == "1"
+    vibrance = params.get("vibrance", "0") == "1"
+    fps_mode = params.get("fps", "keep")
+    clean_audio = params.get("clean_audio", "0") == "1"
+    bitrate_mbps = max(3, min(40, int(params.get("bitrate", "12") or 12)))
+
+    vf: list[str] = []
+    if target_h > 0:
+        vf.append(f"scale=-2:{target_h}:flags=lanczos")
+    else:
+        vf.append("scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos")
+    if denoise:
+        vf.append("hqdn3d=1.5:1.5:5:5")
+    if sharpen > 0:
+        luma = round(0.35 + (sharpen / 100.0) * 1.15, 2)
+        vf.append(f"unsharp=5:5:{luma}:5:5:0.0")
+    if vibrance:
+        vf.append("eq=contrast=1.06:saturation=1.12:brightness=0.01")
+    if fps_mode == "60":
+        vf.append("fps=60")
+    elif fps_mode == "smooth60":
+        vf.append("minterpolate=fps=60:mi_mode=blend")
+
+    with tempfile.TemporaryDirectory(prefix="kirito_enh_vid_") as tmp:
+        src = os.path.join(tmp, f"in{ext}")
+        out = os.path.join(tmp, "out.mp4")
+        with open(src, "wb") as f:
+            f.write(data)
+
+        kbps = bitrate_mbps * 1000
+        cmd = [
+            FFMPEG_BIN, "-y", "-i", src,
+            "-vf", ",".join(vf),
+            "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
+            "-b:v", f"{kbps}k", "-maxrate", f"{int(kbps * 1.4)}k", "-bufsize", f"{kbps * 2}k",
+        ]
+        if clean_audio:
+            cmd += ["-af", "highpass=f=80,afftdn=nf=-22,loudnorm=I=-14:TP=-1.5:LRA=11"]
+        cmd += ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out]
+
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=900)
+        if proc.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+            err = (proc.stderr or "").strip().splitlines()
+            raise RuntimeError(err[-1][:220] if err else f"FFmpeg video enhance failed ({proc.returncode})")
+        with open(out, "rb") as f:
+            return f.read(), "video/mp4", "Companion Native FFmpeg"
+
+
+def enhance_audio_native(data: bytes, filename: str, params: dict[str, str]) -> tuple[bytes, str, str]:
+    if not FFMPEG_BIN:
+        raise RuntimeError("ไม่พบ FFmpeg ในเครื่อง")
+    ext = os.path.splitext(filename)[1].lower() or ".mp3"
+    preset = params.get("preset", "podcast")
+    denoise = max(0, min(100, int(params.get("denoise", "55") or 55)))
+    out_fmt = params.get("format", "mp3").lower()
+    if out_fmt not in ("mp3", "wav", "m4a", "flac"):
+        out_fmt = "mp3"
+
+    nf = int(-15 - (denoise / 100.0) * 20)
+    af_map = {
+        "podcast": f"highpass=f=80,afftdn=nf={nf},acompressor=threshold=-20dB:ratio=3:attack=5:release=60,treble=g=2.5:f=3500,loudnorm=I=-14:TP=-1.5:LRA=11",
+        "denoise": f"highpass=f=70,lowpass=f=15000,afftdn=nf={nf},loudnorm=I=-16:TP=-1.5:LRA=11",
+        "music": "equalizer=f=60:width_type=o:width=1.5:g=2,equalizer=f=12000:width_type=o:width=1.5:g=2,loudnorm=I=-14:TP=-1:LRA=9",
+        "normalize": "loudnorm=I=-14:TP=-1.5:LRA=11",
+    }
+    mime_map = {"mp3": "audio/mpeg", "wav": "audio/wav", "m4a": "audio/mp4", "flac": "audio/flac"}
+
+    with tempfile.TemporaryDirectory(prefix="kirito_enh_aud_") as tmp:
+        src = os.path.join(tmp, f"in{ext}")
+        out = os.path.join(tmp, f"out.{out_fmt}")
+        with open(src, "wb") as f:
+            f.write(data)
+
+        cmd = [FFMPEG_BIN, "-y", "-i", src, "-vn", "-af", af_map.get(preset, af_map["podcast"])]
+        if out_fmt == "mp3":
+            cmd += ["-c:a", "libmp3lame", "-b:a", "320k", "-ar", "48000"]
+        elif out_fmt == "wav":
+            cmd += ["-c:a", "pcm_s16le", "-ar", "48000"]
+        elif out_fmt == "m4a":
+            cmd += ["-c:a", "aac", "-b:a", "256k", "-ar", "48000"]
+        elif out_fmt == "flac":
+            cmd += ["-c:a", "flac", "-ar", "48000"]
+        cmd.append(out)
+
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=300)
+        if proc.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) == 0:
+            err = (proc.stderr or "").strip().splitlines()
+            raise RuntimeError(err[-1][:220] if err else f"FFmpeg audio enhance failed ({proc.returncode})")
+        with open(out, "rb") as f:
+            return f.read(), mime_map[out_fmt], "Companion Native FFmpeg"
+
+
 def convert_office_to_pdf(data: bytes, filename: str) -> bytes:
     ext = os.path.splitext(filename)[1].lower()
     app = OFFICE_EXTS.get(ext)
@@ -671,6 +860,7 @@ class CompanionHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Expose-Headers", "X-Kirito-Engine")
         # Chrome Private Network Access: allow the hosted (HTTPS) site to reach localhost
         self.send_header("Access-Control-Allow-Private-Network", "true")
 
@@ -683,10 +873,13 @@ class CompanionHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_bytes(self, code: int, body: bytes, content_type: str):
+    def _send_bytes(self, code: int, body: bytes, content_type: str, extra_headers: dict[str, str] | None = None):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self._cors()
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -696,7 +889,18 @@ class CompanionHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/health"):
-            self._send(200, {"ok": True, "version": "10.6", "ytdlp": YTDLP_EXE, "download_dir": DOWNLOAD_DIR, "office": OFFICE_OK})
+            self._send(
+                200,
+                {
+                    "ok": True,
+                    "version": "10.7",
+                    "ytdlp": YTDLP_EXE,
+                    "download_dir": DOWNLOAD_DIR,
+                    "office": OFFICE_OK,
+                    "ffmpeg": bool(FFMPEG_BIN),
+                    "realesrgan": bool(REALESRGAN_BIN),
+                },
+            )
         elif self.path.startswith("/status"):
             with STATE_LOCK:
                 snap = dict(JOB_STATE)
@@ -724,6 +928,36 @@ class CompanionHandler(BaseHTTPRequestHandler):
                 self._send(504, {"ok": False, "error": "Office ใช้เวลานานเกินไป (เกิน 5 นาที)"})
             except Exception as e:
                 _add_log(f"✗ Office → PDF ล้มเหลว: {e}")
+                self._send(500, {"ok": False, "error": str(e)})
+            return
+        if self.path.startswith("/enhance/"):
+            if length <= 0 or length > ENHANCE_MAX_BYTES:
+                self.rfile.read(max(0, min(length, 1024 * 1024)))
+                self._send(413 if length > 0 else 400, {"ok": False, "error": "ขนาดไฟล์ไม่ถูกต้อง"})
+                return
+            data = self.rfile.read(length)
+            parsed = urllib.parse.urlparse(self.path)
+            query = {k: v[0] for k, v in urllib.parse.parse_qs(parsed.query).items() if v}
+            name = os.path.basename(query.get("name", "media.bin"))
+            kind = parsed.path.split("/enhance/", 1)[1].strip("/")
+            try:
+                _add_log(f"▶ HD Enhance ({kind}): {name} ({len(data)/1024/1024:.2f} MB)")
+                if kind == "image":
+                    out_bytes, mime, engine = enhance_image_native(data, name, query)
+                elif kind == "video":
+                    out_bytes, mime, engine = enhance_video_native(data, name, query)
+                elif kind == "audio":
+                    out_bytes, mime, engine = enhance_audio_native(data, name, query)
+                else:
+                    self._send(404, {"ok": False, "error": f"ไม่รองรับชนิด {kind}"})
+                    return
+                _add_log(f"✓ HD Enhance ({kind}) สำเร็จ [{engine}]: {name} ({len(out_bytes)/1024/1024:.2f} MB)")
+                self._send_bytes(200, out_bytes, mime, {"X-Kirito-Engine": engine})
+            except subprocess.TimeoutExpired:
+                _add_log(f"✗ HD Enhance ({kind}) หมดเวลา: {name}")
+                self._send(504, {"ok": False, "error": "การประมวลผลใช้เวลานานเกินกำหนด"})
+            except Exception as e:
+                _add_log(f"✗ HD Enhance ({kind}) ล้มเหลว: {e}")
                 self._send(500, {"ok": False, "error": str(e)})
             return
         raw = self.rfile.read(length).decode("utf-8", errors="ignore")
@@ -768,6 +1002,8 @@ def run_server(port: int = 8765):
     print(f"  yt-dlp    : {YTDLP_EXE}")
     print(f"  Downloads : {DOWNLOAD_DIR}")
     print(f"  Office    : {'พร้อม (แปลง Office → PDF ได้)' if OFFICE_OK else 'ไม่พบ Microsoft Office'}")
+    print(f"  FFmpeg    : {FFMPEG_BIN or 'ไม่พบ (หน้าเว็บจะใช้ FFmpeg WASM แทน)'}")
+    print(f"  AI GPU    : {REALESRGAN_BIN or 'ไม่พบ realesrgan-ncnn-vulkan (ใช้ FFmpeg/Web HD แทน)'}")
     print(f"  Press Ctrl+C to stop.\n")
     try:
         srv.serve_forever()
