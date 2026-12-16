@@ -70,6 +70,12 @@ export interface GifEnhanceOptions {
   companionUrl: string;
 }
 
+export interface EnhancePreviewPair {
+  label: string;
+  beforeBlob: Blob;
+  afterBlob: Blob;
+}
+
 export interface EnhanceResult {
   blob: Blob;
   filename: string;
@@ -80,8 +86,10 @@ export interface EnhanceResult {
   width?: number;
   height?: number;
   pageCount?: number;
+  detailLabel?: string;
   beforePreviewBlob?: Blob;
   afterPreviewBlob?: Blob;
+  previewPages?: EnhancePreviewPair[];
 }
 
 const IMAGE_EXT_RE = /\.(png|jpe?g|webp|bmp|avif|heic|heif|tiff?)$/i;
@@ -1006,7 +1014,12 @@ export async function enhanceDocumentFile(
 
       let beforePreviewBlob: Blob | undefined;
       let afterPreviewBlob: Blob | undefined;
+      const previewPages: EnhancePreviewPair[] = [];
       let enhancedCount = 0;
+
+      // Count actual slides/sheets in the Office package for honest reporting
+      const slideCount = Object.keys(zip.files).filter((p) => /^ppt\/slides\/slide\d+\.xml$/i.test(p)).length;
+      const sheetCount = Object.keys(zip.files).filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p)).length;
 
       for (let i = 0; i < mediaEntries.length; i++) {
         if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
@@ -1036,11 +1049,18 @@ export async function enhanceDocumentFile(
 
           const outBlob = await canvasToBlob(canvas, mime, mime === 'image/png' ? undefined : 0.94);
           zip.file(path, outBlob);
+          enhancedCount++;
           if (!beforePreviewBlob) {
             beforePreviewBlob = rawBlob;
             afterPreviewBlob = outBlob;
           }
-          enhancedCount++;
+          if (previewPages.length < 30) {
+            previewPages.push({
+              label: `รูปที่ ${enhancedCount} (${path.split('/').pop()})`,
+              beforeBlob: rawBlob,
+              afterBlob: outBlob,
+            });
+          }
         } catch {
           // Skip unreadable/vector media entries
         }
@@ -1055,15 +1075,23 @@ export async function enhanceDocumentFile(
       };
       const outMime = officeMimeMap[ext] || file.type || 'application/octet-stream';
       const outBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
-      onProgress(100, `อัปความคมชัดรูปภาพภายในเอกสาร Office สำเร็จ (${enhancedCount} รูป)`);
+      const unitInfo =
+        slideCount > 0
+          ? `${slideCount} สไลด์ • อัปคมรูป ${enhancedCount} รูป`
+          : sheetCount > 0
+          ? `${sheetCount} ชีต • อัปคมรูป ${enhancedCount} รูป`
+          : `อัปคมรูปภายใน ${enhancedCount} รูป`;
+      onProgress(100, `อัปความคมชัดรูปภาพภายในเอกสาร Office สำเร็จ (${unitInfo})`);
       return {
         blob: outBlob,
         filename: `${stripExt(file.name)}_HD.${ext}`,
         mimeType: outMime,
         engineUsed: `Web Office Media HD (${enhancedCount} รูป)`,
-        pageCount: enhancedCount,
+        pageCount: slideCount || sheetCount || undefined,
+        detailLabel: unitInfo,
         beforePreviewBlob,
         afterPreviewBlob,
+        previewPages,
       };
     }
   }
@@ -1072,6 +1100,7 @@ export async function enhanceDocumentFile(
   const pageCanvases: HTMLCanvasElement[] = [];
   let beforePreviewBlob: Blob | undefined;
   let afterPreviewBlob: Blob | undefined;
+  const previewPages: EnhancePreviewPair[] = [];
 
   if (isPdf) {
     onProgress(5, 'กำลังโหลดเอกสาร PDF...');
@@ -1103,9 +1132,14 @@ export async function enhanceDocumentFile(
         await page.render({ canvasContext: rCtx, viewport }).promise;
 
         const cleanCanvas = enhanceDocumentCanvas(rawCanvas, opts);
-        if (p === 1) {
-          beforePreviewBlob = await canvasToBlob(rawCanvas, 'image/jpeg', 0.88);
-          afterPreviewBlob = await canvasToBlob(cleanCanvas, 'image/jpeg', 0.92);
+        if (p <= 30) {
+          const bBlob = await canvasToBlob(rawCanvas, 'image/jpeg', 0.86);
+          const aBlob = await canvasToBlob(cleanCanvas, 'image/jpeg', 0.9);
+          if (p === 1) {
+            beforePreviewBlob = bBlob;
+            afterPreviewBlob = aBlob;
+          }
+          previewPages.push({ label: `หน้า ${p}/${total}`, beforeBlob: bBlob, afterBlob: aBlob });
         }
         pageCanvases.push(cleanCanvas);
       }
@@ -1127,6 +1161,7 @@ export async function enhanceDocumentFile(
     const cleanCanvas = enhanceDocumentCanvas(rawCanvas, opts);
     beforePreviewBlob = await canvasToBlob(rawCanvas, 'image/jpeg', 0.88);
     afterPreviewBlob = await canvasToBlob(cleanCanvas, 'image/jpeg', 0.94);
+    previewPages.push({ label: 'หน้า 1/1', beforeBlob: beforePreviewBlob, afterBlob: afterPreviewBlob });
     pageCanvases.push(cleanCanvas);
   }
 
@@ -1167,8 +1202,10 @@ export async function enhanceDocumentFile(
       width: pageCanvases[0].width,
       height: pageCanvases[0].height,
       pageCount: pageCanvases.length,
+      detailLabel: `${pageCanvases.length} หน้า (ZIP PNG)`,
       beforePreviewBlob,
       afterPreviewBlob,
+      previewPages,
     };
   }
 
@@ -1202,8 +1239,10 @@ export async function enhanceDocumentFile(
     width: first.width,
     height: first.height,
     pageCount: pageCanvases.length,
+    detailLabel: `${pageCanvases.length} หน้า`,
     beforePreviewBlob,
     afterPreviewBlob,
+    previewPages,
   };
 }
 

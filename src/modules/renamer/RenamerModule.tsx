@@ -85,7 +85,7 @@ export const RenamerModule: React.FC = () => {
   const [sortBy, setSortBy] = useState('custom');
 
   const previewUrls = useMemo(() => {
-    const map = new Map<string, { url: string; kind: 'image' | 'video' | 'audio' | 'pdf' | 'text' }>();
+    const map = new Map<string, { url: string; kind: 'image' | 'video' | 'audio' | 'pdf' | 'text' | 'office' }>();
     for (const item of items) {
       const t = item.file.type;
       const n = item.file.name.toLowerCase();
@@ -97,12 +97,76 @@ export const RenamerModule: React.FC = () => {
         map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'audio' });
       } else if (t === 'application/pdf' || /\.pdf$/i.test(n)) {
         map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'pdf' });
+      } else if (/\.(pptx|docx|xlsx)$/i.test(n)) {
+        map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'office' });
       } else if (t.startsWith('text/') || t === 'application/json' || /\.(txt|md|json|csv|xml|log)$/i.test(n)) {
         map.set(item.id, { url: URL.createObjectURL(item.file), kind: 'text' });
       }
     }
     return map;
   }, [items]);
+
+  const [docThumbs, setDocThumbs] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    const createdBlobUrls: string[] = [];
+
+    (async () => {
+      for (const item of items) {
+        if (cancelled) return;
+        const meta = previewUrls.get(item.id);
+        if (!meta || (meta.kind !== 'office' && meta.kind !== 'pdf')) continue;
+        if (docThumbs[item.id]) continue;
+
+        try {
+          if (meta.kind === 'office') {
+            const { inspectOfficeFile } = await import('../../utils/officeDoc');
+            const info = await inspectOfficeFile(item.file);
+            if (!cancelled && info.thumbUrl) {
+              createdBlobUrls.push(info.thumbUrl);
+              setDocThumbs((prev) => ({ ...prev, [item.id]: info.thumbUrl! }));
+            }
+          } else if (meta.kind === 'pdf') {
+            const pdfjs = await import('pdfjs-dist');
+            pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+              'pdfjs-dist/build/pdf.worker.min.mjs',
+              import.meta.url
+            ).toString();
+            const buf = await item.file.arrayBuffer();
+            const pdf = await pdfjs.getDocument({ data: buf }).promise;
+            try {
+              const page = await pdf.getPage(1);
+              const vp = page.getViewport({ scale: 0.45 });
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(vp.width));
+              canvas.height = Math.max(1, Math.round(vp.height));
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                await page.render({ canvasContext: ctx, viewport: vp }).promise;
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+                if (!cancelled) {
+                  setDocThumbs((prev) => ({ ...prev, [item.id]: dataUrl }));
+                }
+              }
+            } finally {
+              void pdf.destroy();
+            }
+          }
+        } catch {
+          // Fallback to file icon
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      createdBlobUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items, previewUrls]);
 
   useEffect(() => {
     return () => {
@@ -115,12 +179,18 @@ export const RenamerModule: React.FC = () => {
       .map((p) => {
         const meta = previewUrls.get(p.id);
         if (!meta) return null;
-        return { id: p.id, url: meta.url, title: `${p.item.file.name} → ${p.finalName}`, kind: meta.kind };
+        return {
+          id: p.id,
+          url: meta.url,
+          title: `${p.item.file.name} → ${p.finalName}`,
+          kind: meta.kind,
+          file: meta.kind === 'office' ? p.item.file : undefined,
+        };
       })
-      .filter((x): x is { id: string; url: string; title: string; kind: 'image' | 'video' | 'audio' | 'pdf' | 'text' } => x !== null);
+      .filter((x): x is NonNullable<typeof x> => x !== null);
     const idx = playable.findIndex((x) => x.id === targetId);
     if (idx < 0) return;
-    const slides = playable.map(({ url, title, kind }) => ({ url, title, kind }));
+    const slides = playable.map(({ url, title, kind, file }) => ({ url, title, kind, file }));
     setLightbox({ ...slides[idx], items: slides, index: idx });
   };
   const [cfg, setCfg] = useState<RenameConfig>(() => {
@@ -621,6 +691,27 @@ export const RenamerModule: React.FC = () => {
                                   className="w-10 h-10 rounded-lg bg-amber-500/15 text-amber-400 hover:bg-amber-500/25 shrink-0 cursor-pointer flex items-center justify-center"
                                 >
                                   <Music size={15} />
+                                </button>
+                              );
+                            }
+                            if (meta?.kind === 'office' || meta?.kind === 'pdf') {
+                              const thumb = docThumbs[p.id];
+                              const extTag = p.item.file.name.split('.').pop()?.toUpperCase() || 'DOC';
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => openRenamerLightbox(p.id)}
+                                  title={`คลิกเพื่อเปิดดูพรีวิว ${extTag}`}
+                                  className="relative w-10 h-10 rounded-lg overflow-hidden bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-purple-400 shrink-0 cursor-pointer flex items-center justify-center"
+                                >
+                                  {thumb ? (
+                                    <img src={thumb} alt="" className="w-full h-full object-cover" />
+                                  ) : (
+                                    <FileIcon size={15} className="text-purple-400" />
+                                  )}
+                                  <span className="absolute bottom-0 inset-x-0 bg-black/75 text-[8px] font-bold text-center text-purple-200 leading-tight py-0.5">
+                                    {extTag}
+                                  </span>
                                 </button>
                               );
                             }

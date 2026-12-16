@@ -19,6 +19,8 @@ import {
   Zap,
   Eye,
   Package,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { saveAs } from 'file-saver';
 import { useApp } from '../../store/AppContext';
@@ -66,6 +68,7 @@ interface QueueItem {
   afterUrl?: string;
   beforeCompareUrl?: string;
   afterCompareUrl?: string;
+  previewPageUrls?: { label: string; beforeUrl: string; afterUrl: string }[];
   error?: string;
 }
 
@@ -109,6 +112,7 @@ export const UpscalerModule: React.FC = () => {
   const [category, setCategory] = useState<EnhancerCategory>('image');
   const [items, setItems] = useState<QueueItem[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [previewPageIdx, setPreviewPageIdx] = useState(0);
   const [processing, setProcessing] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const itemsRef = useRef<QueueItem[]>([]);
@@ -178,6 +182,10 @@ export const UpscalerModule: React.FC = () => {
     }
   }, [refreshCompanion]);
 
+  useEffect(() => {
+    setPreviewPageIdx(0);
+  }, [selectedId, category]);
+
   // Cleanup object URLs on unmount
   useEffect(() => {
     return () => {
@@ -190,6 +198,10 @@ export const UpscalerModule: React.FC = () => {
         if (it.afterCompareUrl && it.afterCompareUrl !== it.afterUrl) {
           URL.revokeObjectURL(it.afterCompareUrl);
         }
+        it.previewPageUrls?.forEach((p) => {
+          URL.revokeObjectURL(p.beforeUrl);
+          URL.revokeObjectURL(p.afterUrl);
+        });
       }
     };
   }, []);
@@ -394,6 +406,11 @@ export const UpscalerModule: React.FC = () => {
         const afterCompareUrl = result.afterPreviewBlob
           ? URL.createObjectURL(result.afterPreviewBlob)
           : afterUrl;
+        const previewPageUrls = result.previewPages?.map((p) => ({
+          label: p.label,
+          beforeUrl: URL.createObjectURL(p.beforeBlob),
+          afterUrl: URL.createObjectURL(p.afterBlob),
+        }));
 
         setItems((prev) =>
           prev.map((x) => {
@@ -405,6 +422,10 @@ export const UpscalerModule: React.FC = () => {
             if (x.afterCompareUrl && x.afterCompareUrl !== x.afterUrl) {
               URL.revokeObjectURL(x.afterCompareUrl);
             }
+            x.previewPageUrls?.forEach((p) => {
+              URL.revokeObjectURL(p.beforeUrl);
+              URL.revokeObjectURL(p.afterUrl);
+            });
             return {
               ...x,
               status: 'done',
@@ -414,9 +435,11 @@ export const UpscalerModule: React.FC = () => {
               afterUrl,
               beforeCompareUrl,
               afterCompareUrl,
+              previewPageUrls,
             };
           })
         );
+        setPreviewPageIdx(0);
         doneCount++;
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการประมวลผล';
@@ -497,34 +520,53 @@ export const UpscalerModule: React.FC = () => {
         kind: 'video',
       });
     } else if (item.category === 'document') {
-      const previewImgUrl = item.afterCompareUrl;
+      const isOfficeOut = /\.(pptx|docx|xlsx)$/i.test(item.result.filename);
       const isPdfOut = item.result.mimeType === 'application/pdf';
-      if (previewImgUrl && isPdfOut) {
-        // Slide 1: zoomable/pannable HD image with mouse wheel & drag; Slide 2: actual PDF viewer
-        setLightbox({
-          url: previewImgUrl,
-          title: `${item.result.filename} — ภาพคมชัด (ซูม/ลากด้วยเมาส์ได้)`,
-          kind: 'image',
-          index: 0,
-          items: [
-            {
-              url: previewImgUrl,
-              title: `${item.result.filename} — ภาพคมชัด (ซูม/ลากด้วยเมาส์ได้)`,
-              kind: 'image',
-            },
-            {
-              url: item.afterUrl,
-              title: `${item.result.filename} — เอกสาร PDF ฉบับเต็ม`,
-              kind: 'pdf',
-            },
-          ],
+      const pageSlides =
+        item.previewPageUrls && item.previewPageUrls.length > 0
+          ? item.previewPageUrls.map((p) => ({
+              url: p.afterUrl,
+              title: `${item.result!.filename} — ${p.label} (ซูม/ลากด้วยเมาส์ได้)`,
+              kind: 'image' as const,
+            }))
+          : item.afterCompareUrl
+          ? [
+              {
+                url: item.afterCompareUrl,
+                title: `${item.result.filename} — ภาพคมชัด (ซูม/ลากด้วยเมาส์ได้)`,
+                kind: 'image' as const,
+              },
+            ]
+          : [];
+
+      if (isOfficeOut) {
+        const outFile = new File([item.result.blob], item.result.filename, {
+          type: item.result.mimeType,
         });
-      } else if (previewImgUrl) {
-        setLightbox({
-          url: previewImgUrl,
-          title: `${item.result.filename} (${item.result.engineUsed})`,
-          kind: 'image',
-        });
+        const slides = [
+          {
+            url: item.afterUrl,
+            title: `${item.result.filename} — พรีวิวเอกสารทุกหน้า`,
+            kind: 'office' as const,
+            file: outFile,
+          },
+          ...pageSlides,
+        ];
+        setLightbox({ ...slides[0], items: slides, index: 0 });
+      } else if (isPdfOut && pageSlides.length > 0) {
+        const slides = [
+          ...pageSlides,
+          {
+            url: item.afterUrl,
+            title: `${item.result.filename} — เอกสาร PDF ฉบับเต็ม`,
+            kind: 'pdf' as const,
+          },
+        ];
+        const startIdx = Math.min(previewPageIdx, pageSlides.length - 1);
+        setLightbox({ ...slides[startIdx], items: slides, index: startIdx });
+      } else if (pageSlides.length > 0) {
+        const startIdx = Math.min(previewPageIdx, pageSlides.length - 1);
+        setLightbox({ ...pageSlides[startIdx], items: pageSlides, index: startIdx });
       } else if (isPdfOut) {
         setLightbox({
           url: item.afterUrl,
@@ -1361,12 +1403,47 @@ export const UpscalerModule: React.FC = () => {
               selectedItem.beforeCompareUrl &&
               selectedItem.afterCompareUrl ? (
                 <div className="space-y-3">
+                  {selectedItem.previewPageUrls && selectedItem.previewPageUrls.length > 1 && (
+                    <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs">
+                      <button
+                        type="button"
+                        disabled={previewPageIdx <= 0}
+                        onClick={() => setPreviewPageIdx((i) => Math.max(0, i - 1))}
+                        className="studio-btn !py-1 !px-2 text-xs disabled:opacity-40"
+                      >
+                        <ChevronLeft size={14} /> ก่อนหน้า
+                      </button>
+                      <span className="font-mono-code text-[var(--text-secondary)]">
+                        {selectedItem.previewPageUrls[previewPageIdx]?.label || `หน้า ${previewPageIdx + 1}`}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={previewPageIdx >= selectedItem.previewPageUrls.length - 1}
+                        onClick={() =>
+                          setPreviewPageIdx((i) =>
+                            Math.min((selectedItem.previewPageUrls?.length || 1) - 1, i + 1)
+                          )
+                        }
+                        className="studio-btn !py-1 !px-2 text-xs disabled:opacity-40"
+                      >
+                        ถัดไป <ChevronRight size={14} />
+                      </button>
+                    </div>
+                  )}
                   <SplitCompare
-                    beforeUrl={selectedItem.beforeCompareUrl}
-                    afterUrl={selectedItem.afterCompareUrl}
+                    beforeUrl={
+                      selectedItem.previewPageUrls?.[previewPageIdx]?.beforeUrl ||
+                      selectedItem.beforeCompareUrl
+                    }
+                    afterUrl={
+                      selectedItem.previewPageUrls?.[previewPageIdx]?.afterUrl ||
+                      selectedItem.afterCompareUrl
+                    }
                     beforeLabel={
                       selectedItem.result?.origWidth
                         ? `ต้นฉบับ (${selectedItem.result.origWidth}×${selectedItem.result.origHeight})`
+                        : selectedItem.previewPageUrls?.[previewPageIdx]
+                        ? `ต้นฉบับ • ${selectedItem.previewPageUrls[previewPageIdx].label}`
                         : 'ต้นฉบับ (Before)'
                     }
                     afterLabel={
@@ -1394,10 +1471,11 @@ export const UpscalerModule: React.FC = () => {
                     </div>
                     <div className="studio-elevated p-2.5 rounded-xl">
                       <div className="text-[10px] text-[var(--text-muted)]">รายละเอียด</div>
-                      <div className="font-mono-code mt-0.5">
-                        {selectedItem.result?.pageCount
-                          ? `${selectedItem.result.pageCount} หน้า`
-                          : `${selectedItem.result?.width || '-'}×${selectedItem.result?.height || '-'}`}
+                      <div className="font-mono-code mt-0.5 truncate" title={selectedItem.result?.detailLabel}>
+                        {selectedItem.result?.detailLabel ||
+                          (selectedItem.result?.pageCount
+                            ? `${selectedItem.result.pageCount} หน้า`
+                            : `${selectedItem.result?.width || '-'}×${selectedItem.result?.height || '-'}`)}
                       </div>
                     </div>
                   </div>
