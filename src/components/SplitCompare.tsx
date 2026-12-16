@@ -1,5 +1,5 @@
-import React, { useRef, useState } from 'react';
-import { MoveHorizontal, ZoomIn } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { MoveHorizontal, RotateCcw, ZoomIn } from 'lucide-react';
 
 interface SplitCompareProps {
   beforeUrl: string;
@@ -23,7 +23,10 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [internalPos, setInternalPos] = useState(50);
-  const [zoom, setZoom] = useState<1 | 2 | 3>(1);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const dragModeRef = useRef<'divider' | 'pan' | null>(null);
+  const panStartRef = useRef({ x: 0, y: 0, origX: 0, origY: 0 });
 
   const pos = controlledPos !== undefined ? controlledPos : internalPos;
 
@@ -41,17 +44,72 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
     setPos(pct);
   };
 
+  const clampZoom = (z: number) => Math.max(1, Math.min(5, Math.round(z * 100) / 100));
+
+  const setZoomSafe = (nextZoom: number) => {
+    const z = clampZoom(nextZoom);
+    setZoom(z);
+    if (z <= 1) setPan({ x: 0, y: 0 });
+  };
+
+  // Non-passive wheel listener so mouse wheel zooms the compare canvas smoothly without scrolling the page
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 0.25 : -0.25;
+      setZoom((prev) => {
+        const next = clampZoom(prev + delta);
+        if (next <= 1) setPan({ x: 0, y: 0 });
+        return next;
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  const imgTransform = `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`;
+
   return (
     <div
       ref={containerRef}
       style={{ touchAction: 'none' }}
       className={`relative w-full ${heightClass} rounded-xl overflow-hidden select-none bg-checkerboard border border-[var(--border-subtle)] cursor-ew-resize`}
+      onContextMenu={(e) => {
+        if (zoom > 1) e.preventDefault();
+      }}
+      onDoubleClick={() => {
+        if (zoom > 1) {
+          setZoom(1);
+          setPan({ x: 0, y: 0 });
+        } else {
+          setZoom(2);
+        }
+      }}
       onPointerDown={(e) => {
         (e.currentTarget as HTMLDivElement).setPointerCapture(e.pointerId);
-        updatePos(e.clientX);
+        // Right-click or Shift+drag or middle-click pans when zoomed in; normal left-drag slides Before/After divider
+        if (zoom > 1 && (e.button === 2 || e.button === 1 || e.shiftKey)) {
+          dragModeRef.current = 'pan';
+          panStartRef.current = { x: e.clientX, y: e.clientY, origX: pan.x, origY: pan.y };
+        } else {
+          dragModeRef.current = 'divider';
+          updatePos(e.clientX);
+        }
       }}
       onPointerMove={(e) => {
-        if (e.buttons === 1) updatePos(e.clientX);
+        if (dragModeRef.current === 'pan') {
+          setPan({
+            x: panStartRef.current.origX + (e.clientX - panStartRef.current.x),
+            y: panStartRef.current.origY + (e.clientY - panStartRef.current.y),
+          });
+        } else if (dragModeRef.current === 'divider' && e.buttons === 1) {
+          updatePos(e.clientX);
+        }
+      }}
+      onPointerUp={() => {
+        dragModeRef.current = null;
       }}
     >
       {/* After image (full) */}
@@ -60,9 +118,9 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
         alt="After"
         draggable={false}
         style={{
-          transform: `scale(${zoom})`,
+          transform: imgTransform,
           transformOrigin: 'center center',
-          transition: 'transform 200ms ease',
+          transition: dragModeRef.current === 'pan' ? 'none' : 'transform 160ms ease',
         }}
         className="absolute inset-0 w-full h-full object-contain pointer-events-none"
       />
@@ -76,9 +134,9 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
           alt="Before"
           draggable={false}
           style={{
-            transform: `scale(${zoom})`,
+            transform: imgTransform,
             transformOrigin: 'center center',
-            transition: 'transform 200ms ease',
+            transition: dragModeRef.current === 'pan' ? 'none' : 'transform 160ms ease',
           }}
           className="w-full h-full object-contain"
         />
@@ -102,20 +160,31 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
         {afterLabel}
       </span>
 
-      {/* Quick inline zoom controls (1x / 2x / 3x) */}
+      {/* Hint when zoomed */}
+      {zoom > 1 && (
+        <span className="hidden sm:inline-block absolute bottom-3 left-3 px-2 py-1 rounded-md text-[10px] bg-black/70 text-zinc-300 backdrop-blur-sm pointer-events-none">
+          ลูกกลิ้งซูม • คลิกขวา/Shift+ลาก เพื่อเลื่อนภาพ • ดับเบิลคลิกรีเซ็ต
+        </span>
+      )}
+
+      {/* Quick inline zoom controls (wheel + 1x / 2x / 3x + reset) */}
       <div
         className="absolute bottom-3 right-3 flex items-center gap-1 bg-black/75 backdrop-blur-sm rounded-lg p-1 border border-white/15"
         onPointerDown={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
       >
         <ZoomIn size={12} className="text-zinc-400 ml-1" />
+        <span className="text-[10px] font-mono-code text-cyan-300 px-1">
+          {Math.round(zoom * 100)}%
+        </span>
         {([1, 2, 3] as const).map((z) => (
           <button
             key={z}
             type="button"
-            onClick={() => setZoom(z)}
+            onClick={() => setZoomSafe(z)}
             className={`px-1.5 py-0.5 rounded text-[10px] font-mono-code font-semibold transition cursor-pointer ${
-              zoom === z
+              Math.abs(zoom - z) < 0.05
                 ? 'bg-cyan-500 text-black'
                 : 'text-zinc-300 hover:text-white hover:bg-white/10'
             }`}
@@ -123,6 +192,16 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
             {z}x
           </button>
         ))}
+        {zoom > 1 && (
+          <button
+            type="button"
+            onClick={() => setZoomSafe(1)}
+            title="รีเซ็ตซูมและตำแหน่ง"
+            className="p-0.5 rounded text-zinc-300 hover:text-white hover:bg-white/10 cursor-pointer"
+          >
+            <RotateCcw size={11} />
+          </button>
+        )}
       </div>
     </div>
   );
