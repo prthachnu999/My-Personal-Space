@@ -1,4 +1,4 @@
-export type EnhancerCategory = 'image' | 'video' | 'audio' | 'document' | 'gif';
+export type EnhancerCategory = 'image' | 'video' | 'audio' | 'document' | 'office' | 'gif';
 export type EnginePreference = 'auto' | 'web' | 'companion';
 
 export interface CompanionCapabilities {
@@ -103,7 +103,8 @@ export function detectEnhancerCategory(file: File): EnhancerCategory {
   const t = (file.type || '').toLowerCase();
   const n = file.name.toLowerCase();
   if (t === 'image/gif' || GIF_EXT_RE.test(n)) return 'gif';
-  if (t === 'application/pdf' || PDF_EXT_RE.test(n) || OFFICE_EXT_RE.test(n)) return 'document';
+  if (OFFICE_EXT_RE.test(n)) return 'office';
+  if (t === 'application/pdf' || PDF_EXT_RE.test(n)) return 'document';
   if (t.startsWith('video/') || VIDEO_EXT_RE.test(n)) return 'video';
   if (t.startsWith('audio/') || AUDIO_EXT_RE.test(n)) return 'audio';
   if (t.startsWith('image/') || IMAGE_EXT_RE.test(n)) return 'image';

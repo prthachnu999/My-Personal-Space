@@ -6,6 +6,7 @@ import {
   Film,
   Music,
   FileText,
+  Presentation,
   Clapperboard,
   Play,
   Square,
@@ -74,6 +75,7 @@ const CATEGORY_TABS: SlidingTabOption<EnhancerCategory>[] = [
   { id: 'video', label: 'วิดีโอ HD', icon: <Film size={14} />, accent: '#06b6d4' },
   { id: 'audio', label: 'เสียง Studio', icon: <Music size={14} />, accent: '#f59e0b' },
   { id: 'document', label: 'เอกสาร PDF HD', icon: <FileText size={14} />, accent: '#a855f7' },
+  { id: 'office', label: 'Office HD', icon: <Presentation size={14} />, accent: '#f97316' },
   { id: 'gif', label: 'GIF HD', icon: <Clapperboard size={14} />, accent: '#ec4899' },
 ];
 
@@ -356,7 +358,7 @@ export const UpscalerModule: React.FC = () => {
       };
       return enhanceAudioFile(item.file, opts, signal, onProgress);
     }
-    if (item.category === 'document') {
+    if (item.category === 'document' || item.category === 'office') {
       const opts: DocumentEnhanceOptions = {
         mode: docMode,
         dpiScale: docDpi,
@@ -496,6 +498,7 @@ export const UpscalerModule: React.FC = () => {
       video: 0,
       audio: 0,
       document: 0,
+      office: 0,
       gif: 0,
     };
     for (const it of items) counts[it.category]++;
@@ -609,7 +612,7 @@ export const UpscalerModule: React.FC = () => {
         title: `${item.result.filename} (${item.result.engineUsed})`,
         kind: 'video',
       });
-    } else if (item.category === 'document') {
+    } else if (item.category === 'document' || item.category === 'office') {
       const isOfficeOut = /\.(pptx|docx|xlsx)$/i.test(item.result.filename);
       const isPdfOut = item.result.mimeType === 'application/pdf';
       const pageSlides =
@@ -1087,128 +1090,127 @@ export const UpscalerModule: React.FC = () => {
               </div>
             )}
 
-            {/* DOCUMENT CONTROLS */}
+            {/* DOCUMENT (PDF / SCAN) CONTROLS */}
             {category === 'document' && (
               <div className="space-y-3.5 text-xs">
-                {selectedItem && /\.(pptx|docx|xlsx)$/i.test(selectedItem.file.name) ? (
-                  <>
-                    <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/30 text-[11px] text-purple-200 leading-relaxed">
-                      <strong>โหมด Office Media HD:</strong> คงตัวหนังสือและ Layout เดิมครบทุกหน้า แล้วอัปความคมชัดรูปภาพทั้งหมดที่ฝังอยู่ในไฟล์ ส่งออกเป็นไฟล์{' '}
-                      <span className="font-mono-code font-bold uppercase">
-                        .{selectedItem.file.name.split('.').pop()}
-                      </span>{' '}
-                      เวอร์ชัน HD เดิม
-                    </div>
-                    <div>
-                      <div className="flex justify-between mb-1">
-                        <span className="text-[var(--text-secondary)]">ความคมรูปภาพในสไลด์/เอกสาร</span>
-                        <span className="font-mono-code text-purple-400">{docSharpen}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={docSharpen}
-                        onChange={(e) => setDocSharpen(Number(e.target.value))}
-                        className="w-full accent-purple-400"
-                      />
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div>
-                      <label className="block text-[var(--text-secondary)] mb-1.5">โหมดเอกสารสแกน</label>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(
-                          [
-                            ['clean-color', 'ขาวสะอาด เก็บสี'],
-                            ['crisp-bw', 'ขาวดำคมกริบ'],
-                            ['photo-doc', 'โทนธรรมชาติ'],
-                          ] as [DocumentEnhanceMode, string][]
-                        ).map(([m, label]) => (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => setDocMode(m)}
-                            className={`py-2 rounded-lg border font-medium transition cursor-pointer ${
-                              docMode === m
-                                ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
-                                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                            }`}
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                <div>
+                  <label className="block text-[var(--text-secondary)] mb-1.5">โหมดเอกสารสแกน</label>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        ['clean-color', 'ขาวสะอาด เก็บสี'],
+                        ['crisp-bw', 'ขาวดำคมกริบ'],
+                        ['photo-doc', 'โทนธรรมชาติ'],
+                      ] as [DocumentEnhanceMode, string][]
+                    ).map(([m, label]) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setDocMode(m)}
+                        className={`py-2 rounded-lg border font-medium transition cursor-pointer ${
+                          docMode === m
+                            ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
+                            : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[var(--text-secondary)] mb-1.5">ความละเอียดเรนเดอร์</label>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          {([2, 3] as const).map((s) => (
-                            <button
-                              key={s}
-                              type="button"
-                              onClick={() => setDocDpi(s)}
-                              className={`py-1.5 rounded-lg border font-mono-code font-semibold transition cursor-pointer ${
-                                docDpi === s
-                                  ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
-                                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              {s === 2 ? '2x HD' : '3x Ultra'}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-[var(--text-secondary)] mb-1.5">ไฟล์ส่งออก</label>
-                        <div className="grid grid-cols-2 gap-1.5">
-                          {(['pdf', 'png'] as const).map((f) => (
-                            <button
-                              key={f}
-                              type="button"
-                              onClick={() => setDocFormat(f)}
-                              className={`py-1.5 rounded-lg border font-mono-code uppercase font-semibold transition cursor-pointer ${
-                                docFormat === f
-                                  ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
-                                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                              }`}
-                            >
-                              {f}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block text-[var(--text-secondary)] mb-1.5">ความละเอียดเรนเดอร์</label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {([2, 3] as const).map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => setDocDpi(s)}
+                          className={`py-1.5 rounded-lg border font-mono-code font-semibold transition cursor-pointer ${
+                            docDpi === s
+                              ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
+                              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {s === 2 ? '2x HD' : '3x Ultra'}
+                        </button>
+                      ))}
                     </div>
-
-                    <div>
-                      <div className="flex justify-between mb-1">
-                        <span className="text-[var(--text-secondary)]">ความคมตัวหนังสือ</span>
-                        <span className="font-mono-code text-purple-400">{docSharpen}%</span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        value={docSharpen}
-                        onChange={(e) => setDocSharpen(Number(e.target.value))}
-                        className="w-full accent-purple-400"
-                      />
+                  </div>
+                  <div>
+                    <label className="block text-[var(--text-secondary)] mb-1.5">ไฟล์ส่งออก</label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(['pdf', 'png'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setDocFormat(f)}
+                          className={`py-1.5 rounded-lg border font-mono-code uppercase font-semibold transition cursor-pointer ${
+                            docFormat === f
+                              ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
+                              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          {f}
+                        </button>
+                      ))}
                     </div>
+                  </div>
+                </div>
 
-                    <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={docRemoveShadows}
-                        onChange={(e) => setDocRemoveShadows(e.target.checked)}
-                        className="accent-purple-400"
-                      />
-                      <span>ล้างเงามืด / แสงไม่สม่ำเสมอบนกระดาษ (Remove Shadows)</span>
-                    </label>
-                  </>
-                )}
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-[var(--text-secondary)]">ความคมตัวหนังสือ</span>
+                    <span className="font-mono-code text-purple-400">{docSharpen}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={docSharpen}
+                    onChange={(e) => setDocSharpen(Number(e.target.value))}
+                    className="w-full accent-purple-400"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={docRemoveShadows}
+                    onChange={(e) => setDocRemoveShadows(e.target.checked)}
+                    className="accent-purple-400"
+                  />
+                  <span>ล้างเงามืด / แสงไม่สม่ำเสมอบนกระดาษ (Remove Shadows)</span>
+                </label>
+              </div>
+            )}
+
+            {/* OFFICE (.PPTX / .DOCX / .XLSX) CONTROLS */}
+            {category === 'office' && (
+              <div className="space-y-3.5 text-xs">
+                <div className="p-3 rounded-xl bg-orange-500/10 border border-orange-500/30 text-[11px] text-orange-200 leading-relaxed">
+                  <strong>โหมด Office Media HD:</strong> คงตัวหนังสือและ Layout เดิมครบทุกหน้า แล้วอัปความคมชัดรูปภาพทั้งหมดที่ฝังอยู่ในไฟล์ ส่งออกเป็นไฟล์{' '}
+                  <span className="font-mono-code font-bold uppercase">
+                    .{selectedItem?.file.name.split('.').pop() || 'pptx'}
+                  </span>{' '}
+                  เวอร์ชัน HD เดิม
+                </div>
+                <div>
+                  <div className="flex justify-between mb-1">
+                    <span className="text-[var(--text-secondary)]">ความคมรูปภาพในสไลด์/เอกสาร</span>
+                    <span className="font-mono-code text-orange-400">{docSharpen}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={docSharpen}
+                    onChange={(e) => setDocSharpen(Number(e.target.value))}
+                    className="w-full accent-orange-400"
+                  />
+                </div>
               </div>
             )}
 
@@ -1490,7 +1492,9 @@ export const UpscalerModule: React.FC = () => {
                   &ldquo;เริ่มอัปคุณภาพ&rdquo; ได้เลย
                 </p>
               </div>
-            ) : selectedItem.category === 'image' || selectedItem.category === 'document' ? (
+            ) : selectedItem.category === 'image' ||
+              selectedItem.category === 'document' ||
+              selectedItem.category === 'office' ? (
               selectedItem.status === 'done' &&
               selectedItem.beforeCompareUrl &&
               selectedItem.afterCompareUrl ? (
