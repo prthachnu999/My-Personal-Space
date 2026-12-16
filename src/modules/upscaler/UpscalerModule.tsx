@@ -94,6 +94,7 @@ export const UpscalerModule: React.FC = () => {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [previewPageIdx, setPreviewPageIdx] = useState(0);
   const [processing, setProcessing] = useState(false);
+  const [docCovers, setDocCovers] = useState<Record<string, string>>({});
   const abortRef = useRef<AbortController | null>(null);
   const itemsRef = useRef<QueueItem[]>([]);
   itemsRef.current = items;
@@ -137,6 +138,68 @@ export const UpscalerModule: React.FC = () => {
   useEffect(() => {
     setPreviewPageIdx(0);
   }, [selectedId, category]);
+
+  // Auto-generate instant first-page cover preview for uploaded PDF & Office files before processing
+  useEffect(() => {
+    let cancelled = false;
+    const createdBlobUrls: string[] = [];
+
+    (async () => {
+      for (const it of items) {
+        if (cancelled) return;
+        if (docCovers[it.id]) continue;
+        const isPdf = it.file.type === 'application/pdf' || /\.pdf$/i.test(it.file.name);
+        const isOffice = /\.(pptx|docx|xlsx)$/i.test(it.file.name);
+        if (!isPdf && !isOffice) continue;
+
+        try {
+          if (isOffice) {
+            const { inspectOfficeFile } = await import('../../utils/officeDoc');
+            const info = await inspectOfficeFile(it.file);
+            if (!cancelled && info.thumbUrl) {
+              createdBlobUrls.push(info.thumbUrl);
+              setDocCovers((prev) => ({ ...prev, [it.id]: info.thumbUrl! }));
+            }
+          } else if (isPdf) {
+            const pdfjs = await import('pdfjs-dist');
+            pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+              'pdfjs-dist/build/pdf.worker.min.mjs',
+              import.meta.url
+            ).toString();
+            const buf = await it.file.arrayBuffer();
+            const pdf = await pdfjs.getDocument({ data: buf }).promise;
+            try {
+              const page = await pdf.getPage(1);
+              const vp = page.getViewport({ scale: 1.2 });
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(vp.width));
+              canvas.height = Math.max(1, Math.round(vp.height));
+              const ctx = canvas.getContext('2d');
+              if (ctx) {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                await page.render({ canvasContext: ctx, viewport: vp }).promise;
+                const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+                if (!cancelled) {
+                  setDocCovers((prev) => ({ ...prev, [it.id]: dataUrl }));
+                }
+              }
+            } finally {
+              void pdf.destroy();
+            }
+          }
+        } catch {
+          // Keep fallback file icon
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      createdBlobUrls.forEach((u) => URL.revokeObjectURL(u));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [items]);
 
   // Cleanup object URLs on unmount
   useEffect(() => {
@@ -217,6 +280,10 @@ export const UpscalerModule: React.FC = () => {
         if (target.afterCompareUrl && target.afterCompareUrl !== target.afterUrl) {
           URL.revokeObjectURL(target.afterCompareUrl);
         }
+        target.previewPageUrls?.forEach((p) => {
+          URL.revokeObjectURL(p.beforeUrl);
+          URL.revokeObjectURL(p.afterUrl);
+        });
       }
       const next = prev.filter((x) => x.id !== id);
       if (selectedId === id) setSelectedId(next[0]?.id || null);
@@ -235,9 +302,14 @@ export const UpscalerModule: React.FC = () => {
       if (it.afterCompareUrl && it.afterCompareUrl !== it.afterUrl) {
         URL.revokeObjectURL(it.afterCompareUrl);
       }
+      it.previewPageUrls?.forEach((p) => {
+        URL.revokeObjectURL(p.beforeUrl);
+        URL.revokeObjectURL(p.afterUrl);
+      });
     }
     setItems([]);
     setSelectedId(null);
+    setDocCovers({});
   };
 
   const runItem = async (item: QueueItem, signal: AbortSignal): Promise<EnhanceResult> => {
@@ -308,12 +380,10 @@ export const UpscalerModule: React.FC = () => {
   };
 
   const handleProcess = async (targetIds?: string[]) => {
-    const queue = targetIds
-      ? items.filter((it) => targetIds.includes(it.id))
-      : items.filter((it) => it.category === category);
+    const queue = targetIds ? items.filter((it) => targetIds.includes(it.id)) : items;
 
     if (!queue.length) {
-      notify('ยังไม่มีไฟล์ในหมวดนี้สำหรับอัปคุณภาพ', 'warning');
+      notify('ยังไม่มีไฟล์ในคิวสำหรับอัปคุณภาพ', 'warning');
       return;
     }
 
@@ -322,7 +392,7 @@ export const UpscalerModule: React.FC = () => {
     setProcessing(true);
 
     const taskId = startTask(
-      `อัปคุณภาพ ${queue.length} ไฟล์ (${CATEGORY_TABS.find((t) => t.id === category)?.label || 'HD'})`,
+      `อัปคุณภาพ ${queue.length} ไฟล์ (Quality Studio)`,
       'upscaler',
       'กำลังเริ่มต้น...',
       () => ctrl.abort()
@@ -335,6 +405,7 @@ export const UpscalerModule: React.FC = () => {
       const item = queue[i];
       if (ctrl.signal.aborted) break;
 
+      setCategory(item.category);
       setSelectedId(item.id);
       setItems((prev) =>
         prev.map((x) =>
@@ -1019,97 +1090,125 @@ export const UpscalerModule: React.FC = () => {
             {/* DOCUMENT CONTROLS */}
             {category === 'document' && (
               <div className="space-y-3.5 text-xs">
-                <div>
-                  <label className="block text-[var(--text-secondary)] mb-1.5">โหมดเอกสารสแกน</label>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(
-                      [
-                        ['clean-color', 'ขาวสะอาด เก็บสี'],
-                        ['crisp-bw', 'ขาวดำคมกริบ'],
-                        ['photo-doc', 'โทนธรรมชาติ'],
-                      ] as [DocumentEnhanceMode, string][]
-                    ).map(([m, label]) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setDocMode(m)}
-                        className={`py-2 rounded-lg border font-medium transition cursor-pointer ${
-                          docMode === m
-                            ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
-                            : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                        }`}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block text-[var(--text-secondary)] mb-1.5">ความละเอียดเรนเดอร์</label>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {([2, 3] as const).map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          onClick={() => setDocDpi(s)}
-                          className={`py-1.5 rounded-lg border font-mono-code font-semibold transition cursor-pointer ${
-                            docDpi === s
-                              ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
-                              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          {s === 2 ? '2x HD' : '3x Ultra'}
-                        </button>
-                      ))}
+                {selectedItem && /\.(pptx|docx|xlsx)$/i.test(selectedItem.file.name) ? (
+                  <>
+                    <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/30 text-[11px] text-purple-200 leading-relaxed">
+                      <strong>โหมด Office Media HD:</strong> คงตัวหนังสือและ Layout เดิมครบทุกหน้า แล้วอัปความคมชัดรูปภาพทั้งหมดที่ฝังอยู่ในไฟล์ ส่งออกเป็นไฟล์{' '}
+                      <span className="font-mono-code font-bold uppercase">
+                        .{selectedItem.file.name.split('.').pop()}
+                      </span>{' '}
+                      เวอร์ชัน HD เดิม
                     </div>
-                  </div>
-                  <div>
-                    <label className="block text-[var(--text-secondary)] mb-1.5">ไฟล์ส่งออก</label>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {(['pdf', 'png'] as const).map((f) => (
-                        <button
-                          key={f}
-                          type="button"
-                          onClick={() => setDocFormat(f)}
-                          className={`py-1.5 rounded-lg border font-mono-code uppercase font-semibold transition cursor-pointer ${
-                            docFormat === f
-                              ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
-                              : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
-                          }`}
-                        >
-                          {f}
-                        </button>
-                      ))}
+                    <div>
+                      <div className="flex justify-between mb-1">
+                        <span className="text-[var(--text-secondary)]">ความคมรูปภาพในสไลด์/เอกสาร</span>
+                        <span className="font-mono-code text-purple-400">{docSharpen}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={docSharpen}
+                        onChange={(e) => setDocSharpen(Number(e.target.value))}
+                        className="w-full accent-purple-400"
+                      />
                     </div>
-                  </div>
-                </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-[var(--text-secondary)] mb-1.5">โหมดเอกสารสแกน</label>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            ['clean-color', 'ขาวสะอาด เก็บสี'],
+                            ['crisp-bw', 'ขาวดำคมกริบ'],
+                            ['photo-doc', 'โทนธรรมชาติ'],
+                          ] as [DocumentEnhanceMode, string][]
+                        ).map(([m, label]) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setDocMode(m)}
+                            className={`py-2 rounded-lg border font-medium transition cursor-pointer ${
+                              docMode === m
+                                ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
+                                : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
 
-                <div>
-                  <div className="flex justify-between mb-1">
-                    <span className="text-[var(--text-secondary)]">ความคมตัวหนังสือ</span>
-                    <span className="font-mono-code text-purple-400">{docSharpen}%</span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={docSharpen}
-                    onChange={(e) => setDocSharpen(Number(e.target.value))}
-                    className="w-full accent-purple-400"
-                  />
-                </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1.5">ความละเอียดเรนเดอร์</label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {([2, 3] as const).map((s) => (
+                            <button
+                              key={s}
+                              type="button"
+                              onClick={() => setDocDpi(s)}
+                              className={`py-1.5 rounded-lg border font-mono-code font-semibold transition cursor-pointer ${
+                                docDpi === s
+                                  ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
+                                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              {s === 2 ? '2x HD' : '3x Ultra'}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-[var(--text-secondary)] mb-1.5">ไฟล์ส่งออก</label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(['pdf', 'png'] as const).map((f) => (
+                            <button
+                              key={f}
+                              type="button"
+                              onClick={() => setDocFormat(f)}
+                              className={`py-1.5 rounded-lg border font-mono-code uppercase font-semibold transition cursor-pointer ${
+                                docFormat === f
+                                  ? 'bg-purple-500/20 border-purple-500/60 text-purple-300'
+                                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                              }`}
+                            >
+                              {f}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
 
-                <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={docRemoveShadows}
-                    onChange={(e) => setDocRemoveShadows(e.target.checked)}
-                    className="accent-purple-400"
-                  />
-                  <span>ล้างเงามืด / แสงไม่สม่ำเสมอบนกระดาษ (Remove Shadows)</span>
-                </label>
+                    <div>
+                      <div className="flex justify-between mb-1">
+                        <span className="text-[var(--text-secondary)]">ความคมตัวหนังสือ</span>
+                        <span className="font-mono-code text-purple-400">{docSharpen}%</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        value={docSharpen}
+                        onChange={(e) => setDocSharpen(Number(e.target.value))}
+                        className="w-full accent-purple-400"
+                      />
+                    </div>
+
+                    <label className="flex items-center gap-2 p-2.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={docRemoveShadows}
+                        onChange={(e) => setDocRemoveShadows(e.target.checked)}
+                        className="accent-purple-400"
+                      />
+                      <span>ล้างเงามืด / แสงไม่สม่ำเสมอบนกระดาษ (Remove Shadows)</span>
+                    </label>
+                  </>
+                )}
               </div>
             )}
 
@@ -1209,12 +1308,14 @@ export const UpscalerModule: React.FC = () => {
               {!processing ? (
                 <button
                   type="button"
-                  disabled={categoryItems.length === 0}
+                  disabled={items.length === 0}
                   onClick={() => void handleProcess()}
                   className="studio-btn studio-btn-primary flex-1 justify-center !py-2.5 text-xs font-semibold disabled:opacity-40"
                 >
                   <Zap size={15} />
-                  เริ่มอัปคุณภาพทั้งหมด ({categoryItems.length} ไฟล์)
+                  {activeCategoryTabs.length > 1
+                    ? `เริ่มอัปคุณภาพทั้งหมดทุกหมวด (${items.length} ไฟล์)`
+                    : `เริ่มอัปคุณภาพทั้งหมด (${items.length} ไฟล์)`}
                 </button>
               ) : (
                 <button
@@ -1475,15 +1576,28 @@ export const UpscalerModule: React.FC = () => {
                 <div className="flex-1 min-h-[380px] rounded-xl bg-checkerboard border border-[var(--border-subtle)] flex items-center justify-center overflow-hidden relative p-3">
                   {selectedItem.file.type === 'application/pdf' ||
                   /\.(pdf|pptx|docx|xlsx)$/i.test(selectedItem.file.name) ? (
-                    <div className="text-center text-xs text-[var(--text-secondary)] space-y-2">
-                      <FileText size={42} className="mx-auto text-purple-400" />
-                      <div className="font-medium">{selectedItem.file.name}</div>
-                      <div className="text-[var(--text-muted)]">
-                        {/\.(pptx|docx|xlsx)$/i.test(selectedItem.file.name)
-                          ? 'ไฟล์ Office — กด "เริ่มอัปคุณภาพ" เพื่ออัปความคมชัดรูปภาพภายในเอกสาร (หรือแปลงเป็น PDF HD เมื่อเปิด Companion)'
-                          : 'กด "เริ่มอัปคุณภาพ" เพื่อเรนเดอร์และเทียบหน้าเอกสารก่อน–หลัง'}
+                    docCovers[selectedItem.id] ? (
+                      <div className="flex flex-col items-center gap-2 max-w-full">
+                        <img
+                          src={docCovers[selectedItem.id]}
+                          alt={selectedItem.file.name}
+                          className="max-h-[360px] max-w-full object-contain rounded-lg shadow-lg border border-white/10"
+                        />
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          ตัวอย่างปกหน้าแรก • กด &ldquo;เริ่มอัปคุณภาพ&rdquo; เพื่อเทียบก่อน–หลัง
+                        </div>
                       </div>
-                    </div>
+                    ) : (
+                      <div className="text-center text-xs text-[var(--text-secondary)] space-y-2">
+                        <FileText size={42} className="mx-auto text-purple-400" />
+                        <div className="font-medium">{selectedItem.file.name}</div>
+                        <div className="text-[var(--text-muted)]">
+                          {/\.(pptx|docx|xlsx)$/i.test(selectedItem.file.name)
+                            ? 'ไฟล์ Office — กด "เริ่มอัปคุณภาพ" เพื่ออัปความคมชัดรูปภาพภายในเอกสาร'
+                            : 'กำลังโหลดตัวอย่างหน้าแรก... หรือกด "เริ่มอัปคุณภาพ" ได้เลย'}
+                        </div>
+                      </div>
+                    )
                   ) : (
                     <img
                       src={selectedItem.beforeUrl}

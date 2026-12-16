@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { MoveHorizontal } from 'lucide-react';
+import { MoveHorizontal, ZoomIn } from 'lucide-react';
 
 interface SplitCompareProps {
   beforeUrl: string;
@@ -23,6 +23,7 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement>(null);
   const [internalPos, setInternalPos] = useState(50);
+  const [zoom, setZoom] = useState<1 | 2 | 3>(1);
 
   const pos = controlledPos !== undefined ? controlledPos : internalPos;
 
@@ -58,6 +59,11 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
         src={afterUrl}
         alt="After"
         draggable={false}
+        style={{
+          transform: `scale(${zoom})`,
+          transformOrigin: 'center center',
+          transition: 'transform 200ms ease',
+        }}
         className="absolute inset-0 w-full h-full object-contain pointer-events-none"
       />
       {/* Before image (clipped) */}
@@ -69,6 +75,11 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
           src={beforeUrl}
           alt="Before"
           draggable={false}
+          style={{
+            transform: `scale(${zoom})`,
+            transformOrigin: 'center center',
+            transition: 'transform 200ms ease',
+          }}
           className="w-full h-full object-contain"
         />
       </div>
@@ -84,12 +95,35 @@ export const SplitCompare: React.FC<SplitCompareProps> = ({
       </div>
 
       {/* Labels */}
-      <span className="absolute top-3 left-3 px-2.5 py-1 rounded-md text-xs font-medium bg-black/75 text-white backdrop-blur-sm">
+      <span className="absolute top-3 left-3 px-2.5 py-1 rounded-md text-xs font-medium bg-black/75 text-white backdrop-blur-sm pointer-events-none">
         {beforeLabel}
       </span>
-      <span className="absolute top-3 right-3 px-2.5 py-1 rounded-md text-xs font-medium bg-black/75 text-cyan-300 backdrop-blur-sm">
+      <span className="absolute top-3 right-3 px-2.5 py-1 rounded-md text-xs font-medium bg-black/75 text-cyan-300 backdrop-blur-sm pointer-events-none">
         {afterLabel}
       </span>
+
+      {/* Quick inline zoom controls (1x / 2x / 3x) */}
+      <div
+        className="absolute bottom-3 right-3 flex items-center gap-1 bg-black/75 backdrop-blur-sm rounded-lg p-1 border border-white/15"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <ZoomIn size={12} className="text-zinc-400 ml-1" />
+        {([1, 2, 3] as const).map((z) => (
+          <button
+            key={z}
+            type="button"
+            onClick={() => setZoom(z)}
+            className={`px-1.5 py-0.5 rounded text-[10px] font-mono-code font-semibold transition cursor-pointer ${
+              zoom === z
+                ? 'bg-cyan-500 text-black'
+                : 'text-zinc-300 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            {z}x
+          </button>
+        ))}
+      </div>
     </div>
   );
 };
