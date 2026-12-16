@@ -461,7 +461,7 @@ export const LightboxModal: React.FC = () => {
         {current.kind === 'office' && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-[92vw] max-w-5xl max-h-[84vh] flex flex-col rounded-xl overflow-hidden border border-white/15 bg-zinc-950 shadow-2xl"
+            className="w-[92vw] max-w-5xl h-[84vh] flex flex-col rounded-xl overflow-hidden border border-white/15 bg-zinc-950 shadow-2xl"
           >
             <div className="px-4 py-2.5 bg-zinc-900 border-b border-white/10 text-xs text-zinc-300 flex items-center justify-between">
               <span className="truncate font-medium">{current.title || 'Office Preview'}</span>
@@ -473,7 +473,7 @@ export const LightboxModal: React.FC = () => {
             </div>
             <div
               ref={officeScrollRef}
-              className="p-4 overflow-auto space-y-4 cursor-grab active:cursor-grabbing"
+              className="flex-1 p-4 overflow-auto space-y-4 cursor-grab active:cursor-grabbing"
               style={{ touchAction: 'pan-x pan-y' }}
               onWheel={(e) => {
                 e.preventDefault();
@@ -527,10 +527,8 @@ export const LightboxModal: React.FC = () => {
             >
               <div
                 style={{
-                  transform: `scale(${scale})`,
-                  transformOrigin: 'top left',
-                  width: scale > 1 ? `${Math.round(100 / scale)}%` : '100%',
-                  transition: 'transform 150ms ease',
+                  zoom: scale,
+                  width: '100%',
                 }}
               >
               {officeLoading && (
