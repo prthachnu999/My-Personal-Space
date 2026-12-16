@@ -38,19 +38,7 @@ export const DropZone: React.FC<DropZoneProps> = ({
   };
 
   return (
-    <div
-      onClick={() => inputRef.current?.click()}
-      onDragOver={(e) => {
-        e.preventDefault();
-        setIsOver(true);
-      }}
-      onDragLeave={() => setIsOver(false)}
-      onDrop={handleDrop}
-      className={`studio-dropzone cursor-pointer text-center flex flex-col items-center justify-center ${
-        compact ? 'px-4 py-4' : 'px-6 py-8'
-      } ${isOver ? 'drag-over scale-[1.01]' : ''}`}
-      style={isOver && accentColor ? { borderColor: accentColor } : undefined}
-    >
+    <>
       <input
         ref={inputRef}
         type="file"
@@ -92,49 +80,63 @@ export const DropZone: React.FC<DropZoneProps> = ({
         </>
       )}
       <div
-        className={`rounded-xl flex items-center justify-center mb-2.5 ${
-          compact ? 'w-9 h-9' : 'w-12 h-12'
-        }`}
-        style={{
-          background: accentColor ? `${accentColor}22` : 'var(--accent-soft)',
-          color: accentColor || 'var(--accent)',
+        onClick={() => inputRef.current?.click()}
+        onDragOver={(e) => {
+          e.preventDefault();
+          setIsOver(true);
         }}
+        onDragLeave={() => setIsOver(false)}
+        onDrop={handleDrop}
+        className={`studio-dropzone cursor-pointer text-center flex flex-col items-center justify-center ${
+          compact ? 'px-4 py-4' : 'px-6 py-8'
+        } ${isOver ? 'drag-over scale-[1.01]' : ''}`}
+        style={isOver && accentColor ? { borderColor: accentColor } : undefined}
       >
-        <UploadCloud size={compact ? 18 : 24} />
-      </div>
-      <p className={`font-medium text-[var(--text-primary)] ${compact ? 'text-xs' : 'text-sm'}`}>
-        {title}
-      </p>
-      <p className="text-xs text-[var(--text-muted)] mt-1">{subtitle}</p>
-      {/* Mobile-only split pickers (hidden on Desktop) so Android Chrome opens Photo Picker directly */}
-      {!isImageOnly && (
         <div
-          className="flex md:hidden flex-wrap items-center justify-center gap-1.5 mt-3"
-          onClick={(e) => e.stopPropagation()}
+          className={`rounded-xl flex items-center justify-center mb-2.5 ${
+            compact ? 'w-9 h-9' : 'w-12 h-12'
+          }`}
+          style={{
+            background: accentColor ? `${accentColor}22` : 'var(--accent-soft)',
+            color: accentColor || 'var(--accent)',
+          }}
         >
-          <button
-            type="button"
-            onClick={() => imgInputRef.current?.click()}
-            className="studio-btn !py-1.5 !px-2.5 text-[11px] !border-emerald-500/40 !bg-emerald-500/10 !text-emerald-300"
-          >
-            <ImageIcon size={12} /> เลือกรูป
-          </button>
-          <button
-            type="button"
-            onClick={() => vidInputRef.current?.click()}
-            className="studio-btn !py-1.5 !px-2.5 text-[11px] !border-cyan-500/40 !bg-cyan-500/10 !text-cyan-300"
-          >
-            <Film size={12} /> เลือกวิดีโอ
-          </button>
-          <button
-            type="button"
-            onClick={() => inputRef.current?.click()}
-            className="studio-btn !py-1.5 !px-2.5 text-[11px]"
-          >
-            <FolderOpen size={12} /> ไฟล์อื่น
-          </button>
+          <UploadCloud size={compact ? 18 : 24} />
         </div>
-      )}
-    </div>
+        <p className={`font-medium text-[var(--text-primary)] ${compact ? 'text-xs' : 'text-sm'}`}>
+          {title}
+        </p>
+        <p className="text-xs text-[var(--text-muted)] mt-1">{subtitle}</p>
+        {/* Mobile-only split pickers (hidden on Desktop) so Android Chrome opens Photo Picker directly */}
+        {!isImageOnly && (
+          <div
+            className="flex md:hidden flex-wrap items-center justify-center gap-1.5 mt-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => imgInputRef.current?.click()}
+              className="studio-btn !py-1.5 !px-2.5 text-[11px] !border-emerald-500/40 !bg-emerald-500/10 !text-emerald-300"
+            >
+              <ImageIcon size={12} /> เลือกรูป
+            </button>
+            <button
+              type="button"
+              onClick={() => vidInputRef.current?.click()}
+              className="studio-btn !py-1.5 !px-2.5 text-[11px] !border-cyan-500/40 !bg-cyan-500/10 !text-cyan-300"
+            >
+              <Film size={12} /> เลือกวิดีโอ
+            </button>
+            <button
+              type="button"
+              onClick={() => inputRef.current?.click()}
+              className="studio-btn !py-1.5 !px-2.5 text-[11px]"
+            >
+              <FolderOpen size={12} /> ไฟล์อื่น
+            </button>
+          </div>
+        )}
+      </div>
+    </>
   );
 };
