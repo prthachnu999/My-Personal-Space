@@ -451,7 +451,7 @@ export const UpscalerModule: React.FC = () => {
     }
   };
 
-  const dynamicCategoryTabs = useMemo<SlidingTabOption<EnhancerCategory>[]>(() => {
+  const activeCategoryTabs = useMemo<SlidingTabOption<EnhancerCategory>[]>(() => {
     const counts: Record<EnhancerCategory, number> = {
       image: 0,
       video: 0,
@@ -460,9 +460,9 @@ export const UpscalerModule: React.FC = () => {
       gif: 0,
     };
     for (const it of items) counts[it.category]++;
-    return CATEGORY_TABS.map((t) => ({
+    return CATEGORY_TABS.filter((t) => counts[t.id] > 0).map((t) => ({
       ...t,
-      label: counts[t.id] > 0 ? `${t.label} (${counts[t.id]})` : t.label,
+      label: `${t.label} (${counts[t.id]})`,
     }));
   }, [items]);
 
@@ -642,59 +642,65 @@ export const UpscalerModule: React.FC = () => {
         </div>
       </section>
 
-      {/* Category Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SlidingTabs
-          options={dynamicCategoryTabs}
-          value={category}
-          onChange={setCategory}
-        />
-
-        <div className="flex flex-wrap items-center gap-2">
-          {completedFiles.length > 0 && (
-            <>
-              <button
-                type="button"
-                onClick={() => void handleSaveToVault()}
-                className="studio-btn text-xs"
-              >
-                <FolderArchive size={14} className="text-[var(--accent)]" />
-                เก็บลง Vault ({completedFiles.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleDownloadAllZip()}
-                className="studio-btn text-xs !border-emerald-500/40 !text-emerald-300"
-              >
-                {completedFiles.length > 1 ? <Package size={14} /> : <Download size={14} />}
-                {completedFiles.length > 1
-                  ? `โหลดทั้งหมดเป็น ZIP (${completedFiles.length})`
-                  : 'ดาวน์โหลดไฟล์ HD'}
-              </button>
-              <SendToMenu
-                currentModule="upscaler"
-                getFiles={() => completedFiles}
-                label="ส่งต่อไฟล์ HD"
+      {/* Action Bar — show category tabs ONLY when queue has 2+ media types */}
+      {(activeCategoryTabs.length > 1 || completedFiles.length > 0) && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            {activeCategoryTabs.length > 1 && (
+              <SlidingTabs
+                options={activeCategoryTabs}
+                value={category}
+                onChange={setCategory}
               />
-            </>
-          )}
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {completedFiles.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleSaveToVault()}
+                  className="studio-btn text-xs"
+                >
+                  <FolderArchive size={14} className="text-[var(--accent)]" />
+                  เก็บลง Vault ({completedFiles.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDownloadAllZip()}
+                  className="studio-btn text-xs !border-emerald-500/40 !text-emerald-300"
+                >
+                  {completedFiles.length > 1 ? <Package size={14} /> : <Download size={14} />}
+                  {completedFiles.length > 1
+                    ? `โหลดทั้งหมดเป็น ZIP (${completedFiles.length})`
+                    : 'ดาวน์โหลดไฟล์ HD'}
+                </button>
+                <SendToMenu
+                  currentModule="upscaler"
+                  getFiles={() => completedFiles}
+                  label="ส่งต่อไฟล์ HD"
+                />
+              </>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Main 2-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left: Upload + Controls */}
         <div className="lg:col-span-5 space-y-4">
           <DropZone
-            onFiles={(f) => addFiles(f, false)}
-            showMediaPicker
+            onFiles={(f) => addFiles(f, true)}
             compact={categoryItems.length > 0}
             accentColor={CATEGORY_TABS.find((t) => t.id === category)?.accent}
-            title="ลากหรือเลือกไฟล์อะไรก็ได้ — ระบบกรองแยกหมวด HD ให้อัตโนมัติ"
-            subtitle="รูปภาพ (PNG/JPG/WebP/HEIC) • วิดีโอ (MP4/MOV/MKV) • เสียง • เอกสาร PDF/Office • GIF"
+            title="ลากหรือคลิกเลือกไฟล์ — แยกหมวด HD ให้อัตโนมัติ"
+            subtitle="รูปภาพ • วิดีโอ • เสียง • เอกสาร PDF/Office • GIF (เลือกหลายไฟล์พร้อมกันได้)"
           />
 
-          {/* Controls Panel */}
+          {/* Controls Panel — shown once user has uploaded files */}
+          {categoryItems.length > 0 && (
           <div className="studio-panel p-4 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="text-sm font-semibold flex items-center gap-2">
@@ -1247,6 +1253,7 @@ export const UpscalerModule: React.FC = () => {
               )}
             </div>
           </div>
+          )}
 
           {/* Queue List */}
           {categoryItems.length > 0 && (
