@@ -170,7 +170,11 @@ export const UpscalerModule: React.FC = () => {
   }, [companionUrl]);
 
   useEffect(() => {
-    void refreshCompanion();
+    const isLocalHost =
+      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    if (isLocalHost) {
+      void refreshCompanion();
+    }
   }, [refreshCompanion]);
 
   // Cleanup object URLs on unmount
@@ -192,12 +196,19 @@ export const UpscalerModule: React.FC = () => {
   const addFiles = useCallback(
     (files: File[], autoSwitchCategory = true) => {
       if (!files.length) return;
-      const firstDetected = detectEnhancerCategory(files[0]);
-      const nextCat = autoSwitchCategory ? firstDetected : category;
-      if (autoSwitchCategory) setCategory(nextCat);
+
+      const resolveCategory = (file: File): EnhancerCategory => {
+        const detected = detectEnhancerCategory(file);
+        if (autoSwitchCategory) return detected;
+        // Allow intentional cross-type workflows
+        if (category === 'document' && (detected === 'document' || detected === 'image')) return 'document';
+        if (category === 'audio' && (detected === 'audio' || detected === 'video')) return 'audio';
+        if (category === 'gif' && (detected === 'gif' || detected === 'video' || detected === 'image')) return 'gif';
+        return detected;
+      };
 
       const newItems: QueueItem[] = files.map((file) => {
-        const cat = autoSwitchCategory ? detectEnhancerCategory(file) : category;
+        const cat = resolveCategory(file);
         return {
           id: uid('up'),
           file,
@@ -208,6 +219,11 @@ export const UpscalerModule: React.FC = () => {
           beforeUrl: URL.createObjectURL(file),
         };
       });
+
+      const firstCat = newItems[0].category;
+      if (firstCat !== category) {
+        setCategory(firstCat);
+      }
 
       setItems((prev) => [...newItems, ...prev]);
       setSelectedId(newItems[0].id);
@@ -536,7 +552,10 @@ export const UpscalerModule: React.FC = () => {
               <button
                 key={eng}
                 type="button"
-                onClick={() => setEnginePref(eng)}
+                onClick={() => {
+                  setEnginePref(eng);
+                  if (eng === 'companion') void refreshCompanion();
+                }}
                 className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
                   enginePref === eng
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
@@ -1212,7 +1231,7 @@ export const UpscalerModule: React.FC = () => {
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0" onClick={(e) => e.stopPropagation()}>
-                      {it.status === 'done' && it.result ? (
+                      {it.status === 'done' && it.result && (
                         <button
                           type="button"
                           onClick={() => saveAs(it.result!.blob, it.result!.filename)}
@@ -1221,17 +1240,16 @@ export const UpscalerModule: React.FC = () => {
                         >
                           <Download size={13} />
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={processing}
-                          onClick={() => void handleProcess([it.id])}
-                          className="studio-btn !p-1.5"
-                          title="อัปคุณภาพไฟล์นี้"
-                        >
-                          <Play size={13} />
-                        </button>
                       )}
+                      <button
+                        type="button"
+                        disabled={processing}
+                        onClick={() => void handleProcess([it.id])}
+                        className="studio-btn !p-1.5"
+                        title={it.status === 'done' ? 'ประมวลผลไฟล์นี้ใหม่ตามค่าล่าสุด' : 'อัปคุณภาพไฟล์นี้'}
+                      >
+                        {it.status === 'done' ? <RefreshCw size={13} /> : <Play size={13} />}
+                      </button>
                       <button
                         type="button"
                         disabled={processing}

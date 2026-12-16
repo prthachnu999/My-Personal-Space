@@ -345,6 +345,7 @@ function applyEdgePreservingDenoise(
         for (let dx = -1; dx <= 1; dx++) {
           if (dx === 0 && dy === 0) continue;
           const nIdx = ((y + dy) * w + (x + dx)) * 4;
+          if (src[nIdx + 3] < 16) continue;
           const dr = src[nIdx] - r0;
           const dg = src[nIdx + 1] - g0;
           const db = src[nIdx + 2] - b0;
@@ -516,8 +517,8 @@ export async function enhanceImageFile(
 
   const origW = img.naturalWidth;
   const origH = img.naturalHeight;
-  // Cap maximum output dimension to prevent browser OOM on huge images
-  const MAX_DIM = 8192;
+  // Cap maximum output dimension on Web Engine to 4K (4096px) to prevent browser freeze/OOM
+  const MAX_DIM = 4096;
   let targetW = Math.round(origW * opts.scale);
   let targetH = Math.round(origH * opts.scale);
   if (targetW > MAX_DIM || targetH > MAX_DIM) {
@@ -551,11 +552,13 @@ export async function enhanceImageFile(
 
   const sharpMult =
     opts.mode === 'text' ? 2.4 : opts.mode === 'anime' ? 1.85 : opts.mode === 'restore' ? 1.9 : 1.5;
+  const sharpThreshold =
+    opts.mode === 'text' ? 2 : opts.mode === 'restore' ? 6 : opts.mode === 'anime' ? 5 : 4;
   const amount = (opts.sharpen / 100) * sharpMult;
   if (amount > 0) {
     onProgress(75, 'กำลังเพิ่มความคมชัด (Adaptive Unsharp Mask)...');
     await new Promise((r) => setTimeout(r, 0));
-    applyUnsharpMask(imgData.data, targetW, targetH, amount, opts.mode === 'text' ? 2 : 4);
+    applyUnsharpMask(imgData.data, targetW, targetH, amount, sharpThreshold);
   }
 
   onProgress(88, 'กำลังปรับมิติแสงสีและความใส (Clarity)...');
@@ -831,9 +834,17 @@ function enhanceDocumentCanvas(
   const imgData = ctx.getImageData(0, 0, w, h);
   const d = imgData.data;
 
-  // Step 1: Estimate local background illumination to remove shadows / uneven lighting
+  // Step 1: Estimate local background illumination & detect whether page is light paper or dark graphic
   let bgData: Uint8ClampedArray | null = null;
-  if (opts.removeShadows) {
+  let lightPixelCount = 0;
+  const totalPixels = w * h;
+  for (let i = 0; i < d.length; i += 16) {
+    const luma = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    if (luma >= 125) lightPixelCount++;
+  }
+  const isLightPaperPage = lightPixelCount / Math.max(1, totalPixels / 4) >= 0.35;
+
+  if (opts.removeShadows && isLightPaperPage) {
     const smallW = Math.max(24, Math.round(w / 16));
     const smallH = Math.max(24, Math.round(h / 16));
     const small = document.createElement('canvas');
@@ -859,40 +870,61 @@ function enhanceDocumentCanvas(
     let b = d[i + 2];
 
     if (bgData) {
-      const br = Math.max(40, bgData[i]);
-      const bg = Math.max(40, bgData[i + 1]);
-      const bb = Math.max(40, bgData[i + 2]);
-      r = Math.min(255, (r / br) * 248);
-      g = Math.min(255, (g / bg) * 248);
-      b = Math.min(255, (b / bb) * 248);
+      const br = bgData[i];
+      const bg = bgData[i + 1];
+      const bb = bgData[i + 2];
+      const bgLuma = 0.299 * br + 0.587 * bg + 0.114 * bb;
+      // Only remove shadows on paper-like light regions; never blow out dark graphics/photos
+      if (bgLuma > 105) {
+        const blend = Math.min(1, (bgLuma - 105) / 45);
+        const gainR = Math.min(1.65, 248 / Math.max(120, br));
+        const gainG = Math.min(1.65, 248 / Math.max(120, bg));
+        const gainB = Math.min(1.65, 248 / Math.max(120, bb));
+        r = Math.min(255, r * (1 + (gainR - 1) * blend));
+        g = Math.min(255, g * (1 + (gainG - 1) * blend));
+        b = Math.min(255, b * (1 + (gainB - 1) * blend));
+      }
     }
 
     if (opts.mode === 'crisp-bw') {
       const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-      // High-contrast scanner curve: keep text deep black, push paper to pure white
-      const stretched = (gray - 125) * 2.15 + 148;
-      const v = stretched > 218 ? 255 : stretched < 35 ? 12 : clampByte(stretched);
-      d[i] = v;
-      d[i + 1] = v;
-      d[i + 2] = v;
-    } else if (opts.mode === 'clean-color') {
-      // Whiten near-white paper while preserving colored ink/stamps
-      const luma = 0.299 * r + 0.587 * g + 0.114 * b;
-      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-      if (luma > 212 && chroma < 24) {
-        d[i] = 255;
-        d[i + 1] = 255;
-        d[i + 2] = 255;
+      if (isLightPaperPage) {
+        const stretched = (gray - 125) * 2.15 + 148;
+        const v = stretched > 218 ? 255 : stretched < 35 ? 12 : clampByte(stretched);
+        d[i] = v;
+        d[i + 1] = v;
+        d[i + 2] = v;
       } else {
-        d[i] = clampByte((r - 128) * 1.24 + 132);
-        d[i + 1] = clampByte((g - 128) * 1.24 + 132);
-        d[i + 2] = clampByte((b - 128) * 1.24 + 132);
+        const v = clampByte((gray - 128) * 1.25 + 128);
+        d[i] = v;
+        d[i + 1] = v;
+        d[i + 2] = v;
+      }
+    } else if (opts.mode === 'clean-color') {
+      if (isLightPaperPage) {
+        const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+        if (luma > 212 && chroma < 24) {
+          d[i] = 255;
+          d[i + 1] = 255;
+          d[i + 2] = 255;
+        } else {
+          d[i] = clampByte((r - 128) * 1.2 + 131);
+          d[i + 1] = clampByte((g - 128) * 1.2 + 131);
+          d[i + 2] = clampByte((b - 128) * 1.2 + 131);
+        }
+      } else {
+        // Dark slide / dark cover: preserve deep blacks, gently boost clarity
+        d[i] = clampByte((r - 128) * 1.08 + 128);
+        d[i + 1] = clampByte((g - 128) * 1.08 + 128);
+        d[i + 2] = clampByte((b - 128) * 1.08 + 128);
       }
     } else {
       // photo-doc: gentle contrast + brightness lift
-      d[i] = clampByte((r - 128) * 1.12 + 134);
-      d[i + 1] = clampByte((g - 128) * 1.12 + 134);
-      d[i + 2] = clampByte((b - 128) * 1.12 + 134);
+      const lift = isLightPaperPage ? 134 : 128;
+      d[i] = clampByte((r - 128) * 1.1 + lift);
+      d[i + 1] = clampByte((g - 128) * 1.1 + lift);
+      d[i + 2] = clampByte((b - 128) * 1.1 + lift);
     }
   }
 
@@ -986,18 +1018,41 @@ export async function enhanceDocumentFile(
 
   if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
 
-  if (opts.outputFormat === 'png' && pageCanvases.length === 1) {
-    onProgress(95, 'กำลังบันทึกภาพเอกสาร PNG...');
-    const blob = await canvasToBlob(pageCanvases[0], 'image/png');
-    onProgress(100, 'ปรับคุณภาพเอกสารเสร็จสมบูรณ์');
+  if (opts.outputFormat === 'png') {
+    if (pageCanvases.length === 1) {
+      onProgress(95, 'กำลังบันทึกภาพเอกสาร PNG...');
+      const blob = await canvasToBlob(pageCanvases[0], 'image/png');
+      onProgress(100, 'ปรับคุณภาพเอกสารเสร็จสมบูรณ์');
+      return {
+        blob,
+        filename: `${stripExt(file.name)}_CleanDoc.png`,
+        mimeType: 'image/png',
+        engineUsed: 'Web Document HD',
+        width: pageCanvases[0].width,
+        height: pageCanvases[0].height,
+        pageCount: 1,
+        beforePreviewBlob,
+        afterPreviewBlob,
+      };
+    }
+    onProgress(90, `กำลังแพ็กภาพ PNG ${pageCanvases.length} หน้าเป็น ZIP...`);
+    const JSZip = (await import('jszip')).default;
+    const zip = new JSZip();
+    const baseName = stripExt(file.name);
+    for (let i = 0; i < pageCanvases.length; i++) {
+      const pageBlob = await canvasToBlob(pageCanvases[i], 'image/png');
+      zip.file(`${baseName}_page_${String(i + 1).padStart(3, '0')}.png`, pageBlob);
+    }
+    const zipBlob = await zip.generateAsync({ type: 'blob' });
+    onProgress(100, `สร้าง ZIP ภาพ PNG ${pageCanvases.length} หน้าเสร็จสมบูรณ์`);
     return {
-      blob,
-      filename: `${stripExt(file.name)}_CleanDoc.png`,
-      mimeType: 'image/png',
+      blob: zipBlob,
+      filename: `${baseName}_HD_Pages.zip`,
+      mimeType: 'application/zip',
       engineUsed: 'Web Document HD',
       width: pageCanvases[0].width,
       height: pageCanvases[0].height,
-      pageCount: 1,
+      pageCount: pageCanvases.length,
       beforePreviewBlob,
       afterPreviewBlob,
     };
