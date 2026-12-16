@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { UploadCloud, Image as ImageIcon, Film, FolderOpen } from 'lucide-react';
+import { UploadCloud, Image as ImageIcon, FolderOpen } from 'lucide-react';
 
 interface DropZoneProps {
   onFiles: (files: File[]) => void;
@@ -21,8 +21,7 @@ export const DropZone: React.FC<DropZoneProps> = ({
   accentColor,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
-  const imgInputRef = useRef<HTMLInputElement>(null);
-  const vidInputRef = useRef<HTMLInputElement>(null);
+  const mediaInputRef = useRef<HTMLInputElement>(null);
   const [isOver, setIsOver] = useState(false);
 
   // Only show mobile split pickers on multi-type DropZones (not image-only ones like Watermark)
@@ -52,32 +51,18 @@ export const DropZone: React.FC<DropZoneProps> = ({
         }}
       />
       {!isImageOnly && (
-        <>
-          <input
-            ref={imgInputRef}
-            type="file"
-            accept="image/*"
-            multiple={multiple}
-            className="hidden"
-            onChange={(e) => {
-              const list = Array.from(e.target.files || []);
-              if (list.length) onFiles(list);
-              e.target.value = '';
-            }}
-          />
-          <input
-            ref={vidInputRef}
-            type="file"
-            accept="video/*"
-            multiple={multiple}
-            className="hidden"
-            onChange={(e) => {
-              const list = Array.from(e.target.files || []);
-              if (list.length) onFiles(list);
-              e.target.value = '';
-            }}
-          />
-        </>
+        <input
+          ref={mediaInputRef}
+          type="file"
+          accept="image/*,video/*"
+          multiple={multiple}
+          className="hidden"
+          onChange={(e) => {
+            const list = Array.from(e.target.files || []);
+            if (list.length) onFiles(list);
+            e.target.value = '';
+          }}
+        />
       )}
       <div
         onClick={() => inputRef.current?.click()}
@@ -107,30 +92,23 @@ export const DropZone: React.FC<DropZoneProps> = ({
           {title}
         </p>
         <p className="text-xs text-[var(--text-muted)] mt-1">{subtitle}</p>
-        {/* Mobile-only split pickers (hidden on Desktop) so Android Chrome opens Photo Picker directly */}
+        {/* Mobile-only gallery vs all-files picker (hidden on Desktop) */}
         {!isImageOnly && (
           <div
-            className="flex md:hidden flex-wrap items-center justify-center gap-1.5 mt-3"
+            className="flex md:hidden flex-wrap items-center justify-center gap-2 mt-3"
             onClick={(e) => e.stopPropagation()}
           >
             <button
               type="button"
-              onClick={() => imgInputRef.current?.click()}
-              className="studio-btn !py-1.5 !px-2.5 text-[11px] !border-emerald-500/40 !bg-emerald-500/10 !text-emerald-300"
+              onClick={() => mediaInputRef.current?.click()}
+              className="studio-btn !py-1.5 !px-3 text-[11px] !border-emerald-500/40 !bg-emerald-500/10 !text-emerald-300"
             >
-              <ImageIcon size={12} /> เลือกรูป
-            </button>
-            <button
-              type="button"
-              onClick={() => vidInputRef.current?.click()}
-              className="studio-btn !py-1.5 !px-2.5 text-[11px] !border-cyan-500/40 !bg-cyan-500/10 !text-cyan-300"
-            >
-              <Film size={12} /> เลือกวิดีโอ
+              <ImageIcon size={12} /> รูป / วิดีโอ (แกลเลอรี)
             </button>
             <button
               type="button"
               onClick={() => inputRef.current?.click()}
-              className="studio-btn !py-1.5 !px-2.5 text-[11px]"
+              className="studio-btn !py-1.5 !px-3 text-[11px]"
             >
               <FolderOpen size={12} /> ไฟล์อื่น
             </button>
