@@ -34,8 +34,6 @@ import {
   AudioEnhanceOptions,
   AudioEnhancePreset,
   AudioOutputFormat,
-  checkCompanionCapabilities,
-  CompanionCapabilities,
   detectEnhancerCategory,
   DocumentEnhanceMode,
   DocumentEnhanceOptions,
@@ -46,7 +44,6 @@ import {
   EnhancerCategory,
   EnhanceResult,
   enhanceVideoFile,
-  EnginePreference,
   GifEnhanceOptions,
   ImageEnhanceMode,
   ImageEnhanceOptions,
@@ -102,16 +99,6 @@ export const UpscalerModule: React.FC = () => {
   const itemsRef = useRef<QueueItem[]>([]);
   itemsRef.current = items;
 
-  // Companion capabilities
-  const [caps, setCaps] = useState<CompanionCapabilities>({
-    online: false,
-    office: false,
-    ffmpeg: false,
-    realesrgan: false,
-  });
-  const [checkingCaps, setCheckingCaps] = useState(false);
-  const [enginePref, setEnginePref] = useState<EnginePreference>('auto');
-
   // Image options
   const [imgScale, setImgScale] = useState<1 | 2 | 3 | 4>(2);
   const [imgMode, setImgMode] = useState<ImageEnhanceMode>('photo');
@@ -147,24 +134,6 @@ export const UpscalerModule: React.FC = () => {
   const [gifSharpen, setGifSharpen] = useState(50);
   const [gifDenoise, setGifDenoise] = useState(true);
   const [gifFormat, setGifFormat] = useState<'gif' | 'mp4'>('gif');
-
-  const refreshCompanion = useCallback(async () => {
-    setCheckingCaps(true);
-    try {
-      const res = await checkCompanionCapabilities(companionUrl);
-      setCaps(res);
-    } finally {
-      setCheckingCaps(false);
-    }
-  }, [companionUrl]);
-
-  useEffect(() => {
-    const isLocalHost =
-      window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-    if (isLocalHost) {
-      void refreshCompanion();
-    }
-  }, [refreshCompanion]);
 
   useEffect(() => {
     setPreviewPageIdx(0);
@@ -287,7 +256,7 @@ export const UpscalerModule: React.FC = () => {
         denoise: imgDenoise,
         clarity: imgClarity,
         format: imgFormat,
-        engine: enginePref,
+        engine: 'auto',
         companionUrl,
       };
       return enhanceImageFile(item.file, opts, signal, onProgress);
@@ -301,7 +270,7 @@ export const UpscalerModule: React.FC = () => {
         fpsMode: vidFps,
         cleanAudio: vidCleanAudio,
         bitrateMbps: vidBitrate,
-        engine: enginePref,
+        engine: 'auto',
         companionUrl,
       };
       return enhanceVideoFile(item.file, opts, signal, onProgress);
@@ -311,7 +280,7 @@ export const UpscalerModule: React.FC = () => {
         preset: audPreset,
         denoiseStrength: audDenoise,
         format: audFormat,
-        engine: enginePref,
+        engine: 'auto',
         companionUrl,
       };
       return enhanceAudioFile(item.file, opts, signal, onProgress);
@@ -323,7 +292,7 @@ export const UpscalerModule: React.FC = () => {
         removeShadows: docRemoveShadows,
         sharpen: docSharpen,
         outputFormat: docFormat,
-        companionUrl: enginePref !== 'web' ? companionUrl : undefined,
+        companionUrl,
       };
       return enhanceDocumentFile(item.file, opts, signal, onProgress);
     }
@@ -333,7 +302,7 @@ export const UpscalerModule: React.FC = () => {
       sharpen: gifSharpen,
       denoise: gifDenoise,
       outputFormat: gifFormat,
-      engine: enginePref,
+      engine: 'auto',
       companionUrl,
     };
     return enhanceGifFile(item.file, opts, signal, onProgress);
@@ -633,55 +602,6 @@ export const UpscalerModule: React.FC = () => {
           <p className="text-xs text-[var(--text-secondary)]">
             ทำรูป HD 2x/4x • วิดีโอ 1080p/4K &amp; 60fps • เสียง Studio ตัดนอยส์ • เอกสาร PDF สแกนคมชัด • GIF HD
           </p>
-        </div>
-
-        {/* Engine Status & Selector */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs">
-            <span
-              className={`w-2 h-2 rounded-full ${
-                caps.online ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
-              }`}
-            />
-            <span className="font-medium">
-              {caps.online
-                ? caps.realesrgan
-                  ? 'Companion AI GPU พร้อม'
-                  : caps.ffmpeg
-                  ? 'Companion FFmpeg พร้อม'
-                  : 'Companion ออนไลน์'
-                : 'โหมด Web Engine (ในเบราว์เซอร์)'}
-            </span>
-            <button
-              type="button"
-              onClick={() => void refreshCompanion()}
-              disabled={checkingCaps}
-              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] p-0.5 cursor-pointer"
-              title="ตรวจสอบ Local Companion อีกครั้ง"
-            >
-              <RefreshCw size={13} className={checkingCaps ? 'animate-spin' : ''} />
-            </button>
-          </div>
-
-          <div className="flex items-center rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] p-0.5 text-[11px]">
-            {(['auto', 'web', 'companion'] as EnginePreference[]).map((eng) => (
-              <button
-                key={eng}
-                type="button"
-                onClick={() => {
-                  setEnginePref(eng);
-                  if (eng === 'companion') void refreshCompanion();
-                }}
-                className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
-                  enginePref === eng
-                    ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {eng === 'auto' ? 'Auto' : eng === 'web' ? 'Web' : 'Companion'}
-              </button>
-            ))}
-          </div>
         </div>
       </section>
 
@@ -1016,14 +936,6 @@ export const UpscalerModule: React.FC = () => {
                     <span>คลีนเสียงพูด</span>
                   </label>
                 </div>
-
-                {!caps.online && (
-                  <p className="text-[11px] text-[var(--text-muted)] bg-[var(--bg-elevated)] p-2.5 rounded-lg border border-[var(--border-subtle)]">
-                    💡 คลิปสั้นประมวลผลบนเว็บได้เลย หากคลิปยาวหรือทำ 4K แนะนำเปิด{' '}
-                    <span className="text-cyan-400 font-mono-code">เปิด_Local_Downloader.bat</span>{' '}
-                    เพื่อให้เครื่องใช้ Native FFmpeg จะเร็วกว่ามาก
-                  </p>
-                )}
               </div>
             )}
 
