@@ -4,6 +4,7 @@ export type EnginePreference = 'auto' | 'web' | 'companion';
 export interface CompanionCapabilities {
   online: boolean;
   version?: string;
+  office: boolean;
   ffmpeg: boolean;
   realesrgan: boolean;
 }
@@ -56,6 +57,7 @@ export interface DocumentEnhanceOptions {
   removeShadows: boolean;
   sharpen: number; // 0..100
   outputFormat: 'pdf' | 'png';
+  companionUrl?: string;
 }
 
 export interface GifEnhanceOptions {
@@ -87,12 +89,13 @@ const GIF_EXT_RE = /\.gif$/i;
 const VIDEO_EXT_RE = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|flv|3gp|ts|mts|m2ts|ogv)$/i;
 const AUDIO_EXT_RE = /\.(mp3|wav|m4a|aac|flac|ogg|opus|wma)$/i;
 const PDF_EXT_RE = /\.pdf$/i;
+const OFFICE_EXT_RE = /\.(pptx|docx|xlsx)$/i;
 
 export function detectEnhancerCategory(file: File): EnhancerCategory {
   const t = (file.type || '').toLowerCase();
   const n = file.name.toLowerCase();
   if (t === 'image/gif' || GIF_EXT_RE.test(n)) return 'gif';
-  if (t === 'application/pdf' || PDF_EXT_RE.test(n)) return 'document';
+  if (t === 'application/pdf' || PDF_EXT_RE.test(n) || OFFICE_EXT_RE.test(n)) return 'document';
   if (t.startsWith('video/') || VIDEO_EXT_RE.test(n)) return 'video';
   if (t.startsWith('audio/') || AUDIO_EXT_RE.test(n)) return 'audio';
   if (t.startsWith('image/') || IMAGE_EXT_RE.test(n)) return 'image';
@@ -119,16 +122,17 @@ export async function checkCompanionCapabilities(
     const timer = window.setTimeout(() => ctrl.abort(), 2200);
     const res = await fetch(`${base}/health`, { signal: ctrl.signal });
     window.clearTimeout(timer);
-    if (!res.ok) return { online: false, ffmpeg: false, realesrgan: false };
+    if (!res.ok) return { online: false, office: false, ffmpeg: false, realesrgan: false };
     const data = await res.json();
     return {
       online: Boolean(data?.ok),
       version: data?.version,
+      office: Boolean(data?.office),
       ffmpeg: Boolean(data?.ffmpeg),
       realesrgan: Boolean(data?.realesrgan),
     };
   } catch {
-    return { online: false, ffmpeg: false, realesrgan: false };
+    return { online: false, office: false, ffmpeg: false, realesrgan: false };
   }
 }
 
@@ -954,7 +958,117 @@ export async function enhanceDocumentFile(
 ): Promise<EnhanceResult> {
   if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
 
-  const isPdf = file.type === 'application/pdf' || PDF_EXT_RE.test(file.name);
+  const isOffice = OFFICE_EXT_RE.test(file.name);
+  let workingFile: File = file;
+
+  // Handle Office files (.pptx / .docx / .xlsx)
+  if (isOffice) {
+    // Path A: If Local Companion with Microsoft Office is online and user wants PDF, convert to PDF first
+    if (opts.companionUrl && opts.outputFormat === 'pdf') {
+      const caps = await checkCompanionCapabilities(opts.companionUrl);
+      if (caps.online && caps.office) {
+        onProgress(8, 'กำลังแปลงไฟล์ Office เป็น PDF ผ่าน Local Companion...');
+        const base = opts.companionUrl.replace(/\/+$/, '');
+        const res = await fetch(
+          `${base}/office/to-pdf?name=${encodeURIComponent(file.name)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: file,
+            signal,
+          }
+        );
+        if (res.ok) {
+          const pdfBlob = await res.blob();
+          workingFile = new File([pdfBlob], `${stripExt(file.name)}.pdf`, {
+            type: 'application/pdf',
+          });
+        }
+      }
+    }
+
+    // Path B: Pure Web fallback — upscale & sharpen embedded raster images inside the Office file!
+    if (workingFile === file) {
+      onProgress(10, 'กำลังเปิดไฟล์ Office เพื่ออัปความคมชัดรูปภาพภายใน...');
+      const JSZip = (await import('jszip')).default;
+      const zip = await JSZip.loadAsync(file);
+      const mediaEntries = Object.entries(zip.files).filter(
+        ([path, entry]) =>
+          !entry.dir &&
+          /^(ppt|word|xl)\/media\/.+\.(png|jpe?g|webp)$/i.test(path)
+      );
+
+      if (mediaEntries.length === 0) {
+        throw new Error(
+          'ไม่พบรูปภาพภายในไฟล์ Office นี้ (หากต้องการแปลงเป็น PDF HD กรุณาเปิด Local Companion ที่มี Microsoft Office)'
+        );
+      }
+
+      let beforePreviewBlob: Blob | undefined;
+      let afterPreviewBlob: Blob | undefined;
+      let enhancedCount = 0;
+
+      for (let i = 0; i < mediaEntries.length; i++) {
+        if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
+        const [path, entry] = mediaEntries[i];
+        onProgress(
+          Math.round(15 + (i / mediaEntries.length) * 75),
+          `กำลังอัปความคมชัดรูปภาพในเอกสาร (${i + 1}/${mediaEntries.length})...`
+        );
+        try {
+          const rawBlob = await entry.async('blob');
+          const ext = path.split('.').pop()?.toLowerCase() || 'png';
+          const mime = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : 'image/jpeg';
+          const imgFile = new File([rawBlob], path.split('/').pop() || 'img.png', { type: mime });
+          const img = await decodeImageFile(imgFile);
+
+          // Scale small embedded images up to 2x (capped at 2560px to keep Office file lightweight)
+          const scale = Math.max(img.naturalWidth, img.naturalHeight) < 1200 ? 2 : 1;
+          const targetW = Math.min(2560, Math.round(img.naturalWidth * scale));
+          const targetH = Math.min(2560, Math.round(img.naturalHeight * scale));
+          const canvas = progressiveScaleCanvas(img, targetW, targetH);
+          const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+          const imgData = ctx.getImageData(0, 0, targetW, targetH);
+          if (opts.sharpen > 0) {
+            applyUnsharpMask(imgData.data, targetW, targetH, (opts.sharpen / 100) * 1.4, 4);
+          }
+          ctx.putImageData(imgData, 0, 0);
+
+          const outBlob = await canvasToBlob(canvas, mime, mime === 'image/png' ? undefined : 0.94);
+          zip.file(path, outBlob);
+          if (!beforePreviewBlob) {
+            beforePreviewBlob = rawBlob;
+            afterPreviewBlob = outBlob;
+          }
+          enhancedCount++;
+        } catch {
+          // Skip unreadable/vector media entries
+        }
+      }
+
+      onProgress(95, 'กำลังบันทึกไฟล์ Office เวอร์ชัน HD...');
+      const ext = file.name.split('.').pop()?.toLowerCase() || 'pptx';
+      const officeMimeMap: Record<string, string> = {
+        pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+        docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      };
+      const outMime = officeMimeMap[ext] || file.type || 'application/octet-stream';
+      const outBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+      onProgress(100, `อัปความคมชัดรูปภาพภายในเอกสาร Office สำเร็จ (${enhancedCount} รูป)`);
+      return {
+        blob: outBlob,
+        filename: `${stripExt(file.name)}_HD.${ext}`,
+        mimeType: outMime,
+        engineUsed: `Web Office Media HD (${enhancedCount} รูป)`,
+        pageCount: enhancedCount,
+        beforePreviewBlob,
+        afterPreviewBlob,
+      };
+    }
+  }
+
+  const isPdf = workingFile.type === 'application/pdf' || PDF_EXT_RE.test(workingFile.name);
   const pageCanvases: HTMLCanvasElement[] = [];
   let beforePreviewBlob: Blob | undefined;
   let afterPreviewBlob: Blob | undefined;
@@ -967,7 +1081,7 @@ export async function enhanceDocumentFile(
       import.meta.url
     ).toString();
 
-    const buf = await file.arrayBuffer();
+    const buf = await workingFile.arrayBuffer();
     const pdf = await pdfjs.getDocument({ data: buf }).promise;
     const total = pdf.numPages;
 

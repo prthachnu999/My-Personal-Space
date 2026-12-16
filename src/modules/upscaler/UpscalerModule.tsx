@@ -81,7 +81,7 @@ const CATEGORY_ACCEPT: Record<EnhancerCategory, string> = {
   image: 'image/*,.heic,.heif',
   video: 'video/*,.mkv,.mov,.avi,.webm,.ts',
   audio: 'audio/*,video/*,.mp3,.wav,.m4a,.flac,.ogg,.aac',
-  document: 'application/pdf,image/*,.heic,.heif',
+  document: 'application/pdf,image/*,.heic,.heif,.pptx,.docx,.xlsx',
   gif: 'image/gif,image/webp,video/*',
 };
 
@@ -89,7 +89,7 @@ const CATEGORY_SUBTITLE: Record<EnhancerCategory, string> = {
   image: 'รองรับ PNG, JPG, WebP, HEIC — ขยาย 2x/4x เพิ่มความคม ลดนอยส์ พร้อมเทียบก่อน–หลัง',
   video: 'รองรับ MP4, MOV, MKV, WebM — ขยาย 1080p/2K/4K, ปรับคม, ลื่น 60fps และคลีนเสียง',
   audio: 'รองรับ MP3, WAV, M4A, FLAC หรือไฟล์วิดีโอ — ตัดเสียงซ่า ดันเสียงพูดใส ปรับดัง -14 LUFS',
-  document: 'รองรับ PDF สแกน และรูปถ่ายเอกสาร — ล้างเงามืด ทำพื้นขาวสะอาด ตัวหนังสือคมกริบ',
+  document: 'รองรับ PDF สแกน, รูปถ่ายเอกสาร และไฟล์ Office (PPTX/DOCX/XLSX) — ล้างเงามืด ทำพื้นขาวสะอาด หรืออัปความคมรูปในสไลด์',
   gif: 'รองรับ GIF / WebP / คลิปสั้น — ขยาย 2x ปรับคม ลดเม็ดสี ส่งออก GIF HD หรือ MP4',
 };
 
@@ -117,6 +117,7 @@ export const UpscalerModule: React.FC = () => {
   // Companion capabilities
   const [caps, setCaps] = useState<CompanionCapabilities>({
     online: false,
+    office: false,
     ffmpeg: false,
     realesrgan: false,
   });
@@ -326,6 +327,7 @@ export const UpscalerModule: React.FC = () => {
         removeShadows: docRemoveShadows,
         sharpen: docSharpen,
         outputFormat: docFormat,
+        companionUrl: enginePref !== 'web' ? companionUrl : undefined,
       };
       return enhanceDocumentFile(item.file, opts, signal, onProgress);
     }
@@ -495,11 +497,41 @@ export const UpscalerModule: React.FC = () => {
         kind: 'video',
       });
     } else if (item.category === 'document') {
-      setLightbox({
-        url: item.afterCompareUrl || item.afterUrl,
-        title: item.result.filename,
-        kind: item.result.mimeType === 'application/pdf' ? 'pdf' : 'image',
-      });
+      const previewImgUrl = item.afterCompareUrl;
+      const isPdfOut = item.result.mimeType === 'application/pdf';
+      if (previewImgUrl && isPdfOut) {
+        // Slide 1: zoomable/pannable HD image with mouse wheel & drag; Slide 2: actual PDF viewer
+        setLightbox({
+          url: previewImgUrl,
+          title: `${item.result.filename} — ภาพคมชัด (ซูม/ลากด้วยเมาส์ได้)`,
+          kind: 'image',
+          index: 0,
+          items: [
+            {
+              url: previewImgUrl,
+              title: `${item.result.filename} — ภาพคมชัด (ซูม/ลากด้วยเมาส์ได้)`,
+              kind: 'image',
+            },
+            {
+              url: item.afterUrl,
+              title: `${item.result.filename} — เอกสาร PDF ฉบับเต็ม`,
+              kind: 'pdf',
+            },
+          ],
+        });
+      } else if (previewImgUrl) {
+        setLightbox({
+          url: previewImgUrl,
+          title: `${item.result.filename} (${item.result.engineUsed})`,
+          kind: 'image',
+        });
+      } else if (isPdfOut) {
+        setLightbox({
+          url: item.afterUrl,
+          title: item.result.filename,
+          kind: 'pdf',
+        });
+      }
     }
   };
 
@@ -1283,7 +1315,7 @@ export const UpscalerModule: React.FC = () => {
               </div>
 
               {selectedItem?.status === 'done' && selectedItem.result && (
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={() => openLightboxCompare(selectedItem)}
@@ -1291,6 +1323,15 @@ export const UpscalerModule: React.FC = () => {
                   >
                     <Eye size={13} /> ขยายเต็มจอ
                   </button>
+                  <SendToMenu
+                    currentModule="upscaler"
+                    getFiles={() => [
+                      new File([selectedItem.result!.blob], selectedItem.result!.filename, {
+                        type: selectedItem.result!.mimeType,
+                      }),
+                    ]}
+                    label="ส่งต่อ"
+                  />
                   <button
                     type="button"
                     onClick={() =>
@@ -1363,12 +1404,15 @@ export const UpscalerModule: React.FC = () => {
                 </div>
               ) : (
                 <div className="flex-1 min-h-[380px] rounded-xl bg-checkerboard border border-[var(--border-subtle)] flex items-center justify-center overflow-hidden relative p-3">
-                  {selectedItem.file.type === 'application/pdf' ? (
+                  {selectedItem.file.type === 'application/pdf' ||
+                  /\.(pdf|pptx|docx|xlsx)$/i.test(selectedItem.file.name) ? (
                     <div className="text-center text-xs text-[var(--text-secondary)] space-y-2">
                       <FileText size={42} className="mx-auto text-purple-400" />
                       <div className="font-medium">{selectedItem.file.name}</div>
                       <div className="text-[var(--text-muted)]">
-                        กด &ldquo;เริ่มอัปคุณภาพ&rdquo; เพื่อเรนเดอร์และเทียบหน้าเอกสารก่อน–หลัง
+                        {/\.(pptx|docx|xlsx)$/i.test(selectedItem.file.name)
+                          ? 'ไฟล์ Office — กด "เริ่มอัปคุณภาพ" เพื่ออัปความคมชัดรูปภาพภายในเอกสาร (หรือแปลงเป็น PDF HD เมื่อเปิด Companion)'
+                          : 'กด "เริ่มอัปคุณภาพ" เพื่อเรนเดอร์และเทียบหน้าเอกสารก่อน–หลัง'}
                       </div>
                     </div>
                   ) : (
