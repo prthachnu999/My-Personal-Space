@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
+  Wand2,
   Image as ImageIcon,
   Film,
   Music,
@@ -9,7 +10,7 @@ import {
   Play,
   Square,
   Download,
-  FolderArchive,
+  FolderOutput,
   Trash2,
   CheckCircle2,
   AlertCircle,
@@ -18,7 +19,6 @@ import {
   Cpu,
   Zap,
   Eye,
-  Package,
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
@@ -29,7 +29,7 @@ import { SlidingTabs, SlidingTabOption } from '../../components/SlidingTabs';
 import { SplitCompare } from '../../components/SplitCompare';
 import { SendToMenu } from '../../components/SendToMenu';
 import { formatBytes, uid } from '../../utils/format';
-import { exportAsZip } from '../../utils/export';
+import { exportAsZip, exportToFolder, supportsDirectoryPicker } from '../../utils/export';
 import {
   AudioEnhanceOptions,
   AudioEnhancePreset,
@@ -86,7 +86,6 @@ export const UpscalerModule: React.FC = () => {
     startTask,
     updateTask,
     finishTask,
-    addToVault,
     setLightbox,
   } = useApp();
 
@@ -510,10 +509,19 @@ export const UpscalerModule: React.FC = () => {
     notify(`ดาวน์โหลด ZIP รวม ${done.length} ไฟล์เรียบร้อย`, 'success');
   };
 
-  const handleSaveToVault = async () => {
-    if (!completedFiles.length) return;
-    await addToVault(completedFiles, 'upscaler');
-    notify(`บันทึก ${completedFiles.length} ไฟล์ HD ลง Vault แล้ว`, 'success');
+  const handleExportFolder = async () => {
+    const done = items.filter((it) => it.status === 'done' && it.result);
+    if (!done.length) return;
+    try {
+      const ok = await exportToFolder(
+        done.map((d) => ({ name: d.result!.filename, blob: d.result!.blob }))
+      );
+      if (ok) notify(`บันทึก ${done.length} ไฟล์ HD ลงโฟลเดอร์เรียบร้อย`, 'success');
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        notify('ไม่สามารถบันทึกลงโฟลเดอร์ได้', 'error');
+      }
+    }
   };
 
   const openLightboxCompare = (item: QueueItem) => {
@@ -590,63 +598,56 @@ export const UpscalerModule: React.FC = () => {
 
   return (
     <div className="space-y-5">
-      {/* Header */}
-      <section className="studio-panel p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-1.5 text-[11px] font-mono-code px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400">
-            <Sparkles size={12} /> QUALITY STUDIO • ALL-IN-ONE HD ENHANCER
-          </div>
-          <h1 className="font-display text-2xl font-bold tracking-tight">
-            อัปคุณภาพไฟล์ HD ครบวงจร
+      {/* Header — matches Dark Repulser / Watermark Titanium / Media Forge */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="font-display text-xl font-bold flex items-center gap-2">
+            <Wand2 size={20} className="text-emerald-400" />
+            <span>Quality Studio</span>
+            <span className="text-xs font-normal text-[var(--text-muted)]">
+              All-in-One HD Enhancer
+            </span>
           </h1>
-          <p className="text-xs text-[var(--text-secondary)]">
-            ทำรูป HD 2x/4x • วิดีโอ 1080p/4K &amp; 60fps • เสียง Studio ตัดนอยส์ • เอกสาร PDF สแกนคมชัด • GIF HD
+          <p className="text-xs text-[var(--text-secondary)] mt-0.5">
+            ทำรูป HD 2x/4x • วิดีโอ 1080p/4K &amp; 60fps • เสียง Studio ตัดนอยส์ • เอกสาร PDF/Office • GIF HD
           </p>
         </div>
-      </section>
 
-      {/* Action Bar — show category tabs ONLY when queue has 2+ media types */}
-      {(activeCategoryTabs.length > 1 || completedFiles.length > 0) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <SendToMenu
+            currentModule="upscaler"
+            getFiles={() => completedFiles}
+            disabled={completedFiles.length === 0}
+          />
+          {supportsDirectoryPicker() && (
+            <button
+              type="button"
+              onClick={() => void handleExportFolder()}
+              disabled={completedFiles.length === 0}
+              className="studio-btn text-xs"
+            >
+              <FolderOutput size={14} /> บันทึกลงโฟลเดอร์
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleDownloadAllZip()}
+            disabled={completedFiles.length === 0}
+            className="studio-btn studio-btn-primary text-xs"
+          >
+            <Download size={14} /> ดาวน์โหลดทั้งหมด ({completedFiles.length})
+          </button>
+        </div>
+      </div>
+
+      {/* Show category tabs ONLY when queue has 2+ media types */}
+      {activeCategoryTabs.length > 1 && (
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            {activeCategoryTabs.length > 1 && (
-              <SlidingTabs
-                options={activeCategoryTabs}
-                value={category}
-                onChange={setCategory}
-              />
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {completedFiles.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleSaveToVault()}
-                  className="studio-btn text-xs"
-                >
-                  <FolderArchive size={14} className="text-[var(--accent)]" />
-                  เก็บลง Vault ({completedFiles.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleDownloadAllZip()}
-                  className="studio-btn text-xs !border-emerald-500/40 !text-emerald-300"
-                >
-                  {completedFiles.length > 1 ? <Package size={14} /> : <Download size={14} />}
-                  {completedFiles.length > 1
-                    ? `โหลดทั้งหมดเป็น ZIP (${completedFiles.length})`
-                    : 'ดาวน์โหลดไฟล์ HD'}
-                </button>
-                <SendToMenu
-                  currentModule="upscaler"
-                  getFiles={() => completedFiles}
-                  label="ส่งต่อไฟล์ HD"
-                />
-              </>
-            )}
-          </div>
+          <SlidingTabs
+            options={activeCategoryTabs}
+            value={category}
+            onChange={setCategory}
+          />
         </div>
       )}
 
