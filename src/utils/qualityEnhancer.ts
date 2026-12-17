@@ -1072,6 +1072,10 @@ function enhanceVideoWithWebGpuCanvas(
       rec.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) chunks.push(e.data);
       };
+      let encodeStartMs = 0;
+      let activeWallSec = 0;
+      let lastTickMs = 0;
+
       rec.onerror = () =>
         fail(`FALLBACK_FFMPEG:เกิดข้อผิดพลาดขณะบันทึกวิดีโอ (${targetW}×${targetH})`);
       rec.onstop = () => {
@@ -1083,9 +1087,32 @@ function enhanceVideoWithWebGpuCanvas(
           reject(new Error('FALLBACK_FFMPEG:ไม่ได้รับข้อมูลวิดีโอจากตัวบันทึก'));
           return;
         }
+        const outBlob = new Blob(chunks, { type: chosen.outMime });
+        const hasValidDur = Boolean(duration && isFinite(duration) && duration > 2);
+        if (hasValidDur) {
+          const driftLimit = Math.max(1.2, duration * 0.08);
+          if (activeWallSec > duration + driftLimit) {
+            reject(
+              new Error(
+                `FALLBACK_FFMPEG:ความเร็วอัดไม่ทันเวลาจริง (${activeWallSec.toFixed(1)} วิ vs ${duration.toFixed(1)} วิ — กันคลิปยืด/กระตุก)`
+              )
+            );
+            return;
+          }
+          const actualBps = (outBlob.size * 8) / duration;
+          const minAcceptableBps = Math.min(bps * 0.35, 1_800_000);
+          if (actualBps < minAcceptableBps) {
+            reject(
+              new Error(
+                `FALLBACK_FFMPEG:เบราว์เซอร์ลดบิตเรตต่ำเกินไป (${(actualBps / 1_000_000).toFixed(2)} Mbps — กันภาพแตก)`
+              )
+            );
+            return;
+          }
+        }
         onProgress(100, `อัปคุณภาพวิดีโอเสร็จสมบูรณ์ (${targetW}×${targetH})${audioNote}`);
         resolve({
-          blob: new Blob(chunks, { type: chosen.outMime }),
+          blob: outBlob,
           filename: outName,
           mimeType: chosen.outMime,
           engineUsed: `${glRenderer ? 'Web GPU HD Engine' : 'Web Canvas HD Engine'}${audioNote ? ' (เสียงสำรอง)' : ''}`,
@@ -1095,8 +1122,6 @@ function enhanceVideoWithWebGpuCanvas(
           height: targetH,
         });
       };
-
-      let encodeStartMs = 0;
       let lastTime = -1;
       let stalledSec = 0;
 
@@ -1127,13 +1152,21 @@ function enhanceVideoWithWebGpuCanvas(
       }, 1000);
 
       progressTimer = window.setInterval(() => {
-        if (settled || video.paused || video.ended) return;
+        const now = Date.now();
+        if (settled || video.paused || video.ended) {
+          lastTickMs = now;
+          return;
+        }
+        if (lastTickMs > 0) {
+          activeWallSec += Math.min(1, (now - lastTickMs) / 1000);
+        }
+        lastTickMs = now;
         const hasDur = Boolean(duration && isFinite(duration) && duration > 0);
         const pct = hasDur
           ? Math.max(5, Math.min(99, Math.round((video.currentTime / duration) * 100)))
           : Math.min(95, Math.max(5, Math.round(5 + (video.currentTime / (video.currentTime + 60)) * 90)));
         lastGpuPct = pct;
-        const elapsedSec = encodeStartMs ? (Date.now() - encodeStartMs) / 1000 : 0;
+        const elapsedSec = encodeStartMs ? (now - encodeStartMs) / 1000 : 0;
         const speed = elapsedSec > 0 ? video.currentTime / elapsedSec : 0;
         const remSec = hasDur && speed > 0 ? Math.max(0, (duration - video.currentTime) / speed) : 0;
         const etaText = hasDur && speed > 0 ? ` • เหลืออีก ${fmtEta(remSec)}` : '';
@@ -1144,6 +1177,9 @@ function enhanceVideoWithWebGpuCanvas(
       }, 250);
 
       video.onended = () => {
+        if (lastTickMs > 0) {
+          activeWallSec += Math.min(1, (Date.now() - lastTickMs) / 1000);
+        }
         drawFrame();
         onProgress(99, 'กำลังปิดและบันทึกไฟล์วิดีโอ...');
         if (rec && rec.state !== 'inactive') rec.stop();
@@ -1154,6 +1190,7 @@ function enhanceVideoWithWebGpuCanvas(
           await audioCtx.resume().catch(() => {});
         }
         encodeStartMs = Date.now();
+        lastTickMs = encodeStartMs;
         rec.start(1000);
         scheduleNextFrame();
         await video.play();
@@ -1223,23 +1260,37 @@ export async function enhanceVideoFile(
     }
   }
 
-  // Fast Path: Hardware-accelerated Web GPU (WebGL + MediaRecorder) real-time pipeline
+  // On mobile or 2K/4K targets, real-time MediaRecorder often drops frames, stretches duration,
+  // and starves bitrate. Route straight to offline frame-by-frame FFmpeg WASM for exact quality.
+  const isMobileDevice =
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  const skipRealtimeRecorder = isMobileDevice || opts.targetHeight >= 1440;
+
   let fallbackReason = '';
-  try {
-    return await enhanceVideoWithWebGpuCanvas(file, opts, signal, onProgress);
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : '';
-    if (signal.aborted || msg === 'USER_ABORT') {
-      throw new Error('ยกเลิกโดยผู้ใช้');
-    }
-    if (msg.startsWith('FALLBACK_FFMPEG')) {
-      fallbackReason = msg.split(':').slice(1).join(':').trim();
-      onProgress(
-        4,
-        `สลับไปใช้ FFmpeg WASM${fallbackReason ? ` (${fallbackReason})` : ''} — อาจช้ากว่าปกติ`
-      );
-    } else {
-      throw err;
+  if (skipRealtimeRecorder) {
+    fallbackReason = isMobileDevice
+      ? 'โหมดความคมชัดสูงบนมือถือ (กันภาพแตก/คลิปยืด)'
+      : 'ความละเอียด 2K/4K (เข้ารหัสทีละเฟรมเพื่อความคมชัด)';
+    onProgress(4, `ใช้ FFmpeg WASM (${fallbackReason})...`);
+  } else {
+    // Fast Path (Desktop <=1080p): Web GPU + MediaRecorder with post-encode quality & duration checks
+    try {
+      return await enhanceVideoWithWebGpuCanvas(file, opts, signal, onProgress);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (signal.aborted || msg === 'USER_ABORT') {
+        throw new Error('ยกเลิกโดยผู้ใช้');
+      }
+      if (msg.startsWith('FALLBACK_FFMPEG')) {
+        fallbackReason = msg.split(':').slice(1).join(':').trim();
+        onProgress(
+          4,
+          `สลับไปใช้ FFmpeg WASM${fallbackReason ? ` (${fallbackReason})` : ''} — เข้ารหัสทีละเฟรม`
+        );
+      } else {
+        throw err;
+      }
     }
   }
 
@@ -1281,7 +1332,7 @@ export async function enhanceVideoFile(
         '-c:v',
         'libx264',
         '-preset',
-        'ultrafast',
+        'superfast',
         '-pix_fmt',
         'yuv420p',
         '-b:v',
