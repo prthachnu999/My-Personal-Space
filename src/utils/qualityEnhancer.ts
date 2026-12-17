@@ -122,13 +122,37 @@ function clampByte(v: number): number {
 // ==========================================
 // 1. Companion Health & Capabilities
 // ==========================================
+function fmtSec(sec: number): string {
+  if (!isFinite(sec) || sec < 0) return '00:00';
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = Math.floor(sec % 60);
+  return h > 0
+    ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function fmtEta(sec: number): string {
+  const remaining = Math.max(1, Math.ceil(sec));
+  const hours = Math.floor(remaining / 3600);
+  const minutes = Math.floor((remaining % 3600) / 60);
+  const seconds = remaining % 60;
+  if (hours > 0) return `${hours} ชม. ${minutes} นาที`;
+  if (minutes > 0) return seconds > 0 ? `${minutes} นาที ${seconds} วิ` : `${minutes} นาที`;
+  return `${seconds} วิ`;
+}
+
+function parseHmsToSec(h: string, m: string, s: string): number {
+  return Number(h) * 3600 + Number(m) * 60 + Number(s);
+}
+
 export async function checkCompanionCapabilities(
   companionUrl: string
 ): Promise<CompanionCapabilities> {
   const base = companionUrl.replace(/\/+$/, '');
   try {
     const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 2200);
+    const timer = window.setTimeout(() => ctrl.abort(), 750);
     const res = await fetch(`${base}/health`, { signal: ctrl.signal });
     window.clearTimeout(timer);
     if (!res.ok) return { online: false, office: false, ffmpeg: false, realesrgan: false };
@@ -217,12 +241,52 @@ async function runFfmpegJob(
   };
   signal.addEventListener('abort', onAbort, { once: true });
 
-  const progressHandler = ({ progress }: { progress: number }) => {
-    if (!isFinite(progress) || progress <= 0) return;
-    const pct = Math.max(8, Math.min(98, Math.round(progress * 100)));
-    onProgress(pct, `${label}... ${pct}%`);
+  let startMs = 0;
+  let lastPct = 8;
+  let progressSeen = false;
+  let totalDurSec = 0;
+  let elapsedTimer: number | null = null;
+
+  const reportProgress = () => {
+    if (!startMs) return;
+    const elapsedSec = (Date.now() - startMs) / 1000;
+    const frac = lastPct / 100;
+    const eta =
+      progressSeen && frac > 0.03 && frac < 0.98
+        ? ` • จะเสร็จในอีก ${fmtEta((elapsedSec * (1 - frac)) / frac)}`
+        : '';
+    onProgress(lastPct, `${label}... ${lastPct}% • ใช้เวลา ${fmtSec(elapsedSec)}${eta}`);
   };
+
+  const progressHandler = ({ progress }: { progress: number }) => {
+    if (!isFinite(progress) || progress <= 0 || progress > 1.05) return;
+    progressSeen = true;
+    lastPct = Math.max(8, Math.min(98, Math.round(progress * 100)));
+    reportProgress();
+  };
+
+  const logHandler = ({ message }: { message: string }) => {
+    if (!message) return;
+    if (!totalDurSec) {
+      const dm = /Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(message);
+      if (dm) totalDurSec = parseHmsToSec(dm[1], dm[2], dm[3]);
+    }
+    if (totalDurSec > 0) {
+      const tm = /time=(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(message);
+      if (tm) {
+        const cur = parseHmsToSec(tm[1], tm[2], tm[3]);
+        const pct = Math.max(8, Math.min(98, Math.round((cur / totalDurSec) * 100)));
+        if (pct >= lastPct) {
+          progressSeen = true;
+          lastPct = pct;
+          reportProgress();
+        }
+      }
+    }
+  };
+
   ffmpeg.on('progress', progressHandler);
+  ffmpeg.on('log', logHandler);
 
   try {
     onProgress(5, 'กำลังเตรียมไฟล์เข้า FFmpeg...');
@@ -235,7 +299,9 @@ async function runFfmpegJob(
       await ffmpeg.writeFile(fallbackInput, await fetchFile(file));
     }
 
-    onProgress(8, `${label}...`);
+    startMs = Date.now();
+    onProgress(8, `${label}... 8% • ใช้เวลา 00:00`);
+    elapsedTimer = window.setInterval(reportProgress, 1000);
     const args = buildArgs(inputPath, outputName);
     const code = await ffmpeg.exec(args);
     if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
@@ -250,8 +316,10 @@ async function runFfmpegJob(
     onProgress(100, 'ประมวลผลเสร็จสมบูรณ์');
     return new Blob([bytes], { type: outputMime });
   } finally {
+    if (elapsedTimer !== null) window.clearInterval(elapsedTimer);
     signal.removeEventListener('abort', onAbort);
     ffmpeg.off('progress', progressHandler);
+    ffmpeg.off('log', logHandler);
     if (mounted) {
       try {
         await ffmpeg.unmount(mountDir);
@@ -602,8 +670,501 @@ export async function enhanceImageFile(
 }
 
 // ==========================================
-// 4. Video HD & Smooth Engine
+// 4. Video HD & Smooth Engine (Web GPU + FFmpeg fallback)
 // ==========================================
+interface VideoGlRenderer {
+  draw: (video: HTMLVideoElement) => void;
+  dispose: () => void;
+}
+
+function createVideoGlRenderer(
+  canvas: HTMLCanvasElement,
+  srcW: number,
+  srcH: number,
+  opts: VideoEnhanceOptions
+): VideoGlRenderer | null {
+  const gl = canvas.getContext('webgl', {
+    alpha: false,
+    antialias: false,
+    depth: false,
+    stencil: false,
+    preserveDrawingBuffer: false,
+    powerPreference: 'high-performance',
+  });
+  if (!gl) return null;
+
+  const vsSrc = `
+    attribute vec2 a_pos;
+    varying vec2 v_uv;
+    void main() {
+      v_uv = a_pos * 0.5 + 0.5;
+      gl_Position = vec4(a_pos, 0.0, 1.0);
+    }
+  `;
+  const fsSrc = `
+    precision mediump float;
+    uniform sampler2D u_tex;
+    uniform vec2 u_texel;
+    uniform float u_sharpen;
+    uniform float u_denoise;
+    uniform float u_vibrance;
+    varying vec2 v_uv;
+    void main() {
+      vec3 c = texture2D(u_tex, v_uv).rgb;
+      vec3 n = texture2D(u_tex, v_uv + vec2(0.0, u_texel.y)).rgb;
+      vec3 s = texture2D(u_tex, v_uv - vec2(0.0, u_texel.y)).rgb;
+      vec3 e = texture2D(u_tex, v_uv + vec2(u_texel.x, 0.0)).rgb;
+      vec3 w = texture2D(u_tex, v_uv - vec2(u_texel.x, 0.0)).rgb;
+
+      vec3 col = c;
+      if (u_denoise > 0.5) {
+        vec3 dn = n - c; float wn = exp(-dot(dn, dn) * 45.0);
+        vec3 ds = s - c; float ws = exp(-dot(ds, ds) * 45.0);
+        vec3 de = e - c; float we = exp(-dot(de, de) * 45.0);
+        vec3 dw = w - c; float ww = exp(-dot(dw, dw) * 45.0);
+        float wSum = 1.0 + wn + ws + we + ww;
+        col = (c + n * wn + s * ws + e * we + w * ww) / wSum;
+      }
+
+      if (u_sharpen > 0.01) {
+        vec3 blur = (n + s + e + w) * 0.25;
+        col = clamp(col + (col - blur) * u_sharpen, 0.0, 1.0);
+      }
+
+      if (u_vibrance > 0.5) {
+        col = clamp((col - 0.5) * 1.06 + 0.51, 0.0, 1.0);
+        float luma = dot(col, vec3(0.299, 0.587, 0.114));
+        col = clamp(mix(vec3(luma), col, 1.12), 0.0, 1.0);
+      }
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+
+  const compile = (type: number, src: string): WebGLShader | null => {
+    const sh = gl.createShader(type);
+    if (!sh) return null;
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      gl.deleteShader(sh);
+      return null;
+    }
+    return sh;
+  };
+
+  const vs = compile(gl.VERTEX_SHADER, vsSrc);
+  const fs = compile(gl.FRAGMENT_SHADER, fsSrc);
+  if (!vs || !fs) {
+    if (vs) gl.deleteShader(vs);
+    if (fs) gl.deleteShader(fs);
+    return null;
+  }
+
+  const prog = gl.createProgram();
+  if (!prog) {
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    return null;
+  }
+  gl.attachShader(prog, vs);
+  gl.attachShader(prog, fs);
+  gl.linkProgram(prog);
+  gl.deleteShader(vs);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+    gl.deleteProgram(prog);
+    return null;
+  }
+
+  const buf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+  const aPos = gl.getAttribLocation(prog, 'a_pos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  const tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+  gl.useProgram(prog);
+  gl.uniform1i(gl.getUniformLocation(prog, 'u_tex'), 0);
+  gl.uniform2f(gl.getUniformLocation(prog, 'u_texel'), 1 / Math.max(1, srcW), 1 / Math.max(1, srcH));
+  gl.uniform1f(gl.getUniformLocation(prog, 'u_sharpen'), opts.sharpen > 0 ? (opts.sharpen / 100) * 1.15 : 0);
+  gl.uniform1f(gl.getUniformLocation(prog, 'u_denoise'), opts.denoise ? 1 : 0);
+  gl.uniform1f(gl.getUniformLocation(prog, 'u_vibrance'), opts.vibrance ? 1 : 0);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+
+  return {
+    draw(video: HTMLVideoElement) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    },
+    dispose() {
+      gl.deleteTexture(tex);
+      gl.deleteBuffer(buf);
+      gl.deleteProgram(prog);
+    },
+  };
+}
+
+function enhanceVideoWithWebGpuCanvas(
+  file: File,
+  opts: VideoEnhanceOptions,
+  signal: AbortSignal,
+  onProgress: (pct: number, msg: string) => void
+): Promise<EnhanceResult> {
+  if (typeof MediaRecorder === 'undefined') {
+    return Promise.reject(new Error('FALLBACK_FFMPEG'));
+  }
+
+  const mimeCandidates = [
+    { mime: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', outMime: 'video/mp4', ext: 'mp4' },
+    { mime: 'video/mp4;codecs=avc1,mp4a.40.2', outMime: 'video/mp4', ext: 'mp4' },
+    { mime: 'video/mp4;codecs=avc1', outMime: 'video/mp4', ext: 'mp4' },
+    { mime: 'video/mp4', outMime: 'video/mp4', ext: 'mp4' },
+    { mime: 'video/webm;codecs=vp9,opus', outMime: 'video/webm', ext: 'webm' },
+    { mime: 'video/webm;codecs=vp8,opus', outMime: 'video/webm', ext: 'webm' },
+    { mime: 'video/webm', outMime: 'video/webm', ext: 'webm' },
+  ];
+  const chosen = mimeCandidates.find((c) => MediaRecorder.isTypeSupported(c.mime));
+  if (!chosen) {
+    return Promise.reject(new Error('FALLBACK_FFMPEG'));
+  }
+
+  const tag = opts.targetHeight ? `${opts.targetHeight}p` : 'HD';
+  const outName = `${stripExt(file.name)}_${tag}${opts.fpsMode !== 'keep' ? '_60fps' : ''}.${chosen.ext}`;
+
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const video = document.createElement('video');
+    video.src = url;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.crossOrigin = 'anonymous';
+    video.style.cssText =
+      'position:fixed;top:-9999px;left:-9999px;width:2px;height:2px;opacity:0.001;pointer-events:none;';
+    document.body.appendChild(video);
+
+    let rec: MediaRecorder | null = null;
+    let glRenderer: VideoGlRenderer | null = null;
+    let audioCtx: AudioContext | null = null;
+    let rafId: number | null = null;
+    let vfcId: number | null = null;
+    let progressTimer: number | null = null;
+    let stallTimer: number | null = null;
+    let metaTimer: number | null = null;
+    let settled = false;
+
+    const vidExt = video as HTMLVideoElement & {
+      captureStream?: () => MediaStream;
+      requestVideoFrameCallback?: (cb: () => void) => number;
+      cancelVideoFrameCallback?: (id: number) => void;
+    };
+
+    const cleanup = () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      if (vfcId !== null && vidExt.cancelVideoFrameCallback) vidExt.cancelVideoFrameCallback(vfcId);
+      if (progressTimer !== null) window.clearInterval(progressTimer);
+      if (stallTimer !== null) window.clearInterval(stallTimer);
+      if (metaTimer !== null) window.clearTimeout(metaTimer);
+      try {
+        glRenderer?.dispose();
+      } catch {
+        // ignore
+      }
+      try {
+        if (audioCtx && audioCtx.state !== 'closed') void audioCtx.close();
+      } catch {
+        // ignore
+      }
+      try {
+        video.pause();
+        video.removeAttribute('src');
+        video.load();
+        video.remove();
+      } catch {
+        // ignore
+      }
+      URL.revokeObjectURL(url);
+    };
+
+    const fail = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', onAbort);
+      try {
+        if (rec && rec.state !== 'inactive') rec.stop();
+      } catch {
+        // ignore
+      }
+      cleanup();
+      reject(new Error(reason));
+    };
+
+    const onVisibilityChange = () => {
+      if (settled) return;
+      if (document.visibilityState === 'hidden') {
+        try {
+          if (rec && rec.state === 'recording') rec.pause();
+          if (!video.paused && !video.ended) video.pause();
+          onProgress(lastGpuPct, 'หยุดพักชั่วคราว (สลับหน้าจอ/ล็อกจอ) — กลับมาหน้านี้เพื่อทำต่อ');
+        } catch {
+          // ignore
+        }
+      } else {
+        try {
+          if (rec && rec.state === 'paused') rec.resume();
+          if (video.paused && !video.ended) {
+            onProgress(lastGpuPct, 'กำลังอัปคุณภาพ GPU ต่อ...');
+            void video.play().catch(() => {
+              fail('FALLBACK_FFMPEG:เบราว์เซอร์บล็อกการเล่นต่อหลังสลับหน้าจอ');
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    let lastGpuPct = 3;
+    const onAbort = () => fail('USER_ABORT');
+    signal.addEventListener('abort', onAbort, { once: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
+
+    onProgress(3, 'กำลังเปิดวิดีโอด้วยเอนจิน Web GPU HD...');
+    metaTimer = window.setTimeout(
+      () => fail('FALLBACK_FFMPEG:โหลดข้อมูลวิดีโอเกินเวลา (โคเดกอาจไม่รองรับ)'),
+      12000
+    );
+    video.onerror = () => fail('FALLBACK_FFMPEG:เบราว์เซอร์เล่นไฟล์ต้นฉบับนี้ไม่ได้โดยตรง');
+
+    video.onloadedmetadata = async () => {
+      if (metaTimer !== null) {
+        window.clearTimeout(metaTimer);
+        metaTimer = null;
+      }
+      const origW = video.videoWidth;
+      const origH = video.videoHeight;
+      const duration = video.duration;
+      if (!origW || !origH) {
+        fail('FALLBACK_FFMPEG:ไม่พบขนาดภาพของวิดีโอ');
+        return;
+      }
+
+      let targetW = origW;
+      let targetH = origH;
+      if (opts.targetHeight > 0) {
+        if (origH > origW) {
+          // Portrait video: targetHeight applies to shorter side (width) so 1080p = 1080x1920
+          targetW = opts.targetHeight;
+          targetH = Math.round((origH * targetW) / origW);
+          if (targetH > 3840) {
+            targetH = 3840;
+            targetW = Math.round((origW * targetH) / origH);
+          }
+        } else {
+          targetH = opts.targetHeight;
+          targetW = Math.round((origW * targetH) / origH);
+          if (targetW > 3840) {
+            targetW = 3840;
+            targetH = Math.round((origH * targetW) / origW);
+          }
+        }
+      }
+      targetW = Math.max(2, targetW - (targetW % 2));
+      targetH = Math.max(2, targetH - (targetH % 2));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      if (typeof canvas.captureStream !== 'function') {
+        fail('FALLBACK_FFMPEG:เบราว์เซอร์ไม่รองรับ canvas.captureStream');
+        return;
+      }
+
+      glRenderer = createVideoGlRenderer(canvas, origW, origH, opts);
+      let ctx2d: CanvasRenderingContext2D | null = null;
+      if (!glRenderer) {
+        ctx2d = canvas.getContext('2d');
+        if (!ctx2d) {
+          fail('FALLBACK_FFMPEG:ไม่สามารถเปิดเอนจิน WebGL/Canvas ได้');
+          return;
+        }
+        ctx2d.imageSmoothingEnabled = true;
+        ctx2d.imageSmoothingQuality = 'high';
+      }
+
+      const drawFrame = () => {
+        if (video.readyState < 2) return;
+        if (glRenderer) {
+          glRenderer.draw(video);
+        } else if (ctx2d) {
+          ctx2d.filter = opts.vibrance ? 'contrast(1.06) saturate(1.12) brightness(1.01)' : 'none';
+          ctx2d.drawImage(video, 0, 0, targetW, targetH);
+        }
+      };
+
+      const targetFps = opts.fpsMode === 'keep' ? 30 : 60;
+      const stream = canvas.captureStream(targetFps);
+
+      // Route audio silently via Web Audio API so output retains audio without playing on speakers
+      let audioAttached = false;
+      let audioNote = '';
+      try {
+        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          audioCtx = new AudioCtx();
+          const source = audioCtx.createMediaElementSource(video);
+          const dest = audioCtx.createMediaStreamDestination();
+          if (opts.cleanAudio) {
+            const hp = audioCtx.createBiquadFilter();
+            hp.type = 'highpass';
+            hp.frequency.value = 80;
+            const comp = audioCtx.createDynamicsCompressor();
+            comp.threshold.value = -20;
+            comp.ratio.value = 3;
+            comp.attack.value = 0.005;
+            comp.release.value = 0.06;
+            source.connect(hp);
+            hp.connect(comp);
+            comp.connect(dest);
+          } else {
+            source.connect(dest);
+          }
+          dest.stream.getAudioTracks().forEach((t) => stream.addTrack(t));
+          audioAttached = true;
+        }
+      } catch {
+        audioNote = ' • Web Audio ไม่พร้อม (ใช้เสียงสำรอง)';
+      }
+      if (!audioAttached) {
+        video.muted = true;
+        try {
+          const cap = vidExt.captureStream?.();
+          const tracks = cap?.getAudioTracks() || [];
+          tracks.forEach((t) => stream.addTrack(t));
+          if (tracks.length === 0) {
+            audioNote = ' • ไม่พบแทร็กเสียง (อาจได้ไฟล์ไม่มีเสียง)';
+          }
+        } catch {
+          audioNote = ' • เบราว์เซอร์บล็อกการดึงเสียง';
+        }
+      }
+
+      const bps = Math.max(2_500_000, Math.round(opts.bitrateMbps * 1_000_000));
+      try {
+        rec = new MediaRecorder(stream, { mimeType: chosen.mime, videoBitsPerSecond: bps });
+      } catch {
+        fail(`FALLBACK_FFMPEG:เบราว์เซอร์ไม่รองรับการบันทึกความละเอียด ${targetW}×${targetH}`);
+        return;
+      }
+
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+      rec.onerror = () =>
+        fail(`FALLBACK_FFMPEG:เกิดข้อผิดพลาดขณะบันทึกวิดีโอ (${targetW}×${targetH})`);
+      rec.onstop = () => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        cleanup();
+        if (!chunks.length) {
+          reject(new Error('FALLBACK_FFMPEG:ไม่ได้รับข้อมูลวิดีโอจากตัวบันทึก'));
+          return;
+        }
+        onProgress(100, `อัปคุณภาพวิดีโอเสร็จสมบูรณ์ (${targetW}×${targetH})${audioNote}`);
+        resolve({
+          blob: new Blob(chunks, { type: chosen.outMime }),
+          filename: outName,
+          mimeType: chosen.outMime,
+          engineUsed: `${glRenderer ? 'Web GPU HD Engine' : 'Web Canvas HD Engine'}${audioNote ? ' (เสียงสำรอง)' : ''}`,
+          origWidth: origW,
+          origHeight: origH,
+          width: targetW,
+          height: targetH,
+        });
+      };
+
+      let encodeStartMs = 0;
+      let lastTime = -1;
+      let stalledSec = 0;
+
+      const scheduleNextFrame = () => {
+        if (settled || video.ended) return;
+        if (vidExt.requestVideoFrameCallback) {
+          vfcId = vidExt.requestVideoFrameCallback(() => {
+            if (!video.paused && !video.ended) drawFrame();
+            scheduleNextFrame();
+          });
+        } else {
+          rafId = window.requestAnimationFrame(() => {
+            if (!video.paused && !video.ended) drawFrame();
+            scheduleNextFrame();
+          });
+        }
+      };
+
+      stallTimer = window.setInterval(() => {
+        if (video.ended || document.visibilityState === 'hidden' || video.paused) return;
+        if (Math.abs(video.currentTime - lastTime) < 0.05) {
+          stalledSec += 1;
+          if (stalledSec >= 10) fail('FALLBACK_FFMPEG:วิดีโอค้างเกิน 10 วินาที');
+        } else {
+          lastTime = video.currentTime;
+          stalledSec = 0;
+        }
+      }, 1000);
+
+      progressTimer = window.setInterval(() => {
+        if (settled || video.paused || video.ended) return;
+        const hasDur = Boolean(duration && isFinite(duration) && duration > 0);
+        const pct = hasDur
+          ? Math.max(5, Math.min(99, Math.round((video.currentTime / duration) * 100)))
+          : Math.min(95, Math.max(5, Math.round(5 + (video.currentTime / (video.currentTime + 60)) * 90)));
+        lastGpuPct = pct;
+        const elapsedSec = encodeStartMs ? (Date.now() - encodeStartMs) / 1000 : 0;
+        const speed = elapsedSec > 0 ? video.currentTime / elapsedSec : 0;
+        const remSec = hasDur && speed > 0 ? Math.max(0, (duration - video.currentTime) / speed) : 0;
+        const etaText = hasDur && speed > 0 ? ` • เหลืออีก ${fmtEta(remSec)}` : '';
+        onProgress(
+          pct,
+          `กำลังอัปคุณภาพ GPU (${targetW}×${targetH}) ${pct}% • ${fmtSec(elapsedSec)}${etaText}${audioNote}`
+        );
+      }, 250);
+
+      video.onended = () => {
+        drawFrame();
+        onProgress(99, 'กำลังปิดและบันทึกไฟล์วิดีโอ...');
+        if (rec && rec.state !== 'inactive') rec.stop();
+      };
+
+      try {
+        if (audioCtx && audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => {});
+        }
+        encodeStartMs = Date.now();
+        rec.start(1000);
+        scheduleNextFrame();
+        await video.play();
+        drawFrame();
+      } catch {
+        fail('FALLBACK_FFMPEG:เบราว์เซอร์บล็อกการเล่นวิดีโออัตโนมัติ (Autoplay)');
+      }
+    };
+  });
+}
+
 export async function enhanceVideoFile(
   file: File,
   opts: VideoEnhanceOptions,
@@ -614,7 +1175,7 @@ export async function enhanceVideoFile(
   const tag = opts.targetHeight ? `${opts.targetHeight}p` : 'HD';
   const outName = `${stripExt(file.name)}_${tag}${opts.fpsMode !== 'keep' ? '_60fps' : ''}.mp4`;
 
-  // Try Local Companion Native FFmpeg first (much faster & handles 4K / long videos)
+  // Try Local Companion Native FFmpeg first if explicitly running
   if (opts.engine !== 'web') {
     const caps = await checkCompanionCapabilities(opts.companionUrl);
     if (caps.online && caps.ffmpeg) {
@@ -662,30 +1223,51 @@ export async function enhanceVideoFile(
     }
   }
 
-  // Web FFmpeg WASM pipeline
+  // Fast Path: Hardware-accelerated Web GPU (WebGL + MediaRecorder) real-time pipeline
+  let fallbackReason = '';
+  try {
+    return await enhanceVideoWithWebGpuCanvas(file, opts, signal, onProgress);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '';
+    if (signal.aborted || msg === 'USER_ABORT') {
+      throw new Error('ยกเลิกโดยผู้ใช้');
+    }
+    if (msg.startsWith('FALLBACK_FFMPEG')) {
+      fallbackReason = msg.split(':').slice(1).join(':').trim();
+      onProgress(
+        4,
+        `สลับไปใช้ FFmpeg WASM${fallbackReason ? ` (${fallbackReason})` : ''} — อาจช้ากว่าปกติ`
+      );
+    } else {
+      throw err;
+    }
+  }
+
+  // Fallback Path: Optimized Web FFmpeg WASM (for codecs browser can't play, e.g. HEVC/MKV)
   const vfParts: string[] = [];
   if (opts.targetHeight > 0) {
-    vfParts.push(`scale=-2:${opts.targetHeight}:flags=lanczos`);
+    // Portrait-aware scaling: keep shorter side = targetHeight (landscape: -2:H, portrait: H:-2)
+    vfParts.push(
+      `scale='if(gte(iw,ih),-2,${opts.targetHeight})':'if(gte(iw,ih),${opts.targetHeight},-2)':flags=bicubic`
+    );
   } else {
-    vfParts.push('scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=lanczos');
+    vfParts.push('scale=trunc(iw/2)*2:trunc(ih/2)*2:flags=bicubic');
   }
   if (opts.denoise) {
-    vfParts.push('hqdn3d=1.5:1.5:5:5');
+    vfParts.push('hqdn3d=1.2:1.2:3:3');
   }
   if (opts.sharpen > 0) {
     const luma = (0.35 + (opts.sharpen / 100) * 1.15).toFixed(2);
-    vfParts.push(`unsharp=5:5:${luma}:5:5:0.0`);
+    vfParts.push(`unsharp=3:3:${luma}:3:3:0.0`);
   }
   if (opts.vibrance) {
     vfParts.push('eq=contrast=1.06:saturation=1.12:brightness=0.01');
   }
-  if (opts.fpsMode === '60') {
+  if (opts.fpsMode === '60' || opts.fpsMode === 'smooth60') {
     vfParts.push('fps=60');
-  } else if (opts.fpsMode === 'smooth60') {
-    vfParts.push('minterpolate=fps=60:mi_mode=blend');
   }
 
-  const kbps = Math.max(2500, Math.round(opts.bitrateMbps * 1000));
+  const kbps = Math.max(1500, Math.round(opts.bitrateMbps * 1000));
   const blob = await runFfmpegJob(
     file,
     'mp4',
@@ -699,7 +1281,7 @@ export async function enhanceVideoFile(
         '-c:v',
         'libx264',
         '-preset',
-        'veryfast',
+        'ultrafast',
         '-pix_fmt',
         'yuv420p',
         '-b:v',

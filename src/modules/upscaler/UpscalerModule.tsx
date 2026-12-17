@@ -53,6 +53,15 @@ import {
   VideoFpsMode,
   VideoTargetHeight,
 } from '../../utils/qualityEnhancer';
+import {
+  formatMediaBitrate,
+  formatMediaDuration,
+  formatMegapixels,
+  formatSampleRate,
+  getVideoQualityLabel,
+  MediaMetadata,
+  probeMediaFile,
+} from '../../utils/mediaProbe';
 
 interface QueueItem {
   id: string;
@@ -62,6 +71,7 @@ interface QueueItem {
   progress: number;
   message: string;
   beforeUrl: string;
+  meta?: MediaMetadata;
   result?: EnhanceResult;
   afterUrl?: string;
   beforeCompareUrl?: string;
@@ -117,7 +127,9 @@ export const UpscalerModule: React.FC = () => {
   const [vidVibrance, setVidVibrance] = useState(true);
   const [vidFps, setVidFps] = useState<VideoFpsMode>('keep');
   const [vidCleanAudio, setVidCleanAudio] = useState(false);
-  const [vidBitrate, setVidBitrate] = useState(12);
+  const [vidBitrate, setVidBitrate] = useState(5);
+  const [beforeVideoError, setBeforeVideoError] = useState(false);
+  const [afterVideoError, setAfterVideoError] = useState(false);
 
   // Audio options
   const [audPreset, setAudPreset] = useState<AudioEnhancePreset>('podcast');
@@ -140,12 +152,22 @@ export const UpscalerModule: React.FC = () => {
 
   useEffect(() => {
     setPreviewPageIdx(0);
+    setBeforeVideoError(false);
+    setAfterVideoError(false);
   }, [selectedId, category]);
 
   // Auto-generate instant first-page cover preview for uploaded PDF & Office files before processing
+  const docCoverBlobsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    return () => {
+      docCoverBlobsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      docCoverBlobsRef.current.clear();
+    };
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
-    const createdBlobUrls: string[] = [];
 
     (async () => {
       for (const it of items) {
@@ -160,8 +182,10 @@ export const UpscalerModule: React.FC = () => {
             const { inspectOfficeFile } = await import('../../utils/officeDoc');
             const info = await inspectOfficeFile(it.file);
             if (!cancelled && info.thumbUrl) {
-              createdBlobUrls.push(info.thumbUrl);
+              docCoverBlobsRef.current.add(info.thumbUrl);
               setDocCovers((prev) => ({ ...prev, [it.id]: info.thumbUrl! }));
+            } else if (cancelled && info.thumbUrl) {
+              URL.revokeObjectURL(info.thumbUrl);
             }
           } else if (isPdf) {
             const pdfjs = await import('pdfjs-dist');
@@ -199,7 +223,6 @@ export const UpscalerModule: React.FC = () => {
 
     return () => {
       cancelled = true;
-      createdBlobUrls.forEach((u) => URL.revokeObjectURL(u));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items]);
@@ -259,6 +282,13 @@ export const UpscalerModule: React.FC = () => {
       setItems((prev) => [...newItems, ...prev]);
       setSelectedId(newItems[0].id);
       notify(`เพิ่ม ${files.length} ไฟล์เข้าคิว Quality Studio แล้ว`, 'info');
+
+      // Probe genuine container/media metadata in background (zero guessing)
+      for (const item of newItems) {
+        void probeMediaFile(item.file).then((meta) => {
+          setItems((prev) => prev.map((x) => (x.id === item.id ? { ...x, meta } : x)));
+        });
+      }
     },
     [category, notify]
   );
@@ -315,11 +345,16 @@ export const UpscalerModule: React.FC = () => {
     setDocCovers({});
   };
 
-  const runItem = async (item: QueueItem, signal: AbortSignal): Promise<EnhanceResult> => {
+  const runItem = async (
+    item: QueueItem,
+    signal: AbortSignal,
+    onProgressExtra?: (pct: number, msg: string) => void
+  ): Promise<EnhanceResult> => {
     const onProgress = (pct: number, msg: string) => {
       setItems((prev) =>
         prev.map((x) => (x.id === item.id ? { ...x, progress: pct, message: msg } : x))
       );
+      onProgressExtra?.(pct, msg);
     };
 
     if (item.category === 'image') {
@@ -425,7 +460,13 @@ export const UpscalerModule: React.FC = () => {
       });
 
       try {
-        const result = await runItem(item, ctrl.signal);
+        const result = await runItem(item, ctrl.signal, (pct, msg) => {
+          const overall = Math.min(99, Math.max(1, Math.round(((i + pct / 100) / queue.length) * 100)));
+          updateTask(taskId, {
+            progress: overall,
+            detail: `ไฟล์ ${i + 1}/${queue.length}: ${item.file.name} • ${msg}`,
+          });
+        });
         const afterUrl = URL.createObjectURL(result.blob);
         const beforeCompareUrl = result.beforePreviewBlob
           ? URL.createObjectURL(result.beforePreviewBlob)
@@ -467,6 +508,7 @@ export const UpscalerModule: React.FC = () => {
           })
         );
         setPreviewPageIdx(0);
+        setAfterVideoError(false);
         newlyCompleted.push(new File([result.blob], result.filename, { type: result.mimeType }));
         doneCount++;
       } catch (err) {
@@ -744,6 +786,86 @@ export const UpscalerModule: React.FC = () => {
             subtitle="รูปภาพ • วิดีโอ • เสียง • เอกสาร PDF/Office • GIF (เลือกหลายไฟล์พร้อมกันได้)"
           />
 
+          {/* Capability Summary Card — shown while queue is empty so left column feels balanced */}
+          {categoryItems.length === 0 && (
+            <div className="studio-panel p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-xs font-semibold flex items-center gap-1.5 text-[var(--text-primary)]">
+                  <Sparkles size={14} className="text-emerald-400" />
+                  โหมดที่รองรับ (เลือกให้อัตโนมัติตามไฟล์)
+                </h2>
+                <span className="text-[10px] font-mono-code text-[var(--text-muted)]">6 โหมด HD</span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                {[
+                  {
+                    icon: <ImageIcon size={14} />,
+                    color: '#10b981',
+                    title: 'รูปภาพ HD',
+                    desc: 'ขยาย 2x–4x • โหมด Photo/Anime/Text • ลดนอยส์ + เพิ่มคมชัด',
+                  },
+                  {
+                    icon: <Film size={14} />,
+                    color: '#06b6d4',
+                    title: 'วิดีโอ HD',
+                    desc: 'อัป 1080p–4K • 60 FPS • เอนจิน Web GPU + คลีนเสียงพูด',
+                  },
+                  {
+                    icon: <Music size={14} />,
+                    color: '#f59e0b',
+                    title: 'เสียง Studio',
+                    desc: 'ตัดเสียงซ่า/ลม • พรีเซ็ต Podcast/Music • ปรับดัง -14 LUFS',
+                  },
+                  {
+                    icon: <FileText size={14} />,
+                    color: '#a855f7',
+                    title: 'เอกสาร PDF HD',
+                    desc: 'ลบเงาพื้นหลัง • ขยายคมชัด 2x–3x • ส่งออก PDF หรือ PNG',
+                  },
+                  {
+                    icon: <Presentation size={14} />,
+                    color: '#f97316',
+                    title: 'Office HD',
+                    desc: 'อัปคมชัดภาพใน PPTX / DOCX / XLSX • พรีวิวเทียบทุกหน้า',
+                  },
+                  {
+                    icon: <Clapperboard size={14} />,
+                    color: '#ec4899',
+                    title: 'GIF HD',
+                    desc: 'ขยายคมชัด 2x • ลื่นขึ้น 24–30 FPS • แปลงเป็น MP4 ได้',
+                  },
+                ].map((m) => (
+                  <div
+                    key={m.title}
+                    className="flex items-start gap-2.5 p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]"
+                  >
+                    <div
+                      className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
+                      style={{
+                        backgroundColor: `${m.color}1f`,
+                        color: m.color,
+                        border: `1px solid ${m.color}40`,
+                      }}
+                    >
+                      {m.icon}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-[12px] text-[var(--text-primary)] leading-tight">
+                        {m.title}
+                      </div>
+                      <p className="text-[11px] text-[var(--text-muted)] mt-0.5 leading-snug">
+                        {m.desc}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)] text-center pt-0.5">
+                โยนไฟล์เข้าช่องด้านบน แล้วแผงตั้งค่าของโหมดนั้นจะเปิดขึ้นให้ทันที
+              </p>
+            </div>
+          )}
+
           {/* Controls Panel — shown once user has uploaded files */}
           {categoryItems.length > 0 && (
           <div className="studio-panel p-4 space-y-4">
@@ -931,6 +1053,14 @@ export const UpscalerModule: React.FC = () => {
                       </button>
                     ))}
                   </div>
+                  {vidHeight >= 1440 && (
+                    <div className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-2.5 py-1.5 text-[11px] text-amber-200/90 leading-snug">
+                      <AlertCircle size={13} className="shrink-0 mt-0.5 text-amber-400" />
+                      <span>
+                        มือถือบางรุ่นรองรับการบันทึก GPU สูงสุด 1080p หากเลือก 2K/4K อาจสลับไปใช้ FFmpeg WASM ที่ช้ากว่าปกติ
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div>
@@ -981,12 +1111,28 @@ export const UpscalerModule: React.FC = () => {
                   </div>
                   <input
                     type="range"
-                    min={4}
+                    min={2}
                     max={30}
                     value={vidBitrate}
                     onChange={(e) => setVidBitrate(Number(e.target.value))}
                     className="w-full accent-cyan-400"
                   />
+                  <p className="text-[10px] text-[var(--text-muted)] mt-1">
+                    แนะนำ 4–6 Mbps สำหรับ 1080p (ค่าสูงขึ้นไฟล์จะใหญ่ตาม)
+                  </p>
+                  {selectedItem?.meta?.durationSec && selectedItem.meta.durationSec > 0 && (
+                    <p className="text-[10px] text-cyan-300/90 mt-1 font-mono-code">
+                      {selectedItem.meta.bitrateKbps
+                        ? `บิตเรตต้นฉบับ: ${formatMediaBitrate(selectedItem.meta.bitrateKbps)} • `
+                        : ''}
+                      คาดการณ์ขนาดไฟล์ใหม่ที่ {vidBitrate} Mbps: ~{' '}
+                      {formatBytes(
+                        Math.round(
+                          (selectedItem.meta.durationSec * (vidBitrate * 1000 + 192) * 1000) / 8
+                        )
+                      )}
+                    </p>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
@@ -1488,6 +1634,90 @@ export const UpscalerModule: React.FC = () => {
               )}
             </div>
 
+            {selectedItem && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
+                <span className="text-[var(--text-muted)] font-medium mr-1">ข้อมูลต้นฉบับ:</span>
+                <span className="px-2 py-0.5 rounded-md bg-[var(--bg-input)] text-[var(--text-secondary)] font-mono-code">
+                  {formatBytes(selectedItem.file.size)}
+                </span>
+                {selectedItem.meta?.container && (
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-input)] text-[var(--text-secondary)] font-mono-code">
+                    {selectedItem.meta.container}
+                  </span>
+                )}
+                {selectedItem.meta?.width && selectedItem.meta?.height && (
+                  <span className="px-2 py-0.5 rounded-md bg-cyan-500/10 border border-cyan-500/25 text-cyan-300 font-mono-code">
+                    {selectedItem.meta.kind === 'video'
+                      ? `${getVideoQualityLabel(selectedItem.meta.width, selectedItem.meta.height)} (${selectedItem.meta.width}×${selectedItem.meta.height})`
+                      : `${selectedItem.meta.width}×${selectedItem.meta.height} px`}
+                  </span>
+                )}
+                {selectedItem.meta?.kind === 'image' &&
+                  formatMegapixels(selectedItem.meta.width, selectedItem.meta.height) && (
+                    <span className="px-2 py-0.5 rounded-md bg-[var(--bg-input)] text-[var(--text-secondary)] font-mono-code">
+                      {formatMegapixels(selectedItem.meta.width, selectedItem.meta.height)}
+                    </span>
+                  )}
+                {selectedItem.meta?.frameCount && (
+                  <span className="px-2 py-0.5 rounded-md bg-pink-500/10 border border-pink-500/25 text-pink-300 font-mono-code">
+                    {selectedItem.meta.frameCount} เฟรม
+                  </span>
+                )}
+                {selectedItem.meta?.pageCount && selectedItem.meta?.pageUnit && (
+                  <span className="px-2 py-0.5 rounded-md bg-purple-500/10 border border-purple-500/25 text-purple-300 font-mono-code">
+                    {selectedItem.meta.pageCount} {selectedItem.meta.pageUnit}
+                  </span>
+                )}
+                {selectedItem.meta?.mediaCount && (
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-input)] text-[var(--text-secondary)] font-mono-code">
+                    รูปฝัง {selectedItem.meta.mediaCount} รูป
+                  </span>
+                )}
+                {selectedItem.meta?.durationSec && (
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-input)] text-[var(--text-secondary)] font-mono-code">
+                    ยาว {formatMediaDuration(selectedItem.meta.durationSec)}
+                  </span>
+                )}
+                {selectedItem.meta?.fps && (
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-input)] text-[var(--text-secondary)] font-mono-code">
+                    {selectedItem.meta.fps} fps
+                  </span>
+                )}
+                {selectedItem.meta?.bitrateKbps && (
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 border border-emerald-500/25 text-emerald-300 font-mono-code">
+                    บิตเรตเฉลี่ย {formatMediaBitrate(selectedItem.meta.bitrateKbps)}
+                  </span>
+                )}
+                {selectedItem.meta?.sampleRateHz && (
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-input)] text-[var(--text-secondary)] font-mono-code">
+                    {formatSampleRate(selectedItem.meta.sampleRateHz)}
+                  </span>
+                )}
+                {selectedItem.meta?.channels && (
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-input)] text-[var(--text-secondary)] font-mono-code">
+                    {selectedItem.meta.channels === 1
+                      ? 'Mono'
+                      : selectedItem.meta.channels === 2
+                      ? 'Stereo'
+                      : `${selectedItem.meta.channels} ch`}
+                  </span>
+                )}
+                {selectedItem.meta?.videoCodec && (
+                  <span className="px-2 py-0.5 rounded-md bg-amber-500/10 border border-amber-500/25 text-amber-300 font-mono-code">
+                    วิดีโอ: {selectedItem.meta.videoCodec}
+                  </span>
+                )}
+                {selectedItem.meta?.audioCodec && (
+                  <span className="px-2 py-0.5 rounded-md bg-[var(--bg-input)] text-[var(--text-secondary)] font-mono-code">
+                    เสียง: {selectedItem.meta.audioCodec}
+                  </span>
+                )}
+                {!selectedItem.meta && (
+                  <span className="text-[var(--text-muted)]">กำลังอ่านข้อมูลจากไฟล์...</span>
+                )}
+              </div>
+            )}
+
             {!selectedItem ? (
               <div className="flex-1 min-h-[380px] rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-input)] flex flex-col items-center justify-center text-center p-6 text-[var(--text-muted)]">
                 <Sparkles size={34} className="mb-3 text-emerald-400/60" />
@@ -1640,10 +1870,24 @@ export const UpscalerModule: React.FC = () => {
                       alt="Before"
                       className="w-full h-[300px] object-contain rounded-lg bg-black/40"
                     />
+                  ) : beforeVideoError ? (
+                    <div className="w-full h-[300px] rounded-lg bg-black/70 border border-amber-500/35 flex flex-col items-center justify-center text-center p-4 gap-2">
+                      <AlertCircle size={26} className="text-amber-400" />
+                      <p className="text-xs font-medium text-amber-200">
+                        เบราว์เซอร์เปิดพรีวิวไฟล์ต้นฉบับนี้โดยตรงไม่ได้
+                      </p>
+                      <p className="text-[11px] text-[var(--text-muted)] max-w-xs leading-relaxed">
+                        ไฟล์อาจใช้ Codec ที่ Chrome ไม่รองรับ (เช่น H.265/HEVC หรือ 10-bit) แต่กด &ldquo;เริ่มอัปคุณภาพทั้งหมด&rdquo; ได้ตามปกติ ระบบจะใช้ FFmpeg แปลงเป็น MP4 มาตรฐานให้เปิดดูได้ในฝั่งผลลัพธ์
+                      </p>
+                    </div>
                   ) : (
                     <video
+                      key={selectedItem.beforeUrl}
                       src={selectedItem.beforeUrl}
                       controls
+                      playsInline
+                      preload="metadata"
+                      onError={() => setBeforeVideoError(true)}
                       className="w-full h-[300px] rounded-lg bg-black"
                     />
                   )}
@@ -1665,10 +1909,24 @@ export const UpscalerModule: React.FC = () => {
                         alt="After"
                         className="w-full h-[300px] object-contain rounded-lg bg-black/40"
                       />
+                    ) : afterVideoError ? (
+                      <div className="w-full h-[300px] rounded-lg bg-black/70 border border-amber-500/35 flex flex-col items-center justify-center text-center p-4 gap-2">
+                        <AlertCircle size={26} className="text-amber-400" />
+                        <p className="text-xs font-medium text-amber-200">
+                          ไม่สามารถเปิดพรีวิวไฟล์ผลลัพธ์ในเบราว์เซอร์ได้
+                        </p>
+                        <p className="text-[11px] text-[var(--text-muted)]">
+                          กดดาวน์โหลดเพื่อเปิดดูด้วยโปรแกรมเล่นวิดีโอในเครื่อง
+                        </p>
+                      </div>
                     ) : (
                       <video
+                        key={selectedItem.afterUrl}
                         src={selectedItem.afterUrl}
                         controls
+                        playsInline
+                        preload="metadata"
+                        onError={() => setAfterVideoError(true)}
                         className="w-full h-[300px] rounded-lg bg-black"
                       />
                     )

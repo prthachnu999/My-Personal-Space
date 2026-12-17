@@ -121,6 +121,15 @@ function extractMediaFromText(raw: string, baseUrl: string): MediaItem[] {
   return list;
 }
 
+function createTimeoutSignal(ms: number): AbortSignal {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(ms);
+  }
+  const ctrl = new AbortController();
+  window.setTimeout(() => ctrl.abort(), ms);
+  return ctrl.signal;
+}
+
 async function fetchMediaBlob(item: MediaItem, fallbackReferer = ''): Promise<Blob | null> {
   if (item.isBase64 && item.url.startsWith('data:')) {
     const res = await fetch(item.url);
@@ -138,7 +147,7 @@ async function fetchMediaBlob(item: MediaItem, fallbackReferer = ''): Promise<Bl
 
   for (const target of candidates) {
     try {
-      const res = await fetch(target, { signal: AbortSignal.timeout(15000) });
+      const res = await fetch(target, { signal: createTimeoutSignal(15000) });
       if (res.ok) {
         const blob = await res.blob();
         if (blob.size > 0 && !blob.type.includes('text/html')) return blob;
@@ -249,7 +258,7 @@ export const DownloaderModule: React.FC = () => {
   const pollCompanion = async (silent = true) => {
     try {
       const r = await fetch(`${companionUrl.replace(/\/$/, '')}/status`, {
-        signal: AbortSignal.timeout(2000),
+        signal: createTimeoutSignal(2000),
       });
       if (r.ok) {
         const data = await r.json();
@@ -332,7 +341,7 @@ export const DownloaderModule: React.FC = () => {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ url: autoUrl }),
-            signal: AbortSignal.timeout(20000),
+            signal: createTimeoutSignal(20000),
           });
           if (res.ok) {
             const data = await res.json();
@@ -645,7 +654,7 @@ export const DownloaderModule: React.FC = () => {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ url: target }),
-          signal: AbortSignal.timeout(20000),
+          signal: createTimeoutSignal(20000),
         });
         if (res.ok) {
           const data = await res.json();
@@ -701,7 +710,7 @@ export const DownloaderModule: React.FC = () => {
       let html = '';
       for (const p of proxies) {
         try {
-          const r = await fetch(p, { signal: AbortSignal.timeout(9000) });
+          const r = await fetch(p, { signal: createTimeoutSignal(9000) });
           if (r.ok) {
             html = await r.text();
             break;

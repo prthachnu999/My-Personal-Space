@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { saveAs } from 'file-saver';
 import {
   Zap,
@@ -107,10 +107,17 @@ export const RenamerModule: React.FC = () => {
   }, [items]);
 
   const [docThumbs, setDocThumbs] = useState<Record<string, string>>({});
+  const docThumbBlobsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    return () => {
+      docThumbBlobsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      docThumbBlobsRef.current.clear();
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    const createdBlobUrls: string[] = [];
 
     (async () => {
       for (const item of items) {
@@ -124,8 +131,10 @@ export const RenamerModule: React.FC = () => {
             const { inspectOfficeFile } = await import('../../utils/officeDoc');
             const info = await inspectOfficeFile(item.file);
             if (!cancelled && info.thumbUrl) {
-              createdBlobUrls.push(info.thumbUrl);
+              docThumbBlobsRef.current.add(info.thumbUrl);
               setDocThumbs((prev) => ({ ...prev, [item.id]: info.thumbUrl! }));
+            } else if (cancelled && info.thumbUrl) {
+              URL.revokeObjectURL(info.thumbUrl);
             }
           } else if (meta.kind === 'pdf') {
             const pdfjs = await import('pdfjs-dist');
@@ -163,7 +172,6 @@ export const RenamerModule: React.FC = () => {
 
     return () => {
       cancelled = true;
-      createdBlobUrls.forEach((u) => URL.revokeObjectURL(u));
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [items, previewUrls]);

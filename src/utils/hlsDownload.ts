@@ -34,6 +34,15 @@ function buildProxyUrl(proxyBase: string, targetUrl: string, referer?: string): 
   return `${proxyBase.replace(/\/$/, '')}/proxy?${qs.toString()}`;
 }
 
+function createTimeoutSignal(ms: number): AbortSignal {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(ms);
+  }
+  const ctrl = new AbortController();
+  window.setTimeout(() => ctrl.abort(), ms);
+  return ctrl.signal;
+}
+
 async function fetchTextSmart(
   url: string,
   proxyBase: string,
@@ -44,7 +53,7 @@ async function fetchTextSmart(
   for (const useProxy of order) {
     try {
       const target = useProxy ? buildProxyUrl(proxyBase, url) : url;
-      const res = await fetch(target, { signal: AbortSignal.timeout(15000) });
+      const res = await fetch(target, { signal: createTimeoutSignal(15000) });
       if (res.ok) {
         const text = await res.text();
         if (text.includes('#EXTM3U')) {
@@ -142,7 +151,7 @@ async function fetchSegmentWithRetry(
   for (let attempt = 0; attempt < 3; attempt++) {
     if (signal?.aborted) throw new Error('ยกเลิกการดาวน์โหลดแล้ว');
     try {
-      const res = await fetch(target, { signal: signal ?? AbortSignal.timeout(20000) });
+      const res = await fetch(target, { signal: signal ?? createTimeoutSignal(20000) });
       if (res.ok) {
         const buf = await res.arrayBuffer();
         if (buf.byteLength > 0) return new Uint8Array(buf);

@@ -133,6 +133,10 @@ export const LightboxModal: React.FC = () => {
   const resetView = () => {
     setScale(1);
     setPos({ x: 0, y: 0 });
+    if (officeScrollRef.current) {
+      officeScrollRef.current.scrollLeft = 0;
+      officeScrollRef.current.scrollTop = 0;
+    }
   };
 
   const close = () => {
@@ -141,7 +145,20 @@ export const LightboxModal: React.FC = () => {
   };
 
   const zoomTo = (next: number) => {
-    const clamped = Math.max(0.5, Math.min(5, next));
+    const clamped = Math.max(0.5, Math.min(5, Math.round(next * 100) / 100));
+    const el = current.kind === 'office' ? officeScrollRef.current : null;
+    if (el && clamped !== scale) {
+      const cxRatio = el.scrollWidth > 0 ? (el.scrollLeft + el.clientWidth / 2) / el.scrollWidth : 0.5;
+      const cyRatio = el.scrollHeight > 0 ? (el.scrollTop + el.clientHeight / 2) / el.scrollHeight : 0.5;
+      setScale(clamped);
+      window.requestAnimationFrame(() => {
+        if (!officeScrollRef.current) return;
+        const target = officeScrollRef.current;
+        target.scrollLeft = Math.max(0, cxRatio * target.scrollWidth - target.clientWidth / 2);
+        target.scrollTop = Math.max(0, cyRatio * target.scrollHeight - target.clientHeight / 2);
+      });
+      return;
+    }
     setScale(clamped);
     if (clamped <= 1) setPos({ x: 0, y: 0 });
   };
@@ -232,10 +249,31 @@ export const LightboxModal: React.FC = () => {
           zoomTo(scale + (e.deltaY < 0 ? 0.25 : -0.25));
         }}
         onTouchStart={(e) => {
+          if (current.kind === 'image' && e.touches.length === 2) {
+            touchStartRef.current = null;
+            const dist = Math.hypot(
+              e.touches[0].clientX - e.touches[1].clientX,
+              e.touches[0].clientY - e.touches[1].clientY
+            );
+            pinchStartRef.current = { dist, scale };
+            return;
+          }
           if (!hasNav || scale > 1 || e.touches.length !== 1) return;
           touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
         }}
+        onTouchMove={(e) => {
+          if (current.kind === 'image' && e.touches.length === 2 && pinchStartRef.current) {
+            const dist = Math.hypot(
+              e.touches[0].clientX - e.touches[1].clientX,
+              e.touches[0].clientY - e.touches[1].clientY
+            );
+            if (pinchStartRef.current.dist > 0) {
+              zoomTo(pinchStartRef.current.scale * (dist / pinchStartRef.current.dist));
+            }
+          }
+        }}
         onTouchEnd={(e) => {
+          if (e.touches.length < 2) pinchStartRef.current = null;
           if (!touchStartRef.current || !hasNav || scale > 1) {
             touchStartRef.current = null;
             return;
@@ -461,9 +499,9 @@ export const LightboxModal: React.FC = () => {
         {current.kind === 'office' && (
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-[92vw] max-w-5xl max-h-[84vh] flex flex-col rounded-xl overflow-hidden border border-white/15 bg-zinc-950 shadow-2xl"
+            className="w-[92vw] max-w-5xl h-[84vh] flex flex-col rounded-xl overflow-hidden border border-white/15 bg-zinc-950 shadow-2xl"
           >
-            <div className="px-4 py-2.5 bg-zinc-900 border-b border-white/10 text-xs text-zinc-300 flex items-center justify-between">
+            <div className="px-4 py-2.5 bg-zinc-900 border-b border-white/10 text-xs text-zinc-300 flex items-center justify-between shrink-0">
               <span className="truncate font-medium">{current.title || 'Office Preview'}</span>
               {officePreview?.type && (
                 <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono-code uppercase text-[10px]">
@@ -471,12 +509,21 @@ export const LightboxModal: React.FC = () => {
                 </span>
               )}
             </div>
+            {!officeLoading &&
+              !officeError &&
+              officePreview?.type === 'pptx' &&
+              (!officePreview.slides || officePreview.slides.length === 0) &&
+              officePreview.images.length > 0 && (
+                <div className="px-4 py-1.5 bg-zinc-900/70 border-b border-white/10 text-[11px] text-zinc-400 shrink-0">
+                  ไม่พบข้อมูลโครงสร้างสไลด์ แสดงรูปภาพภายในไฟล์ ({officePreview.images.length} รูป)
+                </div>
+              )}
             <div
               ref={officeScrollRef}
-              className="p-4 overflow-auto space-y-4 cursor-grab active:cursor-grabbing"
+              className="flex-1 min-h-0 p-4 overflow-auto cursor-grab active:cursor-grabbing"
               style={{ touchAction: 'pan-x pan-y' }}
               onWheel={(e) => {
-                e.preventDefault();
+                e.stopPropagation();
                 zoomTo(scale + (e.deltaY < 0 ? 0.2 : -0.2));
               }}
               onMouseDown={(e) => {
@@ -525,14 +572,6 @@ export const LightboxModal: React.FC = () => {
                 pinchStartRef.current = null;
               }}
             >
-              <div
-                style={{
-                  transform: `scale(${scale})`,
-                  transformOrigin: 'top left',
-                  width: scale > 1 ? `${Math.round(100 / scale)}%` : '100%',
-                  transition: 'transform 150ms ease',
-                }}
-              >
               {officeLoading && (
                 <div className="py-12 text-center text-xs text-zinc-400">กำลังโหลดตัวอย่างเอกสาร...</div>
               )}
@@ -541,21 +580,45 @@ export const LightboxModal: React.FC = () => {
               )}
               {!officeLoading && !officeError && officePreview?.type === 'pptx' && (
                 officePreview.slides && officePreview.slides.length > 0 ? (
-                  <div className="space-y-5">
+                  <div
+                    style={{
+                      width: `${Math.round(scale * 100)}%`,
+                      margin: scale <= 1 ? '0 auto' : undefined,
+                    }}
+                    className="space-y-5 transition-[width] duration-150 ease-out"
+                  >
                     {officePreview.slides.map((slide, idx) => (
                       <PptxSlideView key={idx} slide={slide} />
                     ))}
                   </div>
                 ) : officePreview.images.length > 0 ? (
-                  <div className="space-y-4">
-                    <div className="text-xs text-zinc-400">
-                      ไม่พบข้อมูลโครงสร้างสไลด์ แสดงรูปภาพภายในไฟล์ ({officePreview.images.length} รูป)
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div
+                    style={{
+                      width: `${Math.round(scale * 100)}%`,
+                      margin: scale <= 1 ? '0 auto' : undefined,
+                    }}
+                    className="transition-[width] duration-150 ease-out"
+                  >
+                    <div
+                      className={`grid gap-3 ${
+                        officePreview.images.length === 1 ? 'grid-cols-1' : 'grid-cols-1 sm:grid-cols-2'
+                      }`}
+                    >
                       {officePreview.images.map((im, idx) => (
-                        <div key={idx} className="rounded-lg border border-white/10 bg-zinc-900 p-2 space-y-1">
-                          <img src={im.url} alt={im.name} className="w-full max-h-80 object-contain rounded" />
-                          <div className="text-[11px] font-mono-code text-zinc-400 truncate">{im.name}</div>
+                        <div
+                          key={idx}
+                          className="rounded-lg border border-white/10 bg-zinc-900 p-2 space-y-1.5 flex flex-col items-center"
+                        >
+                          <img
+                            src={im.url}
+                            alt={im.name}
+                            draggable={false}
+                            className="w-full h-auto object-contain rounded"
+                            style={{ maxHeight: scale <= 1 ? '68vh' : 'none' }}
+                          />
+                          <div className="text-[11px] font-mono-code text-zinc-400 truncate max-w-full">
+                            {im.name}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -567,10 +630,12 @@ export const LightboxModal: React.FC = () => {
                 )
               )}
               {!officeLoading && !officeError && officePreview?.type === 'docx' && current.file && (
-                <DocxVisualView file={current.file} />
+                <div style={{ zoom: scale } as React.CSSProperties}>
+                  <DocxVisualView file={current.file} />
+                </div>
               )}
               {!officeLoading && !officeError && officePreview && officePreview.type === 'xlsx' && (
-                <div className="space-y-3">
+                <div style={{ zoom: scale } as React.CSSProperties} className="space-y-3">
                   {officePreview.sections.map((sec, idx) => (
                     <div key={idx} className="rounded-lg border border-white/10 bg-zinc-900/70 p-3 space-y-1">
                       <div className="text-xs font-semibold text-emerald-300">{sec.title}</div>
@@ -583,7 +648,6 @@ export const LightboxModal: React.FC = () => {
                   ))}
                 </div>
               )}
-              </div>
             </div>
           </div>
         )}

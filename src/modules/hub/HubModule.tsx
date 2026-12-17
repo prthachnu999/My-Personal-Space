@@ -53,14 +53,25 @@ export const HubModule: React.FC = () => {
       }>;
     };
 
+    let batteryObj: {
+      level: number;
+      charging: boolean;
+      addEventListener: (ev: string, fn: () => void) => void;
+      removeEventListener?: (ev: string, fn: () => void) => void;
+    } | null = null;
+    let batterySync: (() => void) | null = null;
+    let disposed = false;
+
     if (nav.getBattery) {
       nav
         .getBattery()
         .then((b) => {
-          const sync = () => setBattery({ level: Math.round(b.level * 100), charging: b.charging });
-          sync();
-          b.addEventListener('levelchange', sync);
-          b.addEventListener('chargingchange', sync);
+          if (disposed) return;
+          batteryObj = b;
+          batterySync = () => setBattery({ level: Math.round(b.level * 100), charging: b.charging });
+          batterySync();
+          b.addEventListener('levelchange', batterySync);
+          b.addEventListener('chargingchange', batterySync);
         })
         .catch(() => {});
     }
@@ -69,14 +80,19 @@ export const HubModule: React.FC = () => {
       navigator.storage
         .estimate()
         .then((est) => {
-          setStorage({ usage: est.usage || 0, quota: est.quota || 0 });
+          if (!disposed) setStorage({ usage: est.usage || 0, quota: est.quota || 0 });
         })
         .catch(() => {});
     }
 
     return () => {
+      disposed = true;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      if (batteryObj && batterySync && batteryObj.removeEventListener) {
+        batteryObj.removeEventListener('levelchange', batterySync);
+        batteryObj.removeEventListener('chargingchange', batterySync);
+      }
     };
   }, [vault.length]);
 

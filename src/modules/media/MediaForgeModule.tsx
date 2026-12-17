@@ -58,6 +58,14 @@ import {
   isVideoFile,
   VideoConvertFormat,
 } from '../../utils/videoCompress';
+import {
+  formatMediaBitrate,
+  formatMediaDuration,
+  formatSampleRate,
+  getVideoQualityLabel,
+  MediaMetadata,
+  probeMediaFile,
+} from '../../utils/mediaProbe';
 
 interface CompareEntry {
   id: string;
@@ -74,6 +82,7 @@ interface MediaQueueItem {
   file: File;
   kind: 'image' | 'video' | 'audio' | 'document' | 'other';
   docInfo?: OfficeInfo;
+  meta?: MediaMetadata;
   /** Pictures replaced inside an Office file (for Before/After compare) */
   docChanges?: CompareEntry[];
   /** Which mode produced outBlob — percentages are only meaningful for 'compress' */
@@ -706,11 +715,24 @@ export const MediaForgeModule: React.FC = () => {
         if (firstMedia) setTargetKb(Math.max(30, Math.round((firstMedia.file.size * 0.8) / 1024)));
       }
       setItems((prev) => [...prev, ...added]);
-      added.filter((item) => item.kind === 'audio' || item.kind === 'video').forEach((item) => {
-        void readMediaDuration(item.file).then((duration) => {
+      added.forEach((item) => {
+        void probeMediaFile(item.file).then(async (meta) => {
+          let duration = meta.durationSec;
+          if (!duration && (item.kind === 'audio' || item.kind === 'video')) {
+            duration = (await readMediaDuration(item.file)) ?? undefined;
+          }
           setItems((prev) =>
             prev.map((current) =>
-              current.id === item.id ? { ...current, duration: duration ?? undefined, durationLoading: false } : current
+              current.id === item.id
+                ? {
+                    ...current,
+                    meta,
+                    width: current.width || meta.width,
+                    height: current.height || meta.height,
+                    duration: duration ?? current.duration,
+                    durationLoading: false,
+                  }
+                : current
             )
           );
         });
@@ -2759,10 +2781,41 @@ export const MediaForgeModule: React.FC = () => {
                                 {item.sourceTag}
                               </span>
                             </button>
-                            <div className="text-[11px] font-mono-code text-[var(--text-muted)] mt-0.5">
-                              {item.width && item.height ? `${item.width} × ${item.height} • ` : ''}
-                              {item.docInfo ? `รูปฝัง ${item.docInfo.mediaCount} รูป (${formatBytes(item.docInfo.mediaBytes)}) • ` : ''}
-                              {formatBytes(item.file.size)}
+                            <div className="text-[11px] font-mono-code text-[var(--text-muted)] mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                              {item.kind === 'video' && item.width && item.height ? (
+                                <span className="text-cyan-300">
+                                  {getVideoQualityLabel(item.width, item.height)} ({item.width}×{item.height}) •
+                                </span>
+                              ) : item.width && item.height ? (
+                                <span>{item.width}×{item.height} •</span>
+                              ) : null}
+                              {item.meta?.frameCount && <span>{item.meta.frameCount} เฟรม •</span>}
+                              {item.meta?.pageCount && item.meta?.pageUnit && (
+                                <span className="text-purple-300">
+                                  {item.meta.pageCount} {item.meta.pageUnit} •
+                                </span>
+                              )}
+                              {item.docInfo && (
+                                <span>
+                                  รูปฝัง {item.docInfo.mediaCount} รูป ({formatBytes(item.docInfo.mediaBytes)}) •
+                                </span>
+                              )}
+                              {(item.meta?.durationSec || item.duration) && (
+                                <span>{formatMediaDuration(item.meta?.durationSec || item.duration)} •</span>
+                              )}
+                              {item.meta?.fps && <span>{item.meta.fps} fps •</span>}
+                              {item.meta?.bitrateKbps && (
+                                <span className="text-emerald-300">
+                                  {formatMediaBitrate(item.meta.bitrateKbps)} •
+                                </span>
+                              )}
+                              {item.meta?.sampleRateHz && (
+                                <span>{formatSampleRate(item.meta.sampleRateHz)} •</span>
+                              )}
+                              {item.meta?.videoCodec && (
+                                <span className="text-amber-300">{item.meta.videoCodec} •</span>
+                              )}
+                              <span>{formatBytes(item.file.size)}</span>
                               {item.outBlob && item.status === 'done' && item.outMode === 'compress' && (
                                 <>
                                   {' → '}

@@ -44,10 +44,13 @@ export const SettingsModal: React.FC = () => {
 
   const testCompanion = async () => {
     setTesting(true);
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 3000);
     try {
       const res = await fetch(`${compUrl.replace(/\/$/, '')}/health`, {
-        signal: AbortSignal.timeout(3000),
+        signal: ctrl.signal,
       });
+      window.clearTimeout(timer);
       if (res.ok) {
         notify('เชื่อมต่อ Local Companion (kirito_dl.py) สำเร็จ!', 'success');
       } else {

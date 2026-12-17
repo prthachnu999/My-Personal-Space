@@ -66,7 +66,7 @@ function compressWithMediaRecorder(
     video.src = url;
     video.playsInline = true;
     video.preload = 'auto';
-    video.muted = true;
+    video.crossOrigin = 'anonymous';
     video.style.cssText =
       'position:fixed;top:-9999px;left:-9999px;width:2px;height:2px;opacity:0.001;pointer-events:none;';
     document.body.appendChild(video);
@@ -75,6 +75,8 @@ function compressWithMediaRecorder(
     let stallTimer: number | null = null;
     let metaTimer: number | null = null;
     let rec: MediaRecorder | null = null;
+    let audioCtx: AudioContext | null = null;
+    let lastPct = 3;
     let settled = false;
 
     const cleanup = () => {
@@ -82,6 +84,11 @@ function compressWithMediaRecorder(
       if (drawTimer !== null) window.clearInterval(drawTimer);
       if (stallTimer !== null) window.clearInterval(stallTimer);
       if (metaTimer !== null) window.clearTimeout(metaTimer);
+      try {
+        if (audioCtx && audioCtx.state !== 'closed') void audioCtx.close();
+      } catch {
+        // ignore
+      }
       try {
         video.pause();
         video.removeAttribute('src');
@@ -112,6 +119,7 @@ function compressWithMediaRecorder(
         try {
           if (rec && rec.state === 'recording') rec.pause();
           if (!video.paused && !video.ended) video.pause();
+          onProgress(lastPct, 'หยุดพักชั่วคราว (สลับหน้าจอ/ล็อกจอ) — กลับมาหน้านี้เพื่อทำต่อ');
         } catch {
           // ignore
         }
@@ -119,7 +127,10 @@ function compressWithMediaRecorder(
         try {
           if (rec && rec.state === 'paused') rec.resume();
           if (video.paused && !video.ended) {
-            void video.play().catch(() => {});
+            onProgress(lastPct, 'กำลังบีบอัดวิดีโอต่อ...');
+            void video.play().catch(() => {
+              fail('FALLBACK_FFMPEG:เบราว์เซอร์บล็อกการเล่นต่อหลังสลับหน้าจอ');
+            });
           }
         } catch {
           // ignore
@@ -131,8 +142,11 @@ function compressWithMediaRecorder(
     signal.addEventListener('abort', onAbort, { once: true });
     document.addEventListener('visibilitychange', onVisibilityChange);
 
-    metaTimer = window.setTimeout(() => fail('FALLBACK_FFMPEG'), 15000);
-    video.onerror = () => fail('FALLBACK_FFMPEG');
+    metaTimer = window.setTimeout(
+      () => fail('FALLBACK_FFMPEG:โหลดข้อมูลวิดีโอเกินเวลา'),
+      15000
+    );
+    video.onerror = () => fail('FALLBACK_FFMPEG:เบราว์เซอร์เล่นไฟล์ต้นฉบับนี้ไม่ได้โดยตรง');
 
     video.onloadedmetadata = async () => {
       if (metaTimer !== null) {
@@ -143,7 +157,7 @@ function compressWithMediaRecorder(
       let w = video.videoWidth;
       let h = video.videoHeight;
       if (!w || !h) {
-        fail('FALLBACK_FFMPEG');
+        fail('FALLBACK_FFMPEG:ไม่พบขนาดภาพของวิดีโอ');
         return;
       }
       const needsResize = maxH > 0 && h > maxH;
@@ -158,27 +172,35 @@ function compressWithMediaRecorder(
       let ctx: CanvasRenderingContext2D | null = null;
       const vidWithCap = video as HTMLVideoElement & { captureStream?: () => MediaStream };
 
-      if (!needsResize && typeof vidWithCap.captureStream === 'function') {
-        try {
-          const direct = vidWithCap.captureStream();
-          if (direct.getVideoTracks().length > 0) {
-            stream = direct;
-          }
-        } catch {
-          // fallback to canvas below
-        }
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      ctx = canvas.getContext('2d');
+      if (!ctx || typeof canvas.captureStream !== 'function') {
+        fail('FALLBACK_FFMPEG:เบราว์เซอร์ไม่รองรับ canvas.captureStream');
+        return;
       }
+      stream = canvas.captureStream(30);
 
-      if (!stream) {
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        ctx = canvas.getContext('2d');
-        if (!ctx || typeof canvas.captureStream !== 'function') {
-          fail('FALLBACK_FFMPEG');
-          return;
+      // Route audio silently via Web Audio API so compressed MP4 preserves audio without speaker playback
+      let audioAttached = false;
+      try {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (AudioCtx) {
+          audioCtx = new AudioCtx();
+          const source = audioCtx.createMediaElementSource(video);
+          const dest = audioCtx.createMediaStreamDestination();
+          source.connect(dest);
+          dest.stream.getAudioTracks().forEach((track) => stream!.addTrack(track));
+          audioAttached = true;
         }
-        stream = canvas.captureStream(30);
+      } catch {
+        // fallback below
+      }
+      if (!audioAttached) {
+        video.muted = true;
         try {
           const cap = vidWithCap.captureStream?.();
           if (cap) cap.getAudioTracks().forEach((track) => stream!.addTrack(track));
@@ -190,7 +212,7 @@ function compressWithMediaRecorder(
       try {
         rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate });
       } catch {
-        fail('FALLBACK_FFMPEG');
+        fail(`FALLBACK_FFMPEG:เบราว์เซอร์ไม่รองรับการบันทึกความละเอียด ${w}×${h}`);
         return;
       }
 
@@ -198,14 +220,14 @@ function compressWithMediaRecorder(
       rec.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) chunks.push(e.data);
       };
-      rec.onerror = () => fail('FALLBACK_FFMPEG');
+      rec.onerror = () => fail('FALLBACK_FFMPEG:เกิดข้อผิดพลาดขณะบันทึกวิดีโอ');
       rec.onstop = () => {
         if (settled) return;
         settled = true;
         signal.removeEventListener('abort', onAbort);
         cleanup();
         if (!chunks.length) {
-          reject(new Error('FALLBACK_FFMPEG'));
+          reject(new Error('FALLBACK_FFMPEG:ไม่ได้รับข้อมูลวิดีโอจากตัวบันทึก'));
           return;
         }
         resolve({ blob: new Blob(chunks, { type: 'video/mp4' }), ext: 'mp4' });
@@ -218,7 +240,7 @@ function compressWithMediaRecorder(
         if (video.ended || document.visibilityState === 'hidden' || video.paused) return;
         if (Math.abs(video.currentTime - lastTime) < 0.05) {
           stalledSeconds += 1;
-          if (stalledSeconds >= 10) fail('FALLBACK_FFMPEG');
+          if (stalledSeconds >= 10) fail('FALLBACK_FFMPEG:วิดีโอค้างเกิน 10 วินาที');
         } else {
           lastTime = video.currentTime;
           stalledSeconds = 0;
@@ -232,6 +254,7 @@ function compressWithMediaRecorder(
         const pct = hasDur
           ? Math.min(99, Math.round((video.currentTime / duration) * 100))
           : Math.min(95, Math.max(5, Math.round(5 + (video.currentTime / (video.currentTime + 60)) * 90)));
+        lastPct = pct;
         const elapsedSec = encodeStartMs ? (Date.now() - encodeStartMs) / 1000 : 0;
         const speed = elapsedSec > 0 ? video.currentTime / elapsedSec : 0;
         const remSec = hasDur && speed > 0 ? Math.max(0, (duration - video.currentTime) / speed) : 0;
@@ -242,16 +265,20 @@ function compressWithMediaRecorder(
       }, 33);
 
       video.onended = () => {
+        if (ctx) ctx.drawImage(video, 0, 0, w, h);
         onProgress(100, 'กำลังปิดไฟล์วิดีโอ...');
         if (rec && rec.state !== 'inactive') rec.stop();
       };
 
       try {
+        if (audioCtx && audioCtx.state === 'suspended') {
+          await audioCtx.resume().catch(() => {});
+        }
         encodeStartMs = Date.now();
         rec.start(1000);
         await video.play();
       } catch {
-        fail('FALLBACK_FFMPEG');
+        fail('FALLBACK_FFMPEG:เบราว์เซอร์บล็อกการเล่นวิดีโออัตโนมัติ (Autoplay)');
       }
     };
   });
@@ -328,6 +355,7 @@ async function compressWithFfmpeg(
   let startMs = 0;
   let lastPct = 5;
   let progressSeen = false;
+  let totalDurSec = 0;
   let elapsedTimer: number | null = null;
   const reportProgress = () => {
     if (!startMs) return;
@@ -339,12 +367,32 @@ async function compressWithFfmpeg(
     onProgress(lastPct, `กำลังเข้ารหัส MP4 (H.264)... ${lastPct}% • ใช้เวลา ${fmtSec(elapsedSec)} • ${eta}`);
   };
   const progressHandler = ({ progress }: { progress: number }) => {
-    if (!isFinite(progress) || progress <= 0) return;
+    if (!isFinite(progress) || progress <= 0 || progress > 1.05) return;
     progressSeen = true;
     lastPct = Math.max(5, Math.min(99, Math.round(progress * 100)));
     reportProgress();
   };
+  const logHandler = ({ message }: { message: string }) => {
+    if (!message) return;
+    if (!totalDurSec) {
+      const dm = /Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(message);
+      if (dm) totalDurSec = Number(dm[1]) * 3600 + Number(dm[2]) * 60 + Number(dm[3]);
+    }
+    if (totalDurSec > 0) {
+      const tm = /time=(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(message);
+      if (tm) {
+        const cur = Number(tm[1]) * 3600 + Number(tm[2]) * 60 + Number(tm[3]);
+        const pct = Math.max(5, Math.min(99, Math.round((cur / totalDurSec) * 100)));
+        if (pct >= lastPct) {
+          progressSeen = true;
+          lastPct = pct;
+          reportProgress();
+        }
+      }
+    }
+  };
   ffmpeg.on('progress', progressHandler);
+  ffmpeg.on('log', logHandler);
 
   try {
     onProgress(4, 'กำลังเตรียมไฟล์เข้า FFmpeg...');
@@ -412,6 +460,7 @@ async function compressWithFfmpeg(
     signal.removeEventListener('abort', onAbort);
     if (elapsedTimer !== null) window.clearInterval(elapsedTimer);
     ffmpeg.off('progress', progressHandler);
+    ffmpeg.off('log', logHandler);
     if (mounted) {
       try {
         await ffmpeg.unmount(mountDir);
@@ -526,14 +575,16 @@ export async function compressVideoBlob(
     const fixed = await remuxMp4FastStart(res.blob, signal, onProgress);
     return { blob: fixed, ext: 'mp4' };
   } catch (err) {
-    const msg = (err as Error).message;
+    const msg = (err as Error).message || '';
     if (msg === 'USER_ABORT' || signal.aborted) {
       throw new Error('ยกเลิกการบีบอัดโดยผู้ใช้');
     }
-    if (msg !== 'FALLBACK_FFMPEG') {
-      throw err;
+    if (msg.startsWith('FALLBACK_FFMPEG')) {
+      const reason = msg.split(':').slice(1).join(':').trim();
+      onProgress(4, `สลับไปใช้ FFmpeg WASM${reason ? ` (${reason})` : ''} — อาจช้ากว่าปกติ`);
+      return compressWithFfmpeg(file, maxH, bitrate, signal, onProgress);
     }
-  return compressWithFfmpeg(file, maxH, bitrate, signal, onProgress);
+    throw err;
   }
 }
 
@@ -575,11 +626,14 @@ export async function convertMediaWithFfmpeg(
       const fixed = await remuxMp4FastStart(fastRes.blob, signal, onProgress);
       return { blob: fixed, ext: 'mp4' };
     } catch (err) {
-      const msg = (err as Error).message;
+      const msg = (err as Error).message || '';
       if (msg === 'USER_ABORT' || signal.aborted) {
         throw new Error('ยกเลิกการแปลงไฟล์โดยผู้ใช้');
       }
-      if (msg !== 'FALLBACK_FFMPEG') {
+      if (msg.startsWith('FALLBACK_FFMPEG')) {
+        const reason = msg.split(':').slice(1).join(':').trim();
+        onProgress(4, `สลับไปใช้ FFmpeg WASM${reason ? ` (${reason})` : ''} — อาจช้ากว่าปกติ`);
+      } else {
         throw err;
       }
     }
@@ -614,6 +668,7 @@ export async function convertMediaWithFfmpeg(
   let lastPct = 5;
   let startMs = 0;
   let progressSeen = false;
+  let totalDurSec = 0;
   let elapsedTimer: number | null = null;
   const reportProgress = () => {
     if (!startMs) return;
@@ -625,12 +680,32 @@ export async function convertMediaWithFfmpeg(
     onProgress(lastPct, `กำลังแปลงเป็น ${targetFormat.toUpperCase()}... ${lastPct}% • ใช้เวลา ${fmtSec(elapsedSec)} • ${eta}`);
   };
   const progressHandler = ({ progress }: { progress: number }) => {
-    if (!isFinite(progress) || progress <= 0) return;
+    if (!isFinite(progress) || progress <= 0 || progress > 1.05) return;
     progressSeen = true;
     lastPct = Math.max(5, Math.min(99, Math.round(progress * 100)));
     reportProgress();
   };
+  const logHandler = ({ message }: { message: string }) => {
+    if (!message) return;
+    if (!totalDurSec) {
+      const dm = /Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(message);
+      if (dm) totalDurSec = Number(dm[1]) * 3600 + Number(dm[2]) * 60 + Number(dm[3]);
+    }
+    if (totalDurSec > 0) {
+      const tm = /time=(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(message);
+      if (tm) {
+        const cur = Number(tm[1]) * 3600 + Number(tm[2]) * 60 + Number(tm[3]);
+        const pct = Math.max(5, Math.min(99, Math.round((cur / totalDurSec) * 100)));
+        if (pct >= lastPct) {
+          progressSeen = true;
+          lastPct = pct;
+          reportProgress();
+        }
+      }
+    }
+  };
   ffmpeg.on('progress', progressHandler);
+  ffmpeg.on('log', logHandler);
 
   try {
     onProgress(4, 'กำลังเตรียมไฟล์เข้า FFmpeg...');
@@ -795,6 +870,7 @@ export async function convertMediaWithFfmpeg(
     signal.removeEventListener('abort', onAbort);
     if (elapsedTimer !== null) window.clearInterval(elapsedTimer);
     ffmpeg.off('progress', progressHandler);
+    ffmpeg.off('log', logHandler);
     if (mounted) {
       try {
         await ffmpeg.unmount(mountDir);

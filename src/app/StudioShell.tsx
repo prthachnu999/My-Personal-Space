@@ -94,9 +94,17 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [, setTaskTick] = useState(0);
   const sidebarNavRef = useRef<HTMLElement>(null);
   const sidebarBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [sidebarPill, setSidebarPill] = useState({ top: 0, height: 48, ready: false });
+
+  const hasRunningTask = tasks.some((t) => t.status === 'running');
+  useEffect(() => {
+    if (!hasRunningTask) return;
+    const timer = setInterval(() => setTaskTick((n) => (n + 1) % 1_000_000), 1000);
+    return () => clearInterval(timer);
+  }, [hasRunningTask]);
 
   const activeModIdx = Math.max(
     0,
