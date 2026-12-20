@@ -425,15 +425,18 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         </div>
       )}
 
-      {/* In-App Pinora Popup Modal (Mobile Fullscreen 100dvh / Desktop 92vh) */}
+      {/* In-App Pinora Popup Modal (Mobile Bottom Sheet 93dvh / Desktop 92vh) */}
       {pinoraPopupOpen && (
         <div
-          className="fixed inset-0 z-[105] bg-black/45 backdrop-blur-lg flex items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[105] bg-black/45 backdrop-blur-lg flex items-end sm:items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Pinora"
         >
-          <div className="relative w-full max-w-[1440px] h-[100dvh] sm:h-[92vh] rounded-none sm:rounded-2xl border-0 sm:border sm:border-white/15 bg-zinc-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
+          <div className="relative w-full max-w-[1440px] h-[93dvh] sm:h-[92vh] rounded-t-3xl sm:rounded-2xl border-t sm:border border-white/15 bg-zinc-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
+            <div className="sm:hidden flex justify-center pt-2 pb-0.5 bg-zinc-900/95 shrink-0">
+              <div className="w-10 h-1 rounded-full bg-white/25" />
+            </div>
             <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-white/10 bg-zinc-900/95 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 shrink-0">
