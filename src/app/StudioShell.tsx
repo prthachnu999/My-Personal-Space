@@ -428,7 +428,7 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
       {/* In-App Pinora Popup Modal (Mobile Fullscreen 100dvh / Desktop 92vh) */}
       {pinoraPopupOpen && (
         <div
-          className="fixed inset-0 z-[105] bg-black/75 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[105] bg-black/45 backdrop-blur-lg flex items-center justify-center p-0 sm:p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Pinora"
