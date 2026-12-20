@@ -286,10 +286,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           text: meta?.text,
           files,
         });
-        window.open(targetUrl, 'pinora_app');
+        // When embedded inside Pinora's in-app popup modal, keep Studio OS open without opening a new tab!
+        const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
+        if (!isEmbedded) {
+          window.open(targetUrl, 'pinora_app');
+        }
         notify(
           files.length > 0
-            ? `ส่ง ${files.length} ไฟล์ไป Pinora แล้ว`
+            ? isEmbedded
+              ? `ส่งเก็บ ${files.length} ไฟล์เข้า Pinora แล้ว — ทำงานต่อได้เลย`
+              : `ส่ง ${files.length} ไฟล์ไป Pinora แล้ว`
             : 'ส่งข้อมูลไป Pinora แล้ว',
           'success'
         );

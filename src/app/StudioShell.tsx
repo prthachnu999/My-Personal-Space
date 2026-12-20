@@ -22,7 +22,7 @@ import {
   AlertCircle,
   Loader2,
   X,
-  Send,
+  ExternalLink,
 } from 'lucide-react';
 import { MODULES, ModuleId, ThemeId } from '../types';
 import { useApp } from '../store/AppContext';
@@ -200,16 +200,18 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
             <Search size={15} />
           </button>
 
-          <a
-            href={getPinoraAppUrl()}
-            target="pinora_app"
-            rel="noopener"
-            className="studio-btn !py-1.5 !px-2.5 text-xs !border-emerald-500/35 !text-emerald-300 hover:!bg-emerald-500/15"
-            title="เปิด Pinora (เก็บลิงก์/ไฟล์/บอร์ด)"
-          >
-            <Send size={13} />
-            <span className="hidden sm:inline">Pinora</span>
-          </a>
+          {typeof window !== 'undefined' && window.self === window.top && (
+            <a
+              href={getPinoraAppUrl()}
+              target="pinora_app"
+              rel="noopener"
+              className="studio-btn !py-1.5 !px-2.5 text-xs !border-emerald-500/35 !text-emerald-300 hover:!bg-emerald-500/15"
+              title="เปิดแอป Pinora (เก็บลิงก์/ไฟล์/บอร์ด)"
+            >
+              <ExternalLink size={13} />
+              <span className="hidden sm:inline">เปิด Pinora</span>
+            </a>
+          )}
 
           <button
             onClick={() => setVaultDrawerOpen(true)}
