@@ -52,6 +52,8 @@ interface AppContextValue {
   pendingSharedFiles: File[];
   clearPendingSharedFiles: () => void;
   sendFilesToPinora: (files: File[], meta?: { title?: string; url?: string; text?: string }) => Promise<void>;
+  pinoraPopupOpen: boolean;
+  setPinoraPopupOpen: (v: boolean) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -93,6 +95,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(SFX.enabled);
   const [vault, setVault] = useState<VaultItem[]>([]);
   const [handoff, setHandoff] = useState<IncomingHandoff | null>(null);
+  const [pinoraPopupOpen, setPinoraPopupOpen] = useState<boolean>(false);
   const lastConsumedHandoffRef = useRef<number>(0);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -278,16 +281,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (files: File[], meta?: { title?: string; url?: string; text?: string }) => {
       if (!files.length && !meta?.url && !meta?.text) return;
       try {
+        // When embedded inside Pinora's in-app popup modal, deliver directly to parent window without broadcasting or opening a new tab!
+        const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
         const { targetUrl } = await sendCrossAppTransfer({
           from: 'mps',
           to: 'pinora',
           title: meta?.title,
           url: meta?.url,
           text: meta?.text,
+          delivery: isEmbedded ? 'parent' : 'broadcast',
           files,
         });
-        // When embedded inside Pinora's in-app popup modal, keep Studio OS open without opening a new tab!
-        const isEmbedded = typeof window !== 'undefined' && window.self !== window.top;
         if (!isEmbedded) {
           window.open(targetUrl, 'pinora_app');
         }
@@ -306,11 +310,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [notify]
   );
 
-  // Receive direct files/links from Pinora via Shared IndexedDB + BroadcastChannel
+  // Receive direct files/links from Pinora via Shared IndexedDB + BroadcastChannel / Parent PostMessage
   useEffect(() => {
     return subscribeCrossAppBridge('mps', (transfer) => {
       const files = bridgePayloadsToFiles(transfer.files || []);
       if (files.length > 0) {
+        setPinoraPopupOpen(false);
         const target = transfer.targetModule;
         if (
           target === 'media' ||
@@ -330,6 +335,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           notify(`รับ ${files.length} ไฟล์จาก Pinora แล้ว — เลือกเครื่องมือปลายทางได้เลย`, 'success');
         }
       } else if (transfer.url) {
+        setPinoraPopupOpen(false);
         setActiveModule('downloader');
         window.dispatchEvent(
           new CustomEvent('mps:bridge-url', {
@@ -437,6 +443,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCommandOpen(false);
         setLightbox(null);
         setSettingsOpen(false);
+        setPinoraPopupOpen(false);
       } else if (e.altKey && !e.ctrlKey && !e.metaKey) {
         const idx = Number(e.key) - 1;
         const order: ModuleId[] = [
@@ -496,6 +503,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pendingSharedFiles,
       clearPendingSharedFiles,
       sendFilesToPinora,
+      pinoraPopupOpen,
+      setPinoraPopupOpen,
     }),
     [
       activeModule,
@@ -530,6 +539,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       pendingSharedFiles,
       clearPendingSharedFiles,
       sendFilesToPinora,
+      pinoraPopupOpen,
     ]
   );
 

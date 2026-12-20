@@ -92,6 +92,8 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
     sendFilesToModule,
     addToVault,
     notify,
+    pinoraPopupOpen,
+    setPinoraPopupOpen,
   } = useApp();
 
   const [collapsed, setCollapsed] = useState(false);
@@ -201,16 +203,15 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
           </button>
 
           {typeof window !== 'undefined' && window.self === window.top && (
-            <a
-              href={getPinoraAppUrl()}
-              target="pinora_app"
-              rel="noopener"
+            <button
+              type="button"
+              onClick={() => setPinoraPopupOpen(true)}
               className="studio-btn !py-1.5 !px-2.5 text-xs !border-emerald-500/35 !text-emerald-300 hover:!bg-emerald-500/15"
-              title="เปิดแอป Pinora (เก็บลิงก์/ไฟล์/บอร์ด)"
+              title="เปิด Pinora แบบป๊อปอัป (ดึงไฟล์เข้า Studio OS ได้ทันที)"
             >
               <ExternalLink size={13} />
               <span className="hidden sm:inline">เปิด Pinora</span>
-            </a>
+            </button>
           )}
 
           <button
@@ -420,6 +421,56 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                 </div>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* In-App Pinora Popup Modal (Mobile Fullscreen 100dvh / Desktop 92vh) */}
+      {pinoraPopupOpen && (
+        <div
+          className="fixed inset-0 z-[105] bg-black/75 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Pinora"
+        >
+          <div className="relative w-full max-w-[1440px] h-[100dvh] sm:h-[92vh] rounded-none sm:rounded-2xl border-0 sm:border sm:border-white/15 bg-zinc-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-white/10 bg-zinc-900/95 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 shrink-0">
+                  Pinora
+                </span>
+                <span className="text-xs text-zinc-200 truncate">
+                  กดปุ่ม &quot;ส่งต่อ&quot; ในรายการเพื่อดึงไฟล์เข้า Studio OS ทันที
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href={getPinoraAppUrl()}
+                  target="pinora_app"
+                  rel="noopener"
+                  title="เปิด Pinora ในแท็บเต็ม"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition-colors"
+                >
+                  <ExternalLink size={14} />
+                  <span className="hidden sm:inline">เปิดแท็บเต็ม</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setPinoraPopupOpen(false)}
+                  title="ปิดหน้าต่าง Pinora"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white bg-white/[0.06] hover:bg-rose-500/20 hover:text-rose-200 border border-white/10 transition-colors"
+                >
+                  <X size={15} />
+                  <span className="hidden sm:inline">ปิด</span>
+                </button>
+              </div>
+            </div>
+            <iframe
+              src={getPinoraAppUrl()}
+              title="Pinora"
+              className="w-full flex-1 border-0 bg-zinc-950"
+              allow="clipboard-read; clipboard-write"
+            />
           </div>
         </div>
       )}

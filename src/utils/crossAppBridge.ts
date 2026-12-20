@@ -17,6 +17,8 @@ export interface BridgeFilePayload {
   blob: Blob;
 }
 
+export type BridgeDeliveryMode = 'broadcast' | 'popup' | 'parent';
+
 export interface CrossAppTransfer {
   id: string;
   from: BridgeAppId;
@@ -26,6 +28,7 @@ export interface CrossAppTransfer {
   url?: string;
   text?: string;
   targetModule?: MpsTargetModule;
+  targeted?: boolean;
   files: BridgeFilePayload[];
 }
 
@@ -99,9 +102,11 @@ export async function sendCrossAppTransfer(input: {
   url?: string;
   text?: string;
   targetModule?: MpsTargetModule;
+  delivery?: BridgeDeliveryMode;
   files?: File[];
 }): Promise<{ id: string; targetUrl: string }> {
   const id = `bridge_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const delivery: BridgeDeliveryMode = input.delivery || 'broadcast';
   const files: BridgeFilePayload[] = (input.files || []).map((f) => ({
     name: f.name,
     type: f.type || 'application/octet-stream',
@@ -118,6 +123,7 @@ export async function sendCrossAppTransfer(input: {
     url: input.url,
     text: input.text,
     targetModule: input.targetModule,
+    targeted: delivery !== 'broadcast',
     files,
   };
 
@@ -134,14 +140,27 @@ export async function sendCrossAppTransfer(input: {
     db.close();
   }
 
-  try {
-    if ('BroadcastChannel' in window) {
-      const ch = new BroadcastChannel(CHANNEL_NAME);
-      ch.postMessage({ type: 'transfer', id, to: input.to, from: input.from });
-      ch.close();
+  if (delivery === 'parent') {
+    try {
+      if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
+        window.parent.postMessage(
+          { type: 'pinora-mps-bridge-parent', id, to: input.to, from: input.from },
+          window.location.origin
+        );
+      }
+    } catch {
+      // ignore postMessage restrictions
     }
-  } catch {
-    // ignore BroadcastChannel restrictions
+  } else if (delivery === 'broadcast') {
+    try {
+      if ('BroadcastChannel' in window) {
+        const ch = new BroadcastChannel(CHANNEL_NAME);
+        ch.postMessage({ type: 'transfer', id, to: input.to, from: input.from });
+        ch.close();
+      }
+    } catch {
+      // ignore BroadcastChannel restrictions
+    }
   }
 
   const base = input.to === 'mps' ? getMpsAppUrl() : getPinoraAppUrl();
@@ -197,7 +216,7 @@ export async function consumePendingTransfersFor(app: BridgeAppId): Promise<Cros
       req.onsuccess = () => {
         const list = (req.result || []) as CrossAppTransfer[];
         for (const item of list) {
-          if (item.to === app && item.createdAt >= cutoff) {
+          if (item.to === app && !item.targeted && item.createdAt >= cutoff) {
             matched.push(item);
             store.delete(item.id);
           } else if (!item.createdAt || item.createdAt < cutoff) {
@@ -267,6 +286,14 @@ export function subscribeCrossAppBridge(
     // ignore
   }
 
+  const onParentMessage = (ev: MessageEvent) => {
+    if (ev.origin !== window.location.origin) return;
+    const data = ev.data as { type?: string; id?: string; to?: BridgeAppId } | null;
+    if (data?.type === 'pinora-mps-bridge-parent' && data.to === app && data.id) {
+      void consumeCrossAppTransferById(data.id, app).then(dispatch);
+    }
+  };
+
   const onFocus = () => {
     void checkPending();
   };
@@ -274,11 +301,13 @@ export function subscribeCrossAppBridge(
     if (document.visibilityState === 'visible') void checkPending();
   };
 
+  window.addEventListener('message', onParentMessage);
   window.addEventListener('focus', onFocus);
   document.addEventListener('visibilitychange', onVis);
 
   return () => {
     ch?.close();
+    window.removeEventListener('message', onParentMessage);
     window.removeEventListener('focus', onFocus);
     document.removeEventListener('visibilitychange', onVis);
   };
