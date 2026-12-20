@@ -22,6 +22,7 @@ import {
   AlertCircle,
   Loader2,
   X,
+  Send,
 } from 'lucide-react';
 import { MODULES, ModuleId, ThemeId } from '../types';
 import { useApp } from '../store/AppContext';
@@ -30,6 +31,7 @@ import { VaultDrawer } from './VaultDrawer';
 import { SettingsModal } from './SettingsModal';
 import { LightboxModal } from '../components/LightboxModal';
 import { FluidNotchNav } from '../components/FluidNotchNav';
+import { getPinoraAppUrl } from '../utils/crossAppBridge';
 
 const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
   hub: <Home size={18} />,
@@ -197,6 +199,17 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
           >
             <Search size={15} />
           </button>
+
+          <a
+            href={getPinoraAppUrl()}
+            target="pinora_app"
+            rel="noopener"
+            className="studio-btn !py-1.5 !px-2.5 text-xs !border-emerald-500/35 !text-emerald-300 hover:!bg-emerald-500/15"
+            title="เปิด Pinora (เก็บลิงก์/ไฟล์/บอร์ด)"
+          >
+            <Send size={13} />
+            <span className="hidden sm:inline">Pinora</span>
+          </a>
 
           <button
             onClick={() => setVaultDrawerOpen(true)}

@@ -18,7 +18,7 @@ export const SendToMenu: React.FC<SendToMenuProps> = ({
   disabled,
   label = 'ส่งต่อไปเครื่องมืออื่น',
 }) => {
-  const { sendFilesToModule, notify } = useApp();
+  const { sendFilesToModule, sendFilesToPinora, notify } = useApp();
   const [open, setOpen] = useState(false);
 
   const handleSend = async (target: ModuleId) => {
@@ -32,6 +32,22 @@ export const SendToMenu: React.FC<SendToMenuProps> = ({
       await sendFilesToModule(target, files, true);
     } catch {
       notify('ไม่สามารถเตรียมไฟล์สำหรับส่งต่อได้', 'error');
+    }
+  };
+
+  const handleSendPinora = async () => {
+    setOpen(false);
+    try {
+      const files = await getFiles();
+      if (!files.length) {
+        notify('ยังไม่มีไฟล์สำหรับส่งไป Pinora', 'warning');
+        return;
+      }
+      await sendFilesToPinora(files, {
+        title: files.length === 1 ? files[0].name : `${files.length} ไฟล์จาก Studio OS`,
+      });
+    } catch {
+      notify('ไม่สามารถเตรียมไฟล์สำหรับส่งไป Pinora ได้', 'error');
     }
   };
 
@@ -71,6 +87,15 @@ export const SendToMenu: React.FC<SendToMenuProps> = ({
                 </button>
               );
             })}
+            <div className="my-1 border-t border-[var(--border-subtle)]" />
+            <button
+              type="button"
+              onClick={() => void handleSendPinora()}
+              className="w-full text-left px-2.5 py-2 rounded-lg text-xs hover:bg-emerald-500/15 flex items-center justify-between transition"
+            >
+              <span className="font-semibold text-emerald-300">ส่งเก็บใน Pinora</span>
+              <span className="text-[10px] font-mono-code text-emerald-400">PINORA</span>
+            </button>
           </div>
         </>
       )}

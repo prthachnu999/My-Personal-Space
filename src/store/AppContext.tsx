@@ -3,6 +3,11 @@ import { LightboxMedia, ModuleId, TaskItem, ThemeId, ToastItem, VaultItem } from
 import { uid } from '../utils/format';
 import { SFX } from '../utils/sfx';
 import { vaultClear, vaultDelete, vaultGetAll, vaultPutMany } from './vaultDb';
+import {
+  bridgePayloadsToFiles,
+  sendCrossAppTransfer,
+  subscribeCrossAppBridge,
+} from '../utils/crossAppBridge';
 
 interface IncomingHandoff {
   target: ModuleId;
@@ -46,6 +51,7 @@ interface AppContextValue {
   setCompanionUrl: (u: string) => void;
   pendingSharedFiles: File[];
   clearPendingSharedFiles: () => void;
+  sendFilesToPinora: (files: File[], meta?: { title?: string; url?: string; text?: string }) => Promise<void>;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -268,6 +274,67 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [activeModule, addToVault, notify, setActiveModule]
   );
 
+  const sendFilesToPinora = useCallback(
+    async (files: File[], meta?: { title?: string; url?: string; text?: string }) => {
+      if (!files.length && !meta?.url && !meta?.text) return;
+      try {
+        const { targetUrl } = await sendCrossAppTransfer({
+          from: 'mps',
+          to: 'pinora',
+          title: meta?.title,
+          url: meta?.url,
+          text: meta?.text,
+          files,
+        });
+        window.open(targetUrl, 'pinora_app');
+        notify(
+          files.length > 0
+            ? `ส่ง ${files.length} ไฟล์ไป Pinora แล้ว`
+            : 'ส่งข้อมูลไป Pinora แล้ว',
+          'success'
+        );
+      } catch {
+        notify('ไม่สามารถส่งไฟล์ไป Pinora ได้', 'error');
+      }
+    },
+    [notify]
+  );
+
+  // Receive direct files/links from Pinora via Shared IndexedDB + BroadcastChannel
+  useEffect(() => {
+    return subscribeCrossAppBridge('mps', (transfer) => {
+      const files = bridgePayloadsToFiles(transfer.files || []);
+      if (files.length > 0) {
+        const target = transfer.targetModule;
+        if (
+          target === 'media' ||
+          target === 'upscaler' ||
+          target === 'watermark' ||
+          target === 'renamer' ||
+          target === 'pipeline'
+        ) {
+          void sendFilesToModule(target, files, true);
+        } else if (target === 'vault') {
+          void addToVault(files, 'upload').then(() => {
+            setVaultDrawerOpen(true);
+            notify(`รับ ${files.length} ไฟล์จาก Pinora ลง Vault แล้ว`, 'success');
+          });
+        } else {
+          setPendingSharedFiles(files);
+          notify(`รับ ${files.length} ไฟล์จาก Pinora แล้ว — เลือกเครื่องมือปลายทางได้เลย`, 'success');
+        }
+      } else if (transfer.url) {
+        setActiveModule('downloader');
+        window.dispatchEvent(
+          new CustomEvent('mps:bridge-url', {
+            detail: { url: transfer.url, title: transfer.title || '' },
+          })
+        );
+        notify(`รับลิงก์จาก Pinora แล้ว`, 'success');
+      }
+    });
+  }, [addToVault, notify, sendFilesToModule, setActiveModule]);
+
   const consumeHandoff = useCallback(
     (moduleId: ModuleId): File[] | null => {
       if (handoff && handoff.target === moduleId && handoff.nonce !== lastConsumedHandoffRef.current) {
@@ -422,6 +489,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCompanionUrl,
       pendingSharedFiles,
       clearPendingSharedFiles,
+      sendFilesToPinora,
     }),
     [
       activeModule,
@@ -455,6 +523,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCompanionUrl,
       pendingSharedFiles,
       clearPendingSharedFiles,
+      sendFilesToPinora,
     ]
   );
 

@@ -111,6 +111,7 @@ export const VaultDrawer: React.FC = () => {
     removeFromVault,
     clearVault,
     sendFilesToModule,
+    sendFilesToPinora,
     setLightbox,
   } = useApp();
 
@@ -254,6 +255,16 @@ export const VaultDrawer: React.FC = () => {
     await sendFilesToModule(target, files, false);
   };
 
+  const sendSelectedToPinora = async () => {
+    const targets = selectedVault.length > 0 ? selectedVault : vault;
+    if (!targets.length) return;
+    const files = targets.map((v) => new File([v.blob], v.name, { type: v.type, lastModified: v.lastModified }));
+    setVaultDrawerOpen(false);
+    await sendFilesToPinora(files, {
+      title: files.length === 1 ? files[0].name : `${files.length} ไฟล์จาก Studio OS`,
+    });
+  };
+
   return (
     <div className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-xs flex justify-end" onClick={() => setVaultDrawerOpen(false)}>
       <aside
@@ -301,6 +312,14 @@ export const VaultDrawer: React.FC = () => {
                   <Send size={11} /> {MODULE_THAI[m] || m}
                 </button>
               ))}
+              <button
+                onClick={() => void sendSelectedToPinora()}
+                disabled={selectedVault.length === 0}
+                className="studio-btn !py-1 !px-2.5 text-[11px] !border-emerald-500/40 !text-emerald-300 hover:!bg-emerald-500/15 disabled:opacity-40"
+                title={`ส่ง ${selectedVault.length} ไฟล์ที่เลือกกลับไปเก็บใน Pinora`}
+              >
+                <Send size={11} /> ส่งไป Pinora
+              </button>
             </div>
           </div>
         )}
@@ -454,6 +473,19 @@ export const VaultDrawer: React.FC = () => {
                       <Eye size={13} />
                     </button>
                   )}
+                  <button
+                    className="studio-btn !p-1.5 !text-emerald-300 hover:!border-emerald-500/40"
+                    title="ส่งไฟล์นี้ไป Pinora"
+                    onClick={() => {
+                      const file = new File([item.blob], item.name, {
+                        type: item.type,
+                        lastModified: item.lastModified,
+                      });
+                      void sendFilesToPinora([file], { title: item.name });
+                    }}
+                  >
+                    <Send size={13} />
+                  </button>
                   <button
                     className="studio-btn !p-1.5"
                     title="ดาวน์โหลดไฟล์นี้"

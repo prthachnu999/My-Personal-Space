@@ -380,6 +380,34 @@ export const DownloaderModule: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Listen for live URL handoff from Pinora when Studio OS is already open
+  useEffect(() => {
+    const onBridgeUrl = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ url?: string; title?: string }>).detail;
+      const incomingUrl = detail?.url?.trim();
+      if (!incomingUrl) return;
+      setScanUrl(incomingUrl);
+      setTab('auto');
+      setApiWarning(null);
+      const g = guessMediaKind(incomingUrl);
+      if (g) {
+        setItems([
+          {
+            id: uid('dl'),
+            url: incomingUrl,
+            kind: g.kind,
+            ext: g.ext,
+            isBase64: g.isBase64,
+            title: detail?.title?.trim() || deriveClipTitle(incomingUrl),
+            selected: true,
+          },
+        ]);
+      }
+    };
+    window.addEventListener('mps:bridge-url', onBridgeUrl);
+    return () => window.removeEventListener('mps:bridge-url', onBridgeUrl);
+  }, []);
+
   // Listen for Kirito Pull LITE postMessage handoff from external tabs
   const lastPostMsgRef = useRef<string>('');
   useEffect(() => {
