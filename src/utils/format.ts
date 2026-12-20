@@ -55,6 +55,6 @@ export function inferBestModuleForFiles(files: File[]): 'media' | 'watermark' | 
   ) {
     return 'media';
   }
-  if (files.every((f) => f.type.startsWith('image/'))) return 'watermark';
+  if (files.every((f) => f.type.startsWith('image/') || /^(png|jpe?g|webp|gif|bmp|avif|ico|svg)$/.test(getExtension(f.name)))) return 'watermark';
   return 'renamer';
 }

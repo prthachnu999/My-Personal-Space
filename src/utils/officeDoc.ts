@@ -626,16 +626,44 @@ export async function previewOfficeFile(file: File): Promise<OfficePreviewData> 
         sharedStrings.push(txt);
       }
     }
+    const sheetNames: string[] = [];
+    const wbFile = zip.files['xl/workbook.xml'];
+    if (wbFile) {
+      try {
+        const wbXml = await wbFile.async('string');
+        const wbDoc = new DOMParser().parseFromString(wbXml, 'application/xml');
+        for (const shEl of Array.from(wbDoc.getElementsByTagNameNS('*', 'sheet'))) {
+          const nm = shEl.getAttribute('name');
+          if (nm) sheetNames.push(nm);
+        }
+      } catch {
+        // Fallback to ชีต N
+      }
+    }
     const sheetPaths = Object.keys(zip.files)
       .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p))
       .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+    const colRefToIdx = (ref: string | null): number => {
+      if (!ref) return -1;
+      const m = /^([A-Z]+)/i.exec(ref);
+      if (!m) return -1;
+      let idx = 0;
+      const letters = m[1].toUpperCase();
+      for (let i = 0; i < letters.length; i++) {
+        idx = idx * 26 + (letters.charCodeAt(i) - 64);
+      }
+      return idx - 1;
+    };
     for (let sIdx = 0; sIdx < sheetPaths.length; sIdx++) {
       const sXml = await zip.files[sheetPaths[sIdx]].async('string');
       const sDoc = new DOMParser().parseFromString(sXml, 'application/xml');
       const rows: string[][] = [];
       for (const rowEl of Array.from(sDoc.getElementsByTagNameNS('*', 'row')).slice(0, 80)) {
         const cells: string[] = [];
-        for (const cEl of Array.from(rowEl.getElementsByTagNameNS('*', 'c')).slice(0, 20)) {
+        for (const cEl of Array.from(rowEl.getElementsByTagNameNS('*', 'c'))) {
+          const colIdx = colRefToIdx(cEl.getAttribute('r'));
+          const targetIdx = colIdx >= 0 ? colIdx : cells.length;
+          if (targetIdx >= 20) continue;
           const t = cEl.getAttribute('t');
           const vEl = cEl.getElementsByTagNameNS('*', 'v')[0];
           const isEl = cEl.getElementsByTagNameNS('*', 'is')[0];
@@ -647,12 +675,13 @@ export async function previewOfficeFile(file: File): Promise<OfficePreviewData> 
           } else {
             val = vEl?.textContent || '';
           }
-          cells.push(val);
+          while (cells.length < targetIdx) cells.push('');
+          cells[targetIdx] = val;
         }
         if (cells.some((c) => c.trim())) rows.push(cells);
       }
       sections.push({
-        title: `ชีต ${sIdx + 1}`,
+        title: sheetNames[sIdx] || `ชีต ${sIdx + 1}`,
         lines: rows.length ? [] : ['(ชีตว่าง)'],
         rows,
       });
@@ -695,9 +724,11 @@ export function computeResize(w: number, h: number, resizeMode: string): { w: nu
     nh = h * 0.5;
   } else {
     const limit = resizeMode === 'fhd' ? 1920 : resizeMode === 'hd' ? 1280 : resizeMode === 'web' ? 800 : 0;
-    if (limit && w > limit) {
-      nh = (h * limit) / w;
-      nw = limit;
+    const longEdge = Math.max(w, h);
+    if (limit && longEdge > limit) {
+      const scale = limit / longEdge;
+      nw = w * scale;
+      nh = h * scale;
     }
   }
   return { w: Math.max(1, Math.round(nw)), h: Math.max(1, Math.round(nh)) };
@@ -803,9 +834,9 @@ export async function compressOfficeFile(file: File, opts: OfficeCompressOptions
       let xml = await zip.files[rel].async('string');
       let changed = false;
       for (const r of renames) {
-        // Targets look like "../media/image1.png" (pptx/xlsx) or "media/image1.png" (docx)
-        const re = new RegExp(`(Target="[^"]*media/)${escapeRe(r.oldName)}"`, 'g');
-        const next = xml.replace(re, `$1${r.newName}"`);
+        // Targets look like "../media/image1.png" (pptx/xlsx), "media/image1.png" (docx), or "docProps/thumbnail.png"
+        const reMedia = new RegExp(`(Target="[^"]*(?:media|docProps)/)${escapeRe(r.oldName)}"`, 'g');
+        const next = xml.replace(reMedia, `$1${r.newName}"`);
         if (next !== xml) {
           xml = next;
           changed = true;
@@ -820,7 +851,7 @@ export async function compressOfficeFile(file: File, opts: OfficeCompressOptions
         const oldPart = `/${r.dir}${r.oldName}`;
         const newPart = `/${r.dir}${r.newName}`;
         ct = ct.replace(
-          new RegExp(`<Override PartName="${escapeRe(oldPart)}" ContentType="[^"]*"\\s*/>`, 'gi'),
+          new RegExp(`<Override\\b[^>]*PartName="${escapeRe(oldPart)}"[^>]*\\/>`, 'gi'),
           `<Override PartName="${newPart}" ContentType="image/jpeg"/>`
         );
       }

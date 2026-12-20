@@ -103,10 +103,13 @@ def resolve_domain_via_doh(domain_name: str) -> str | None:
 
 
 def custom_getaddrinfo(host, port, family=0, socket_type=0, proto=0, flags=0):
+    host_s = str(host or "").lower()
+    if host_s in ("dns.google", "8.8.8.8", "8.8.4.4", "127.0.0.1", "localhost", "::1"):
+        return ORIGINAL_GETADDRINFO(host, port, family, socket_type, proto, flags)
     try:
         return ORIGINAL_GETADDRINFO(host, port, family, socket_type, proto, flags)
     except socket.gaierror:
-        resolved_ip = resolve_domain_via_doh(str(host))
+        resolved_ip = resolve_domain_via_doh(host_s)
         if resolved_ip:
             return ORIGINAL_GETADDRINFO(resolved_ip, port, family, socket_type, proto, flags)
         raise
@@ -167,6 +170,8 @@ def parse_kirito_uri(raw_input: str):
             pass
     if not url:
         url = re.sub(r"^kirito:(//)?", "", raw, flags=re.IGNORECASE).strip()
+    if url and not url.lower().startswith(("http://", "https://")):
+        return "", title, referer
     return url, title, referer
 
 
@@ -321,8 +326,9 @@ def download_social_post_media(url: str, title: str = "") -> bool:
 
 
 def _run_ytdlp_once(url: str, out_tmpl: str, referer: str = "", browser_cookies: str = "") -> tuple[int, list[str]]:
+    if not url.lower().startswith(("http://", "https://")):
+        return 1, ["Invalid URL scheme (only http/https allowed)"]
     cmd = list(YTDLP_CMD) + [
-        url,
         "--newline",
         "--no-check-certificates",
         "-f",
@@ -336,6 +342,7 @@ def _run_ytdlp_once(url: str, out_tmpl: str, referer: str = "", browser_cookies:
     ]
     if browser_cookies:
         cmd.extend(["--cookies-from-browser", browser_cookies])
+    cmd.extend(["--", url])
 
     errors: list[str] = []
     proc = subprocess.Popen(
@@ -439,15 +446,19 @@ def download_hls_fast(m3u8_url: str, title: str = "", referer: str = "") -> bool
                 f.write(c)
 
         _set_state(pct=96.0, detail="กำลังรวมชิ้นส่วนเป็น MP4 (ffmpeg -c copy)...")
-        res = subprocess.run(
-            ["ffmpeg", "-y", "-i", tmp_ts, "-c", "copy", "-bsf:a", "aac_adtstoasc", out_mp4],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-        )
+        ffmpeg_exe = FFMPEG_BIN or shutil.which("ffmpeg") or "ffmpeg"
         try:
-            os.remove(tmp_ts)
-        except Exception:
-            pass
+            res = subprocess.run(
+                [ffmpeg_exe, "-y", "-i", tmp_ts, "-c", "copy", "-bsf:a", "aac_adtstoasc", out_mp4],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+            )
+        finally:
+            try:
+                if os.path.exists(tmp_ts):
+                    os.remove(tmp_ts)
+            except Exception:
+                pass
         if res.returncode == 0 and os.path.exists(out_mp4):
             _add_log(f"✓ HLS Fast Mode สำเร็จ: {os.path.basename(out_mp4)} ({os.path.getsize(out_mp4)/1024/1024:.1f} MB)")
             return True
@@ -1012,6 +1023,13 @@ def run_server(port: int = 8765):
 
 
 def main():
+    try:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        if hasattr(sys.stderr, "reconfigure"):
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
     if "--server" in sys.argv:
         port = 8765
         for arg in sys.argv:

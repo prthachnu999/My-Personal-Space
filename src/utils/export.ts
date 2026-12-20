@@ -10,6 +10,23 @@ export function supportsDirectoryPicker(): boolean {
   return typeof window !== 'undefined' && 'showDirectoryPicker' in window;
 }
 
+function resolveUniqueNames(files: ExportFileEntry[], sanitize: (n: string) => string): { finalName: string; blob: Blob }[] {
+  const usedLower = new Set<string>();
+  return files.map((entry) => {
+    const clean = sanitize(entry.name) || 'file';
+    const dot = clean.lastIndexOf('.');
+    const base = dot > 0 ? clean.slice(0, dot) : clean;
+    const ext = dot > 0 ? clean.slice(dot) : '';
+    let candidate = clean;
+    let n = 1;
+    while (usedLower.has(candidate.toLowerCase())) {
+      candidate = `${base}_${n++}${ext}`;
+    }
+    usedLower.add(candidate.toLowerCase());
+    return { finalName: candidate, blob: entry.blob };
+  });
+}
+
 export async function exportAsZip(
   files: ExportFileEntry[],
   zipName: string,
@@ -17,20 +34,10 @@ export async function exportAsZip(
   onProgress?: (pct: number) => void
 ): Promise<void> {
   const zip = new JSZip();
-  const usedNames = new Map<string, number>();
+  const unique = resolveUniqueNames(files, (n) => n.replace(/[\\/:*?"<>|]/g, '_'));
 
-  for (const entry of files) {
-    let finalName = entry.name;
-    const count = usedNames.get(finalName) || 0;
-    if (count > 0) {
-      const dot = finalName.lastIndexOf('.');
-      finalName =
-        dot > 0
-          ? `${finalName.slice(0, dot)}_${count}${finalName.slice(dot)}`
-          : `${finalName}_${count}`;
-    }
-    usedNames.set(entry.name, count + 1);
-    zip.file(finalName, entry.blob);
+  for (const entry of unique) {
+    zip.file(entry.finalName, entry.blob);
   }
 
   const blob = await zip.generateAsync(
@@ -52,15 +59,15 @@ export async function exportToFolder(
   if (!supportsDirectoryPicker()) return false;
   const picker = (window as unknown as { showDirectoryPicker: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
   const dirHandle = await picker();
+  const unique = resolveUniqueNames(files, (n) => n.replace(/[\\/:*?"<>|]/g, '_'));
 
-  for (let i = 0; i < files.length; i++) {
-    const entry = files[i];
-    const safeName = entry.name.replace(/[\\/:*?"<>|]/g, '_');
-    const fileHandle = await dirHandle.getFileHandle(safeName, { create: true });
+  for (let i = 0; i < unique.length; i++) {
+    const entry = unique[i];
+    const fileHandle = await dirHandle.getFileHandle(entry.finalName, { create: true });
     const writable = await fileHandle.createWritable();
     await writable.write(entry.blob);
     await writable.close();
-    onProgress?.(Math.round(((i + 1) / files.length) * 100));
+    onProgress?.(Math.round(((i + 1) / unique.length) * 100));
   }
   return true;
 }

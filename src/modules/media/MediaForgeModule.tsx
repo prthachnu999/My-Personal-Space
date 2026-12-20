@@ -1172,10 +1172,14 @@ export const MediaForgeModule: React.FC = () => {
                   host.appendChild(h2);
                   const table = document.createElement('table');
                   table.style.cssText = 'width:100%;border-collapse:collapse;font-size:12px;';
-                  sec.lines.slice(0, 120).forEach((line, rowIdx) => {
+                  const tableRows =
+                    sec.rows && sec.rows.length > 0
+                      ? sec.rows.slice(0, 120)
+                      : sec.lines.slice(0, 120).map((line) => line.split('\t'));
+                  tableRows.forEach((cells, rowIdx) => {
                     const tr = document.createElement('tr');
                     if (rowIdx === 0) tr.style.background = '#f1f5f9';
-                    line.split('\t').forEach((cell) => {
+                    cells.forEach((cell) => {
                       const td = document.createElement('td');
                       td.textContent = cell;
                       td.style.cssText = 'border:1px solid #cbd5e1;padding:5px 8px;text-align:left;vertical-align:top;';

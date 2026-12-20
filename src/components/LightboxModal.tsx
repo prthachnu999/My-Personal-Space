@@ -4,6 +4,84 @@ import { useApp } from '../store/AppContext';
 import type { OfficePreviewData } from '../utils/officeDoc';
 import { DocxVisualView, PptxSlideView } from './OfficeVisualPreview';
 
+const HlsLightboxVideo: React.FC<{
+  src: string;
+  fallbackUrl?: string;
+  onFatalError: () => void;
+}> = ({ src, fallbackUrl, onFatalError }) => {
+  const ref = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    let cancelled = false;
+    let hlsInst: { destroy: () => void } | null = null;
+    let triedFallback = false;
+
+    const attach = async (targetUrl: string) => {
+      if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = targetUrl;
+        return;
+      }
+      try {
+        const mod = await import('hls.js');
+        const Hls = mod.default;
+        if (cancelled) return;
+        if (!Hls.isSupported()) {
+          video.src = targetUrl;
+          return;
+        }
+        const hls = new Hls({ enableWorker: true });
+        hlsInst = hls;
+        hls.on(Hls.Events.ERROR, (_ev, data) => {
+          if (data.fatal && !cancelled) {
+            hls.destroy();
+            hlsInst = null;
+            if (!triedFallback && fallbackUrl) {
+              triedFallback = true;
+              void attach(fallbackUrl);
+            } else {
+              onFatalError();
+            }
+          }
+        });
+        hls.attachMedia(video);
+        hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+          if (!cancelled) hls.loadSource(targetUrl);
+        });
+      } catch {
+        if (!cancelled) onFatalError();
+      }
+    };
+
+    void attach(src);
+
+    return () => {
+      cancelled = true;
+      if (hlsInst) {
+        try {
+          hlsInst.destroy();
+        } catch {
+          // ignore
+        }
+      }
+      video.removeAttribute('src');
+      video.load();
+    };
+  }, [src, fallbackUrl, onFatalError]);
+
+  return (
+    <video
+      ref={ref}
+      controls
+      autoPlay
+      playsInline
+      onClick={(e) => e.stopPropagation()}
+      className="max-w-[88vw] max-h-[80vh] rounded-lg shadow-2xl"
+    />
+  );
+};
+
 export const LightboxModal: React.FC = () => {
   const { lightbox, setLightbox } = useApp();
   const [activeIdx, setActiveIdx] = useState(0);
@@ -394,6 +472,13 @@ export const LightboxModal: React.FC = () => {
                 แต่สามารถกด <span className="text-teal-400 font-medium">เริ่มบีบอัดทั้งหมด</span> เพื่อให้ระบบแปลงเป็น MP4 (H.264) ได้
               </p>
             </div>
+          ) : /\.m3u8(\?|$)/i.test(current.url) ? (
+            <HlsLightboxVideo
+              key={current.url}
+              src={current.url}
+              fallbackUrl={current.fallbackUrl}
+              onFatalError={() => setVideoError(true)}
+            />
           ) : (
             <video
               key={current.url}
@@ -637,13 +722,29 @@ export const LightboxModal: React.FC = () => {
               {!officeLoading && !officeError && officePreview && officePreview.type === 'xlsx' && (
                 <div style={{ zoom: scale } as React.CSSProperties} className="space-y-3">
                   {officePreview.sections.map((sec, idx) => (
-                    <div key={idx} className="rounded-lg border border-white/10 bg-zinc-900/70 p-3 space-y-1">
+                    <div key={idx} className="rounded-lg border border-white/10 bg-zinc-900/70 p-3 space-y-2 overflow-x-auto">
                       <div className="text-xs font-semibold text-emerald-300">{sec.title}</div>
-                      {sec.lines.map((line, li) => (
-                        <div key={li} className="text-xs text-zinc-200 font-mono-code whitespace-pre-wrap">
-                          {line}
-                        </div>
-                      ))}
+                      {sec.rows && sec.rows.length > 0 ? (
+                        <table className="w-full border-collapse text-xs font-mono-code text-zinc-200">
+                          <tbody>
+                            {sec.rows.map((row, ri) => (
+                              <tr key={ri} className={ri === 0 ? 'bg-white/10 font-semibold' : 'even:bg-white/[0.03]'}>
+                                {row.map((cell, ci) => (
+                                  <td key={ci} className="border border-white/10 px-2 py-1 align-top whitespace-pre-wrap">
+                                    {cell}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      ) : (
+                        sec.lines.map((line, li) => (
+                          <div key={li} className="text-xs text-zinc-200 font-mono-code whitespace-pre-wrap">
+                            {line}
+                          </div>
+                        ))
+                      )}
                     </div>
                   ))}
                 </div>

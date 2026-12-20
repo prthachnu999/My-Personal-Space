@@ -299,9 +299,6 @@ export const WatermarkModule: React.FC = () => {
               {activeItem && (
                 <div className="flex items-center gap-2">
                   <button
-                    onMouseDown={() => setShowOriginal(true)}
-                    onMouseUp={() => setShowOriginal(false)}
-                    onMouseLeave={() => setShowOriginal(false)}
                     onClick={() => setShowOriginal((v) => !v)}
                     className={`studio-btn !py-1 !px-2.5 text-xs ${
                       showOriginal ? '!border-orange-400 !text-orange-400' : ''
@@ -373,6 +370,7 @@ export const WatermarkModule: React.FC = () => {
                     <button
                       onClick={(e) => {
                         e.stopPropagation();
+                        URL.revokeObjectURL(item.thumbUrl);
                         setItems((prev) => prev.filter((x) => x.id !== item.id));
                       }}
                       className="absolute top-0.5 right-0.5 w-5 h-5 rounded bg-black/70 text-white hover:bg-red-500 flex items-center justify-center"
@@ -384,6 +382,7 @@ export const WatermarkModule: React.FC = () => {
 
                 <button
                   onClick={() => {
+                    items.forEach((it) => URL.revokeObjectURL(it.thumbUrl));
                     setItems([]);
                     setSelectedId(null);
                   }}

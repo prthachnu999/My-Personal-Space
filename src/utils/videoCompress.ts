@@ -160,10 +160,12 @@ function compressWithMediaRecorder(
         fail('FALLBACK_FFMPEG:ไม่พบขนาดภาพของวิดีโอ');
         return;
       }
-      const needsResize = maxH > 0 && h > maxH;
+      const shortSide = Math.min(w, h);
+      const needsResize = maxH > 0 && shortSide > maxH;
       if (needsResize) {
-        w = Math.round((w * maxH) / h);
-        h = maxH;
+        const scale = maxH / shortSide;
+        w = Math.round(w * scale);
+        h = Math.round(h * scale);
       }
       w = Math.max(2, w - (w % 2));
       h = Math.max(2, h - (h % 2));
@@ -274,6 +276,10 @@ function compressWithMediaRecorder(
         if (audioCtx && audioCtx.state === 'suspended') {
           await audioCtx.resume().catch(() => {});
         }
+        if (audioCtx && audioCtx.state !== 'running') {
+          fail('FALLBACK_FFMPEG:AudioContext ถูกระงับ ใช้ FFmpeg เพื่อรักษาเสียง');
+          return;
+        }
         encodeStartMs = Date.now();
         rec.start(1000);
         await video.play();
@@ -300,7 +306,12 @@ async function getFfmpeg(onStatus: (msg: string) => void): Promise<FFmpegInstanc
     ]);
 
     const ffmpeg = new FFmpeg();
-    const base = new URL(import.meta.env.BASE_URL || './', window.location.href).href;
+    const pageDir = window.location.href.split(/[?#]/)[0].endsWith('/')
+      ? window.location.href.split(/[?#]/)[0]
+      : `${window.location.href.split(/[?#]/)[0].replace(/\/[^/]*$/, '')}/`;
+    const base = import.meta.env.BASE_URL && import.meta.env.BASE_URL !== './'
+      ? new URL(import.meta.env.BASE_URL, window.location.origin).href
+      : pageDir;
     const coreURL = await toBlobURL(new URL('ffmpeg/ffmpeg-core.js', base).href, 'text/javascript');
     const wasmURL = await toBlobURL(new URL('ffmpeg/ffmpeg-core.wasm', base).href, 'application/wasm');
 
@@ -407,8 +418,8 @@ async function compressWithFfmpeg(
 
     const vf =
       maxH > 0
-        ? `scale='if(gt(ih,${maxH}),-2,trunc(iw/2)*2)':'if(gt(ih,${maxH}),${maxH},trunc(ih/2)*2)'`
-        : 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
+        ? `scale='if(gt(min(iw,ih),${maxH}),if(lte(iw,ih),${maxH},-2),max(2,trunc(iw/2)*2))':'if(gt(min(iw,ih),${maxH}),if(gt(iw,ih),${maxH},-2),max(2,trunc(ih/2)*2))'`
+        : 'scale=max(2\\,trunc(iw/2)*2):max(2\\,trunc(ih/2)*2)';
     const kbps = Math.max(250, Math.round(bitrate / 1000));
     const maxKbps = Math.round(kbps * 1.35);
     const bufKbps = kbps * 2;
@@ -782,8 +793,8 @@ export async function convertMediaWithFfmpeg(
     const kbps = Math.max(250, Math.round(bitrate / 1000));
     const vf =
       maxH > 0
-        ? `scale='if(gt(ih,${maxH}),-2,trunc(iw/2)*2)':'if(gt(ih,${maxH}),${maxH},trunc(ih/2)*2)'`
-        : 'scale=trunc(iw/2)*2:trunc(ih/2)*2';
+        ? `scale='if(gt(min(iw,ih),${maxH}),if(lte(iw,ih),${maxH},-2),max(2,trunc(iw/2)*2))':'if(gt(min(iw,ih),${maxH}),if(gt(iw,ih),${maxH},-2),max(2,trunc(ih/2)*2))'`
+        : 'scale=max(2\\,trunc(iw/2)*2):max(2\\,trunc(ih/2)*2)';
 
     const args: string[] = ['-i', inputPath];
 

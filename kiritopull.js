@@ -19,6 +19,7 @@
         } catch(e) {}
         return null;
     })();
+    const escHtml = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     const setHtml = (el, s) => {
         if (!el) return;
         el.innerHTML = krtPolicy ? krtPolicy.createHTML(String(s)) : s;
@@ -1598,33 +1599,37 @@
                     };
                     imgContainer.appendChild(img);
                     imgContainer.appendChild(playIcon);
-                    setHtml(infoContainer, `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="background:${item.isMain ? '#e11d48' : '#8b5cf6'}">${item.isMain ? 'MAIN' : (isM3U8 ? 'M3U8' : 'VIDEO')}</span>`);
+                    const safeTitle = escHtml(displayTitle);
+                    setHtml(infoContainer, `<span class="filename" title="${safeTitle}">${safeTitle}</span><span class="dimensions" style="background:${item.isMain ? '#e11d48' : '#8b5cf6'}">${item.isMain ? 'MAIN' : (isM3U8 ? 'M3U8' : 'VIDEO')}</span>`);
                 } else if (isM3U8) {
+                    const safeTitle = escHtml(displayTitle);
                     let streamIcon = document.createElement('div');
                     setHtml(streamIcon, "📡");
                     streamIcon.style.fontSize = "3.5rem";
                     streamIcon.style.opacity = "0.9";
                     imgContainer.appendChild(streamIcon);
-                    setHtml(infoContainer, `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="background:#8b5cf6">M3U8</span>`);
+                    setHtml(infoContainer, `<span class="filename" title="${safeTitle}">${safeTitle}</span><span class="dimensions" style="background:#8b5cf6">M3U8</span>`);
                 } else {
+                    const safeTitle = escHtml(displayTitle);
                     let vid = document.createElement('video');
                     vid.src = s; vid.preload = 'metadata'; vid.muted = true;
                     if (thumbUrl) vid.poster = thumbUrl;
                     vid.onloadedmetadata = function() {
                         card.setAttribute('data-width', this.videoWidth);
                         card.setAttribute('data-duration', this.duration);
-                        setHtml(infoContainer, `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`);
+                        setHtml(infoContainer, `<span class="filename" title="${safeTitle}">${safeTitle}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`);
                     };
-                    vid.onerror = function() { setHtml(infoContainer, `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions" style="color:#ff3333">Protected</span>`); };
+                    vid.onerror = function() { setHtml(infoContainer, `<span class="filename" title="${safeTitle}">${safeTitle}</span><span class="dimensions" style="color:#ff3333">Protected</span>`); };
                     
                     card.onmouseenter = () => { let p = vid.play(); if(p!==undefined) p.then(()=>playIcon.style.opacity='0').catch(e=>{}); };
                     card.onmouseleave = () => { vid.pause(); playIcon.style.opacity='1'; };
 
-                    setHtml(infoContainer, `<span class="filename" title="${displayTitle}">${displayTitle}</span><span class="dimensions">Video...</span>`);
+                    setHtml(infoContainer, `<span class="filename" title="${safeTitle}">${safeTitle}</span><span class="dimensions">Video...</span>`);
                     imgContainer.append(vid, playIcon);
                 }
 
             } else if (mediaType === 'audio') {
+                const safeFname = escHtml(fname);
                 typeBadge.innerText = extLabel; typeBadge.style.background = 'rgba(0, 123, 255, 0.7)';
                 let aud = document.createElement('audio');
                 aud.src = s; aud.preload = 'metadata';
@@ -1635,11 +1640,11 @@
                 aud.onloadedmetadata = function() {
                     card.setAttribute('data-width', 0);
                     card.setAttribute('data-duration', this.duration);
-                    setHtml(infoContainer, `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">${formatTime(this.duration)}</span>`);
+                    setHtml(infoContainer, `<span class="filename" title="${safeFname}">${safeFname}</span><span class="dimensions">${formatTime(this.duration)}</span>`);
                 };
                 aud.onerror = function() { card.style.display = 'none'; };
 
-                setHtml(infoContainer, `<span class="filename" title="${fname}">${fname}</span><span class="dimensions">Audio...</span>`);
+                setHtml(infoContainer, `<span class="filename" title="${safeFname}">${safeFname}</span><span class="dimensions">Audio...</span>`);
                 card.appendChild(aud);
                 imgContainer.appendChild(musicIcon);
                 card.onmouseenter = () => musicIcon.style.transform = 'scale(1.2)';
@@ -2418,7 +2423,7 @@
             const pt = (document.title || '').trim();
             const og = document.querySelector('meta[property="og:image"]');
             const thumb = og ? og.content : '';
-            if (/(?:facebook\.com\/(?:.*\/videos\/|reels?\/|watch|share\/|posts\/)|fb\.watch\/|instagram\.com\/(?:reels?|p|tv)\/|tiktok\.com\/|(?:x\.com|twitter\.com)\/[^/]+\/status\/\d+|youtube\.com\/(?:watch|shorts|live)|youtu\.be\/)/i.test(href)) {
+            if (urls.length === 0 && /(?:facebook\.com\/(?:.*\/videos\/|reels?\/|watch|share\/|posts\/)|fb\.watch\/|instagram\.com\/(?:reels?|p|tv)\/|tiktok\.com\/|(?:x\.com|twitter\.com)\/[^/]+\/status\/\d+|youtube\.com\/(?:watch|shorts|live)|youtu\.be\/)/i.test(href)) {
                 const p = new URLSearchParams({ autodl: href, title: pt, thumb: thumb });
                 window.open(base + '?' + p.toString() + '#downloader', '_blank');
                 return;

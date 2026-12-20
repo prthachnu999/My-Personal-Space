@@ -284,9 +284,12 @@ export const RenamerModule: React.FC = () => {
       name = applyCase(name, cfg.caseMode);
 
       if (cfg.numEnabled) {
-        const num = String(cfg.numStart + idx).padStart(Math.max(1, cfg.numDigits), '0');
+        const digits = Math.max(1, Math.min(12, Math.floor(Number(cfg.numDigits) || 1)));
+        const num = String(cfg.numStart + idx).padStart(digits, '0');
         name = cfg.numPos === 'start' ? `${num}${cfg.numSep}${name}` : `${name}${cfg.numSep}${num}`;
       }
+
+      name = name.replace(/[\\/:*?"<>|]/g, '_');
 
       let ext = origExt;
       if (cfg.extMode === 'lower') ext = origExt.toLowerCase();

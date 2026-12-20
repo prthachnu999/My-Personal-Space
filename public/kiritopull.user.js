@@ -71,11 +71,6 @@
         const pt = (document.title || '').trim();
         const og = document.querySelector('meta[property="og:image"]');
         const thumb = og ? og.content : '';
-        if (/(?:facebook\.com\/(?:.*\/videos\/|reels?\/|watch|share\/|posts\/)|fb\.watch\/|instagram\.com\/(?:reels?|p|tv)\/|tiktok\.com\/|(?:x\.com|twitter\.com)\/[^/]+\/status\/\d+|youtube\.com\/(?:watch|shorts|live)|youtu\.be\/)/i.test(href)) {
-          const p = new URLSearchParams({ autodl: href, title: pt, thumb: thumb });
-          openStudioTab(BASE_URL + '?' + p.toString() + '#downloader');
-          return;
-        }
         if (Array.isArray(customUrls) && customUrls.length > 0) {
           const targetDlUrl = BASE_URL + '#downloader';
           const list = customUrls.join('\n');
@@ -86,9 +81,10 @@
           } else {
             const w = window.open(targetDlUrl, '_blank');
             if (w) {
+              const targetOrigin = new URL(BASE_URL).origin;
               let n = 0;
               const iv = setInterval(function () {
-                w.postMessage({ type: 'kirito_data', data: list, pageTitle: pt, pageThumb: thumb }, '*');
+                w.postMessage({ type: 'kirito_data', data: list, pageTitle: pt, pageThumb: thumb }, targetOrigin);
                 if (++n > 30) clearInterval(iv);
               }, 500);
               window.addEventListener('message', function (ev) {
@@ -96,6 +92,11 @@
               });
             }
           }
+          return;
+        }
+        if (/(?:facebook\.com\/(?:.*\/videos\/|reels?\/|watch|share\/|posts\/)|fb\.watch\/|instagram\.com\/(?:reels?|p|tv)\/|tiktok\.com\/|(?:x\.com|twitter\.com)\/[^/]+\/status\/\d+|youtube\.com\/(?:watch|shorts|live)|youtu\.be\/)/i.test(href)) {
+          const p = new URLSearchParams({ autodl: href, title: pt, thumb: thumb });
+          openStudioTab(BASE_URL + '?' + p.toString() + '#downloader');
           return;
         }
         launchKiritoLite();

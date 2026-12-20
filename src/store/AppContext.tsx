@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { LightboxMedia, ModuleId, TaskItem, ThemeId, ToastItem, VaultItem } from '../types';
 import { uid } from '../utils/format';
 import { SFX } from '../utils/sfx';
@@ -87,6 +87,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(SFX.enabled);
   const [vault, setVault] = useState<VaultItem[]>([]);
   const [handoff, setHandoff] = useState<IncomingHandoff | null>(null);
+  const lastConsumedHandoffRef = useRef<number>(0);
   const [tasks, setTasks] = useState<TaskItem[]>([]);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [lightbox, setLightbox] = useState<LightboxMedia | null>(null);
@@ -101,7 +102,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [geminiModel, setGeminiModelState] = useState(() => {
     const saved = localStorage.getItem('mps_gemini_model');
-    if (!saved || saved === 'gemini-2.5-flash' || saved === 'gemini-2.0-flash') {
+    if (!saved || saved === 'gemini-2.0-flash') {
       return 'gemini-3.5-flash-lite';
     }
     return saved;
@@ -269,7 +270,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const consumeHandoff = useCallback(
     (moduleId: ModuleId): File[] | null => {
-      if (handoff && handoff.target === moduleId) {
+      if (handoff && handoff.target === moduleId && handoff.nonce !== lastConsumedHandoffRef.current) {
+        lastConsumedHandoffRef.current = handoff.nonce;
         const files = handoff.files;
         setHandoff(null);
         return files;

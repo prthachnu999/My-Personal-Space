@@ -1,5 +1,6 @@
 const CACHE_PREFIX = 'personal-space-offline-';
 const FALLBACK_CACHE = `${CACHE_PREFIX}v10`;
+const RUNTIME_CACHE = 'personal-space-runtime-v10';
 
 async function precacheAll() {
   let cacheName = FALLBACK_CACHE;
@@ -38,7 +39,9 @@ self.addEventListener('activate', (event) => {
       const ours = keys.filter((k) => k.startsWith(CACHE_PREFIX)).sort();
       const latest = ours[ours.length - 1];
       return Promise.all(
-        keys.filter((k) => k !== latest).map((k) => caches.delete(k))
+        keys
+          .filter((k) => k !== latest && k !== RUNTIME_CACHE && k !== SHARE_CACHE)
+          .map((k) => caches.delete(k))
       );
     })
   );
@@ -120,7 +123,7 @@ self.addEventListener('fetch', (event) => {
           fetch(req)
             .then((res) => {
               const copy = res.clone();
-              caches.open(FALLBACK_CACHE).then((c) => c.put(req, copy));
+              caches.open(RUNTIME_CACHE).then((c) => c.put(req, copy));
               return res;
             })
             .catch(() => new Response('', { status: 200 }))
@@ -138,7 +141,7 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches.open(FALLBACK_CACHE).then((c) => c.put(req.mode === 'navigate' ? './index.html' : req, copy));
+            caches.open(RUNTIME_CACHE).then((c) => c.put(req.mode === 'navigate' ? './index.html' : req, copy));
           }
           return res;
         })
@@ -158,7 +161,7 @@ self.addEventListener('fetch', (event) => {
         .then((res) => {
           if (res && res.ok) {
             const copy = res.clone();
-            caches.open(FALLBACK_CACHE).then((c) => c.put(req, copy));
+            caches.open(RUNTIME_CACHE).then((c) => c.put(req, copy));
           }
           return res;
         })

@@ -696,7 +696,7 @@ export async function probeMediaFile(file: File): Promise<MediaMetadata> {
   const isVideo =
     type.startsWith('video/') || /\.(mp4|m4v|mov|webm|mkv|avi|ogv|flv|wmv|ts)$/.test(name);
   const isImage =
-    !isGif && (type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|avif|ico|svg)$/.test(name));
+    !isGif && (type.startsWith('image/') || /\.(png|jpe?g|webp|bmp|avif|ico|svg|heic|heif)$/.test(name));
   const isAudio =
     type.startsWith('audio/') || /\.(mp3|wav|m4a|aac|ogg|flac|opus|wma)$/.test(name);
   const isPdf = type === 'application/pdf' || /\.pdf$/.test(name);

@@ -187,7 +187,12 @@ async function getFfmpeg(onStatus: (msg: string) => void): Promise<FFmpegInstanc
       import('@ffmpeg/util'),
     ]);
     const ffmpeg = new FFmpeg();
-    const base = new URL(import.meta.env.BASE_URL || './', window.location.href).href;
+    const pageDir = window.location.href.split(/[?#]/)[0].endsWith('/')
+      ? window.location.href.split(/[?#]/)[0]
+      : `${window.location.href.split(/[?#]/)[0].replace(/\/[^/]*$/, '')}/`;
+    const base = import.meta.env.BASE_URL && import.meta.env.BASE_URL !== './'
+      ? new URL(import.meta.env.BASE_URL, window.location.origin).href
+      : pageDir;
     const coreURL = await toBlobURL(new URL('ffmpeg/ffmpeg-core.js', base).href, 'text/javascript');
     const wasmURL = await toBlobURL(new URL('ffmpeg/ffmpeg-core.wasm', base).href, 'application/wasm');
     await ffmpeg.load({ coreURL, wasmURL });
@@ -811,6 +816,7 @@ function createVideoGlRenderer(
       gl.deleteTexture(tex);
       gl.deleteBuffer(buf);
       gl.deleteProgram(prog);
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
     },
   };
 }
@@ -1172,7 +1178,7 @@ function enhanceVideoWithWebGpuCanvas(
         const etaText = hasDur && speed > 0 ? ` • เหลืออีก ${fmtEta(remSec)}` : '';
         onProgress(
           pct,
-          `กำลังอัปคุณภาพ GPU (${targetW}×${targetH}) ${pct}% • ${fmtSec(elapsedSec)}${etaText}${audioNote}`
+          `กำลังอัปคุณภาพ GPU (${targetW}×${targetH}) ${pct}% • ใช้เวลา ${fmtSec(elapsedSec)}${etaText}${audioNote}`
         );
       }, 250);
 
@@ -1188,6 +1194,11 @@ function enhanceVideoWithWebGpuCanvas(
       try {
         if (audioCtx && audioCtx.state === 'suspended') {
           await audioCtx.resume().catch(() => {});
+        }
+        if (audioCtx && audioCtx.state !== 'running') {
+          cleanup();
+          reject(new Error('FALLBACK_FFMPEG:AudioContext ถูกระงับ ใช้ FFmpeg เพื่อรักษาเสียง'));
+          return;
         }
         encodeStartMs = Date.now();
         lastTickMs = encodeStartMs;
@@ -1708,7 +1719,7 @@ export async function enhanceDocumentFile(
         xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       };
       const outMime = officeMimeMap[ext] || file.type || 'application/octet-stream';
-      const outBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
+      const outBlob = await zip.generateAsync({ type: 'blob', mimeType: outMime, compression: 'DEFLATE' });
       const unitInfo =
         slideCount > 0
           ? `${slideCount} สไลด์ • อัปคมรูป ${enhancedCount} รูป`
@@ -1731,10 +1742,10 @@ export async function enhanceDocumentFile(
   }
 
   const isPdf = workingFile.type === 'application/pdf' || PDF_EXT_RE.test(workingFile.name);
-  const pageCanvases: HTMLCanvasElement[] = [];
   let beforePreviewBlob: Blob | undefined;
   let afterPreviewBlob: Blob | undefined;
   const previewPages: EnhancePreviewPair[] = [];
+  const baseName = stripExt(file.name);
 
   if (isPdf) {
     onProgress(5, 'กำลังโหลดเอกสาร PDF...');
@@ -1748,11 +1759,28 @@ export async function enhanceDocumentFile(
     const pdf = await pdfjs.getDocument({ data: buf }).promise;
     const total = pdf.numPages;
 
+    let firstW = 0;
+    let firstH = 0;
+    let pdfDoc: InstanceType<typeof import('jspdf').jsPDF> | null = null;
+    let pngZip: import('jszip') | null = null;
+    let singlePngBlob: Blob | null = null;
+
+    if (opts.outputFormat === 'png') {
+      if (total > 1) {
+        const JSZip = (await import('jszip')).default;
+        pngZip = new JSZip();
+      }
+    } else {
+      const { jsPDF } = await import('jspdf');
+      // Instantiated on page 1 once dimensions are known
+      void jsPDF;
+    }
+
     try {
       for (let p = 1; p <= total; p++) {
         if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
         onProgress(
-          Math.round(8 + ((p - 1) / total) * 76),
+          Math.round(8 + ((p - 1) / total) * 80),
           `กำลังปรับความคมชัดเอกสาร หน้า ${p}/${total}...`
         );
         const page = await pdf.getPage(p);
@@ -1766,6 +1794,10 @@ export async function enhanceDocumentFile(
         await page.render({ canvasContext: rCtx, viewport }).promise;
 
         const cleanCanvas = enhanceDocumentCanvas(rawCanvas, opts);
+        if (p === 1) {
+          firstW = cleanCanvas.width;
+          firstH = cleanCanvas.height;
+        }
         if (p <= 30) {
           const bBlob = await canvasToBlob(rawCanvas, 'image/jpeg', 0.86);
           const aBlob = await canvasToBlob(cleanCanvas, 'image/jpeg', 0.9);
@@ -1775,105 +1807,165 @@ export async function enhanceDocumentFile(
           }
           previewPages.push({ label: `หน้า ${p}/${total}`, beforeBlob: bBlob, afterBlob: aBlob });
         }
-        pageCanvases.push(cleanCanvas);
+
+        // Release raw canvas immediately after creating preview / clean canvas
+        rawCanvas.width = 0;
+        rawCanvas.height = 0;
+
+        if (opts.outputFormat === 'png') {
+          const pageBlob = await canvasToBlob(cleanCanvas, 'image/png');
+          if (total === 1) {
+            singlePngBlob = pageBlob;
+          } else if (pngZip) {
+            pngZip.file(`${baseName}_page_${String(p).padStart(3, '0')}.png`, pageBlob);
+          }
+        } else {
+          if (!pdfDoc) {
+            const { jsPDF } = await import('jspdf');
+            pdfDoc = new jsPDF({
+              orientation: cleanCanvas.width > cleanCanvas.height ? 'l' : 'p',
+              unit: 'px',
+              format: [cleanCanvas.width, cleanCanvas.height],
+              hotfixes: ['px_scaling'],
+            });
+          } else {
+            pdfDoc.addPage([cleanCanvas.width, cleanCanvas.height], cleanCanvas.width > cleanCanvas.height ? 'l' : 'p');
+          }
+          const dataUrl = cleanCanvas.toDataURL('image/jpeg', 0.93);
+          pdfDoc.addImage(dataUrl, 'JPEG', 0, 0, cleanCanvas.width, cleanCanvas.height, undefined, 'FAST');
+        }
+
+        // Release clean canvas and pdf.js page resources immediately to prevent OOM
+        cleanCanvas.width = 0;
+        cleanCanvas.height = 0;
+        page.cleanup();
       }
     } finally {
       void pdf.destroy();
     }
-  } else {
-    onProgress(15, 'กำลังโหลดรูปถ่ายเอกสาร...');
-    const img = await decodeImageFile(file);
+
     if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
 
-    const scale = img.naturalWidth < 1200 ? opts.dpiScale : 1;
-    const rawCanvas = progressiveScaleCanvas(
-      img,
-      Math.min(4096, Math.round(img.naturalWidth * scale)),
-      Math.min(4096, Math.round(img.naturalHeight * scale))
-    );
-    onProgress(55, 'กำลังล้างเงาและเพิ่มความคมตัวหนังสือ...');
-    const cleanCanvas = enhanceDocumentCanvas(rawCanvas, opts);
-    beforePreviewBlob = await canvasToBlob(rawCanvas, 'image/jpeg', 0.88);
-    afterPreviewBlob = await canvasToBlob(cleanCanvas, 'image/jpeg', 0.94);
-    previewPages.push({ label: 'หน้า 1/1', beforeBlob: beforePreviewBlob, afterBlob: afterPreviewBlob });
-    pageCanvases.push(cleanCanvas);
-  }
-
-  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
-
-  if (opts.outputFormat === 'png') {
-    if (pageCanvases.length === 1) {
-      onProgress(95, 'กำลังบันทึกภาพเอกสาร PNG...');
-      const blob = await canvasToBlob(pageCanvases[0], 'image/png');
-      onProgress(100, 'ปรับคุณภาพเอกสารเสร็จสมบูรณ์');
+    if (opts.outputFormat === 'png') {
+      if (total === 1 && singlePngBlob) {
+        onProgress(100, 'ปรับคุณภาพเอกสารเสร็จสมบูรณ์');
+        return {
+          blob: singlePngBlob,
+          filename: `${baseName}_CleanDoc.png`,
+          mimeType: 'image/png',
+          engineUsed: 'Web Document HD',
+          width: firstW,
+          height: firstH,
+          pageCount: 1,
+          beforePreviewBlob,
+          afterPreviewBlob,
+        };
+      }
+      onProgress(92, `กำลังแพ็กภาพ PNG ${total} หน้าเป็น ZIP...`);
+      const zipBlob = await pngZip!.generateAsync({ type: 'blob' });
+      onProgress(100, `สร้าง ZIP ภาพ PNG ${total} หน้าเสร็จสมบูรณ์`);
       return {
-        blob,
-        filename: `${stripExt(file.name)}_CleanDoc.png`,
-        mimeType: 'image/png',
+        blob: zipBlob,
+        filename: `${baseName}_HD_Pages.zip`,
+        mimeType: 'application/zip',
         engineUsed: 'Web Document HD',
-        width: pageCanvases[0].width,
-        height: pageCanvases[0].height,
-        pageCount: 1,
+        width: firstW,
+        height: firstH,
+        pageCount: total,
+        detailLabel: `${total} หน้า (ZIP PNG)`,
         beforePreviewBlob,
         afterPreviewBlob,
+        previewPages,
       };
     }
-    onProgress(90, `กำลังแพ็กภาพ PNG ${pageCanvases.length} หน้าเป็น ZIP...`);
-    const JSZip = (await import('jszip')).default;
-    const zip = new JSZip();
-    const baseName = stripExt(file.name);
-    for (let i = 0; i < pageCanvases.length; i++) {
-      const pageBlob = await canvasToBlob(pageCanvases[i], 'image/png');
-      zip.file(`${baseName}_page_${String(i + 1).padStart(3, '0')}.png`, pageBlob);
-    }
-    const zipBlob = await zip.generateAsync({ type: 'blob' });
-    onProgress(100, `สร้าง ZIP ภาพ PNG ${pageCanvases.length} หน้าเสร็จสมบูรณ์`);
+
+    onProgress(95, 'กำลังบันทึกไฟล์ PDF คมชัด...');
+    const pdfBlob = pdfDoc!.output('blob');
+    onProgress(100, `สร้าง PDF คมชัด ${total} หน้าเสร็จสมบูรณ์`);
     return {
-      blob: zipBlob,
-      filename: `${baseName}_HD_Pages.zip`,
-      mimeType: 'application/zip',
+      blob: pdfBlob,
+      filename: `${baseName}_HD_Scan.pdf`,
+      mimeType: 'application/pdf',
       engineUsed: 'Web Document HD',
-      width: pageCanvases[0].width,
-      height: pageCanvases[0].height,
-      pageCount: pageCanvases.length,
-      detailLabel: `${pageCanvases.length} หน้า (ZIP PNG)`,
+      width: firstW,
+      height: firstH,
+      pageCount: total,
+      detailLabel: `${total} หน้า`,
       beforePreviewBlob,
       afterPreviewBlob,
       previewPages,
     };
   }
 
-  onProgress(88, 'กำลังประกอบไฟล์ PDF คมชัด...');
-  const { jsPDF } = await import('jspdf');
-  const first = pageCanvases[0];
-  const firstOri = first.width > first.height ? 'l' : 'p';
-  const doc = new jsPDF({
-    orientation: firstOri,
-    unit: 'px',
-    format: [first.width, first.height],
-    hotfixes: ['px_scaling'],
-  });
+  onProgress(15, 'กำลังโหลดรูปถ่ายเอกสาร...');
+  const img = await decodeImageFile(file);
+  if (signal.aborted) throw new Error('ยกเลิกโดยผู้ใช้');
 
-  for (let i = 0; i < pageCanvases.length; i++) {
-    const c = pageCanvases[i];
-    if (i > 0) {
-      doc.addPage([c.width, c.height], c.width > c.height ? 'l' : 'p');
-    }
-    const dataUrl = c.toDataURL('image/jpeg', 0.93);
-    doc.addImage(dataUrl, 'JPEG', 0, 0, c.width, c.height, undefined, 'FAST');
+  const scale = img.naturalWidth < 1200 ? opts.dpiScale : 1;
+  const rawCanvas = progressiveScaleCanvas(
+    img,
+    Math.min(4096, Math.round(img.naturalWidth * scale)),
+    Math.min(4096, Math.round(img.naturalHeight * scale))
+  );
+  onProgress(55, 'กำลังล้างเงาและเพิ่มความคมตัวหนังสือ...');
+  const cleanCanvas = enhanceDocumentCanvas(rawCanvas, opts);
+  const w = cleanCanvas.width;
+  const h = cleanCanvas.height;
+  beforePreviewBlob = await canvasToBlob(rawCanvas, 'image/jpeg', 0.88);
+  afterPreviewBlob = await canvasToBlob(cleanCanvas, 'image/jpeg', 0.94);
+  rawCanvas.width = 0;
+  rawCanvas.height = 0;
+  previewPages.push({ label: 'หน้า 1/1', beforeBlob: beforePreviewBlob, afterBlob: afterPreviewBlob });
+
+  if (signal.aborted) {
+    cleanCanvas.width = 0;
+    cleanCanvas.height = 0;
+    throw new Error('ยกเลิกโดยผู้ใช้');
   }
 
+  if (opts.outputFormat === 'png') {
+    onProgress(95, 'กำลังบันทึกภาพเอกสาร PNG...');
+    const blob = await canvasToBlob(cleanCanvas, 'image/png');
+    cleanCanvas.width = 0;
+    cleanCanvas.height = 0;
+    onProgress(100, 'ปรับคุณภาพเอกสารเสร็จสมบูรณ์');
+    return {
+      blob,
+      filename: `${baseName}_CleanDoc.png`,
+      mimeType: 'image/png',
+      engineUsed: 'Web Document HD',
+      width: w,
+      height: h,
+      pageCount: 1,
+      beforePreviewBlob,
+      afterPreviewBlob,
+    };
+  }
+
+  onProgress(88, 'กำลังประกอบไฟล์ PDF คมชัด...');
+  const { jsPDF } = await import('jspdf');
+  const doc = new jsPDF({
+    orientation: w > h ? 'l' : 'p',
+    unit: 'px',
+    format: [w, h],
+    hotfixes: ['px_scaling'],
+  });
+  const dataUrl = cleanCanvas.toDataURL('image/jpeg', 0.93);
+  doc.addImage(dataUrl, 'JPEG', 0, 0, w, h, undefined, 'FAST');
+  cleanCanvas.width = 0;
+  cleanCanvas.height = 0;
+
   const pdfBlob = doc.output('blob');
-  onProgress(100, `สร้าง PDF คมชัด ${pageCanvases.length} หน้าเสร็จสมบูรณ์`);
+  onProgress(100, 'สร้าง PDF คมชัด 1 หน้าเสร็จสมบูรณ์');
   return {
     blob: pdfBlob,
-    filename: `${stripExt(file.name)}_HD_Scan.pdf`,
+    filename: `${baseName}_HD_Scan.pdf`,
     mimeType: 'application/pdf',
     engineUsed: 'Web Document HD',
-    width: first.width,
-    height: first.height,
-    pageCount: pageCanvases.length,
-    detailLabel: `${pageCanvases.length} หน้า`,
+    width: w,
+    height: h,
+    pageCount: 1,
+    detailLabel: '1 หน้า',
     beforePreviewBlob,
     afterPreviewBlob,
     previewPages,

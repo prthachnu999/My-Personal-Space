@@ -96,6 +96,18 @@ async function fetchHtml(url, extraHeaders = {}) {
       ...extraHeaders,
     },
   });
+  const ctype = (res.headers.get('Content-Type') || '').toLowerCase();
+  if (
+    ctype.startsWith('video/') ||
+    ctype.startsWith('audio/') ||
+    ctype.startsWith('image/') ||
+    ctype.includes('octet-stream') ||
+    ctype.includes('application/pdf') ||
+    ctype.includes('application/zip')
+  ) {
+    await res.body?.cancel?.().catch(() => {});
+    return { finalUrl: res.url || url, status: res.status, html: '' };
+  }
   const text = await res.text();
   return { finalUrl: res.url || url, status: res.status, html: text };
 }
@@ -724,37 +736,92 @@ export default {
       }
       try {
         const parsed = new URL(target);
-        const upstream = await fetchWithTimeout(target, {
-          redirect: 'follow',
-          headers: {
-            'User-Agent': UA,
-            Referer: customReferer || `${parsed.origin}/`,
-            Accept: '*/*',
-          },
-        }, 25000);
-        if (!upstream.ok) {
+        const host = parsed.hostname.toLowerCase();
+        if (
+          host === 'localhost' ||
+          host === '127.0.0.1' ||
+          host === '0.0.0.0' ||
+          host === '::1' ||
+          host.endsWith('.local') ||
+          host.endsWith('.internal') ||
+          /^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[0-1])\.)/.test(host) ||
+          host === reqUrl.hostname.toLowerCase()
+        ) {
+          return jsonResp({ ok: false, error: 'Blocked proxy target host' }, 403);
+        }
+        const reqHeaders = {
+          'User-Agent': UA,
+          Referer: customReferer || `${parsed.origin}/`,
+          Accept: '*/*',
+        };
+        const range = request.headers.get('Range');
+        if (range) reqHeaders.Range = range;
+
+        // Only time out waiting for response headers; clear before streaming body so large files complete
+        const hdrCtrl = new AbortController();
+        const hdrTimer = setTimeout(() => hdrCtrl.abort(), 25000);
+        let upstream;
+        try {
+          upstream = await fetch(target, {
+            redirect: 'follow',
+            headers: reqHeaders,
+            signal: hdrCtrl.signal,
+          });
+        } finally {
+          clearTimeout(hdrTimer);
+        }
+        if (!upstream.ok && upstream.status !== 206) {
           return jsonResp({ ok: false, error: `Upstream HTTP ${upstream.status}` }, upstream.status);
         }
         const headers = new Headers(CORS_HEADERS);
         const ctype = upstream.headers.get('Content-Type') || 'application/octet-stream';
+        const ctypeLower = ctype.toLowerCase();
+        if (!dl && (ctypeLower.includes('text/html') || ctypeLower.includes('application/xhtml') || ctypeLower.includes('javascript'))) {
+          await upstream.body?.cancel?.().catch(() => {});
+          return jsonResp({ ok: false, error: 'Active HTML/JS content is blocked on /proxy' }, 415);
+        }
         headers.set('Content-Type', ctype);
+        headers.set('X-Content-Type-Options', 'nosniff');
+        headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
         const clen = upstream.headers.get('Content-Length');
         if (clen) headers.set('Content-Length', clen);
-        if (dl) {
-          const ext = ctype.includes('mp4')
-            ? 'mp4'
-            : ctype.includes('png')
+        const crange = upstream.headers.get('Content-Range');
+        if (crange) headers.set('Content-Range', crange);
+        const aranges = upstream.headers.get('Accept-Ranges');
+        if (aranges) headers.set('Accept-Ranges', aranges);
+        if (dl || ctypeLower.includes('svg')) {
+          const ext = ctypeLower.includes('mp4')
+            ? ctypeLower.startsWith('audio/')
+              ? 'm4a'
+              : 'mp4'
+            : ctypeLower.includes('webm')
+            ? 'webm'
+            : ctypeLower.includes('quicktime')
+            ? 'mov'
+            : ctypeLower.includes('png')
             ? 'png'
-            : ctype.includes('webp')
+            : ctypeLower.includes('webp')
             ? 'webp'
-            : ctype.includes('mpeg')
+            : ctypeLower.includes('gif')
+            ? 'gif'
+            : ctypeLower.includes('svg')
+            ? 'svg'
+            : ctypeLower.includes('audio/mpeg')
             ? 'mp3'
-            : 'jpg';
+            : ctypeLower.includes('audio/wav')
+            ? 'wav'
+            : ctypeLower.includes('pdf')
+            ? 'pdf'
+            : ctypeLower.includes('zip')
+            ? 'zip'
+            : ctypeLower.includes('jpeg') || ctypeLower.includes('jpg')
+            ? 'jpg'
+            : 'bin';
           const safeName = sanitizeFilename(filename || 'kirito_media', ext);
           headers.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safeName)}`);
         }
-        headers.set('Cache-Control', 'public, max-age=600');
-        return new Response(upstream.body, { status: 200, headers });
+        headers.set('Cache-Control', dl ? 'private, max-age=120' : 'public, max-age=600');
+        return new Response(upstream.body, { status: upstream.status === 206 ? 206 : 200, headers });
       } catch (err) {
         return jsonResp({ ok: false, error: String(err?.message || err) }, 502);
       }

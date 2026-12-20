@@ -70,7 +70,8 @@ function guessMediaKind(
   const clean = url.split('?')[0].split('#')[0];
   const ext = clean.split('.').pop()?.toLowerCase() || '';
   if (IMG_EXT.includes(ext)) return { kind: 'image', ext };
-  if (VID_EXT.includes(ext) || url.includes('.m3u8')) return { kind: 'video', ext: ext || 'mp4' };
+  if (url.toLowerCase().includes('.m3u8')) return { kind: 'video', ext: 'm3u8' };
+  if (VID_EXT.includes(ext)) return { kind: 'video', ext };
   if (AUD_EXT.includes(ext)) return { kind: 'audio', ext };
   if (FILE_EXT.includes(ext)) return { kind: 'file', ext };
   return null;
@@ -415,7 +416,16 @@ export const DownloaderModule: React.FC = () => {
 
   // Auto-capture real video thumbnails & HLS metadata in the background for videos without a thumb
   const probedVideoIdsRef = useRef<Set<string>>(new Set());
+  const probingRef = useRef(false);
+  const unmountedRef = useRef(false);
   useEffect(() => {
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (probingRef.current) return;
     const candidates = items
       .filter((it) => {
         if (it.kind !== 'video' || probedVideoIdsRef.current.has(it.id)) return false;
@@ -425,52 +435,36 @@ export const DownloaderModule: React.FC = () => {
       .slice(0, 6);
     if (!candidates.length) return;
 
-    let cancelled = false;
+    probingRef.current = true;
     candidates.forEach((it) => probedVideoIdsRef.current.add(it.id));
 
     (async () => {
-      for (const it of candidates) {
-        if (cancelled) break;
-        const isHls = it.ext === 'm3u8' || it.url.includes('.m3u8');
-        try {
-          if (isHls) {
-            const emptyCap: { thumb: string | null; width?: number; height?: number; duration?: number } = { thumb: null };
-            const meta = await inspectHlsPlaylist(it.url, CLOUD_API_URL).catch(() => null);
-            const cap = it.thumb
-              ? emptyCap
-              : await captureHlsThumbnail(it.url, CLOUD_API_URL, 15000, meta).catch(() => emptyCap);
-            if (cancelled) break;
-            const mins = meta ? Math.round(meta.totalDurationSec / 60) : 0;
-            const resLabel = meta?.resolution
-              ? `${meta.resolution} • `
-              : cap.width && cap.height
-              ? `${cap.width}×${cap.height} • `
-              : '';
-            const hlsMeta =
-              it.hlsMeta ||
-              (meta
-                ? `${resLabel}${meta.segments.length} ส่วน${mins > 0 ? ` • ~${mins} น.` : ''}${
-                    meta.encrypted ? ' (DRM)' : ''
-                  }`
-                : undefined);
-            setItems((prev) =>
-              prev.map((x) =>
-                x.id === it.id
-                  ? {
-                      ...x,
-                      thumb: cap.thumb || x.thumb,
-                      width: cap.width || x.width,
-                      height: cap.height || x.height,
-                      hlsMeta: hlsMeta || x.hlsMeta,
-                    }
-                  : x
-              )
-            );
-          } else if (['mp4', 'webm', 'mov', 'm4v'].includes(it.ext)) {
-            const emptyCap: { thumb: string | null; width?: number; height?: number; duration?: number } = { thumb: null };
-            const cap = await captureDirectVideoThumbnail(it.url, CLOUD_API_URL).catch(() => emptyCap);
-            if (cancelled) break;
-            if (cap.thumb || cap.width) {
+      try {
+        for (const it of candidates) {
+          if (unmountedRef.current) break;
+          const isHls = it.ext === 'm3u8' || it.url.includes('.m3u8');
+          const ref = it.referer || scanUrl || manualBase || undefined;
+          try {
+            if (isHls) {
+              const emptyCap: { thumb: string | null; width?: number; height?: number; duration?: number } = { thumb: null };
+              const meta = await inspectHlsPlaylist(it.url, CLOUD_API_URL, ref).catch(() => null);
+              const cap = it.thumb
+                ? emptyCap
+                : await captureHlsThumbnail(it.url, CLOUD_API_URL, 15000, meta, ref).catch(() => emptyCap);
+              if (unmountedRef.current) break;
+              const mins = meta ? Math.round(meta.totalDurationSec / 60) : 0;
+              const resLabel = meta?.resolution
+                ? `${meta.resolution} • `
+                : cap.width && cap.height
+                ? `${cap.width}×${cap.height} • `
+                : '';
+              const hlsMeta =
+                it.hlsMeta ||
+                (meta
+                  ? `${resLabel}${meta.segments.length} ส่วน${mins > 0 ? ` • ~${mins} น.` : ''}${
+                      meta.encrypted ? ' (DRM)' : ''
+                    }`
+                  : undefined);
               setItems((prev) =>
                 prev.map((x) =>
                   x.id === it.id
@@ -479,22 +473,39 @@ export const DownloaderModule: React.FC = () => {
                         thumb: cap.thumb || x.thumb,
                         width: cap.width || x.width,
                         height: cap.height || x.height,
+                        hlsMeta: hlsMeta || x.hlsMeta,
                       }
                     : x
                 )
               );
+            } else if (['mp4', 'webm', 'mov', 'm4v'].includes(it.ext)) {
+              const emptyCap: { thumb: string | null; width?: number; height?: number; duration?: number } = { thumb: null };
+              const cap = await captureDirectVideoThumbnail(it.url, CLOUD_API_URL, 10000, ref).catch(() => emptyCap);
+              if (unmountedRef.current) break;
+              if (cap.thumb || cap.width) {
+                setItems((prev) =>
+                  prev.map((x) =>
+                    x.id === it.id
+                      ? {
+                          ...x,
+                          thumb: cap.thumb || x.thumb,
+                          width: cap.width || x.width,
+                          height: cap.height || x.height,
+                        }
+                      : x
+                  )
+                );
+              }
             }
+          } catch {
+            // ignore thumbnail probe errors
           }
-        } catch {
-          // ignore thumbnail probe errors
         }
+      } finally {
+        probingRef.current = false;
       }
     })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [items]);
+  }, [items, scanUrl, manualBase]);
 
   const overlayInfo = useMemo(() => {
     const overlayByBase = new Map<string, string>();
@@ -768,9 +779,10 @@ export const DownloaderModule: React.FC = () => {
     }
   };
 
-  const downloadSingleItem = async (item: MediaItem, idx: number) => {
+  const downloadSingleItem = async (item: MediaItem, idx: number, outerSignal?: AbortSignal) => {
     setDownloadingId(item.id);
     try {
+      const ref = item.referer || scanUrl || manualBase || '';
       const baseName = item.title
         ? `${item.title.slice(0, 48).replace(/[\\/:*?"<>|]/g, '_')}.${item.ext}`
         : `kirito_${String(idx + 1).padStart(3, '0')}.${item.ext}`;
@@ -778,12 +790,18 @@ export const DownloaderModule: React.FC = () => {
       // HLS (.m3u8) Fast Parallel Downloader (8 threads + disk streaming via showSaveFilePicker!)
       if (!item.isBase64 && (item.ext === 'm3u8' || item.url.includes('.m3u8'))) {
         const ctrl = new AbortController();
+        const onOuterAbort = () => ctrl.abort();
+        if (outerSignal) {
+          if (outerSignal.aborted) ctrl.abort();
+          else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+        }
         activeAbortRef.current = ctrl;
         const taskId = startTask('กำลังโหลดสตรีม HLS (8 เธรด)', 'downloader', undefined, () => ctrl.abort());
         try {
           const result = await downloadHlsToDevice(item.url, {
             proxyBase: CLOUD_API_URL,
             filename: baseName,
+            referer: ref || undefined,
             concurrency: 8,
             signal: ctrl.signal,
             onProgress: (p) => {
@@ -802,17 +820,18 @@ export const DownloaderModule: React.FC = () => {
           finishTask(taskId, 'error', msg);
           notify(msg, ctrl.signal.aborted ? 'warning' : 'error');
         } finally {
-          activeAbortRef.current = null;
+          outerSignal?.removeEventListener('abort', onOuterAbort);
+          if (activeAbortRef.current === ctrl) activeAbortRef.current = null;
         }
         return;
       }
 
-      // Stream direct videos/audio/documents through Cloud Proxy so browser saves without RAM overhead or CORS issues
-      const ref = item.referer || scanUrl || manualBase || '';
+      // Open cross-origin proxy downloads in a new tab or fetch as blob so upstream 403/502 JSON never wipes the SPA tab
       if (!item.isBase64 && (item.kind === 'video' || item.kind === 'audio' || item.kind === 'file')) {
+        const proxyUrl = buildCloudProxyUrl(item.url, true, baseName, ref);
         const a = document.createElement('a');
-        a.href = buildCloudProxyUrl(item.url, true, baseName, ref);
-        a.download = baseName;
+        a.href = proxyUrl;
+        a.target = '_blank';
         a.rel = 'noopener noreferrer';
         document.body.appendChild(a);
         a.click();
@@ -862,7 +881,7 @@ export const DownloaderModule: React.FC = () => {
         progress: Math.round((i / selectedItems.length) * 100),
         detail: `${i + 1}/${selectedItems.length} ไฟล์`,
       });
-      await downloadSingleItem(selectedItems[i], i);
+      await downloadSingleItem(selectedItems[i], i, ctrl.signal);
       if (i < selectedItems.length - 1 && !ctrl.signal.aborted) {
         const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
         await new Promise((r) => setTimeout(r, isMobile ? 850 : 350));
@@ -878,36 +897,49 @@ export const DownloaderModule: React.FC = () => {
 
   const downloadSelectedZip = async () => {
     if (!selectedItems.length) return;
+    const hlsCount = selectedItems.filter((it) => !it.isBase64 && (it.ext === 'm3u8' || it.url.includes('.m3u8'))).length;
+    const zipTargets = selectedItems.filter((it) => it.isBase64 || (it.ext !== 'm3u8' && !it.url.includes('.m3u8')));
+    if (!zipTargets.length) {
+      notify('ไฟล์ .m3u8 เป็นสตรีมวิดีโอ กรุณากด "โหลดทีละไฟล์" หรือปุ่มโหลดบนการ์ดเพื่อรวมชิ้นส่วนวิดีโอจริง', 'warning');
+      return;
+    }
+    if (hlsCount > 0) {
+      notify(`ข้ามสตรีม .m3u8 ${hlsCount} รายการใน ZIP (แนะนำกดโหลดแยกเพื่อให้ได้วิดีโอจริง)`, 'warning');
+    }
     const ctrl = new AbortController();
     const taskId = startTask('กำลังดึงไฟล์สื่อเพื่อแพ็ค ZIP (8 เธรด)', 'downloader', undefined, () => ctrl.abort());
-    const results: ({ name: string; blob: Blob } | null)[] = new Array(selectedItems.length).fill(null);
-    const ref = scanUrl || manualBase || '';
+    const results: ({ name: string; blob: Blob } | null)[] = new Array(zipTargets.length).fill(null);
+    const defaultRef = scanUrl || manualBase || '';
     let completed = 0;
     let cursor = 0;
-    const concurrency = Math.min(8, selectedItems.length);
+    const concurrency = Math.min(8, zipTargets.length);
 
     await Promise.all(
       Array.from({ length: concurrency }, async () => {
-        while (cursor < selectedItems.length && !ctrl.signal.aborted) {
+        while (cursor < zipTargets.length && !ctrl.signal.aborted) {
           const i = cursor++;
-          const item = selectedItems[i];
+          const item = zipTargets[i];
+          const ref = item.referer || defaultRef;
+          const safeStem = item.title
+            ? item.title.slice(0, 48).replace(/[\\/:*?"<>|]/g, '_')
+            : `media_${String(i + 1).padStart(3, '0')}`;
           const overlayUrl = mergeLayers ? overlayInfo.overlayByBase.get(item.url) : undefined;
           if (overlayUrl && item.kind === 'image') {
             const merged = await composeMergedImageBlob(item, overlayUrl, ref);
             if (merged && !ctrl.signal.aborted) {
-              results[i] = { name: `media_${String(i + 1).padStart(3, '0')}.${merged.ext}`, blob: merged.blob };
+              results[i] = { name: `${safeStem}.${merged.ext}`, blob: merged.blob };
             }
           } else {
             const blob = await fetchMediaBlob(item, ref);
             if (blob && !ctrl.signal.aborted) {
-              results[i] = { name: `media_${String(i + 1).padStart(3, '0')}.${item.ext}`, blob };
+              results[i] = { name: `${safeStem}.${item.ext}`, blob };
             }
           }
           completed++;
           if (!ctrl.signal.aborted) {
             updateTask(taskId, {
-              progress: Math.round((completed / selectedItems.length) * 90),
-              detail: `${completed}/${selectedItems.length} ไฟล์`,
+              progress: Math.round((completed / zipTargets.length) * 90),
+              detail: `${completed}/${zipTargets.length} ไฟล์`,
             });
           }
         }
@@ -923,7 +955,7 @@ export const DownloaderModule: React.FC = () => {
     const entries = results.filter((x): x is { name: string; blob: Blob } => x !== null);
     if (entries.length) {
       await exportAsZip(entries, `KiritoPull_${todayStamp()}.zip`, 2);
-      finishTask(taskId, 'done', `โหลดสำเร็จ ${entries.length}/${selectedItems.length}`);
+      finishTask(taskId, 'done', `โหลดสำเร็จ ${entries.length}/${zipTargets.length}`);
       notify(`ดาวน์โหลด ZIP สำเร็จ ${entries.length} ไฟล์`, 'success');
     } else {
       finishTask(taskId, 'error', 'โดเมนต้นทางบล็อก CORS (แนะนำใช้ Kirito Pull FULL)');

@@ -89,15 +89,21 @@ export const PipelineModule: React.FC = () => {
   useEffect(() => {
     const incoming = consumeHandoff('pipeline');
     if (incoming?.length) {
-      setFiles((prev) => [...prev, ...incoming.filter((f) => f.type.startsWith('image/'))]);
+      const valid = incoming.filter((f) => f.type.startsWith('image/') || /\.(png|jpe?g|webp|gif|bmp|avif)$/i.test(f.name));
+      const dropped = incoming.length - valid.length;
+      if (valid.length) setFiles((prev) => [...prev, ...valid]);
+      if (dropped > 0) {
+        notify(`Pipeline รองรับเฉพาะไฟล์รูปภาพ — ข้ามไฟล์อื่น ${dropped} รายการ`, 'warning');
+      }
     }
-  }, [consumeHandoff]);
+  }, [consumeHandoff, notify]);
 
   const runPipeline = async () => {
     if (!files.length) return;
     setBusy(true);
     const taskId = startTask('กำลังรัน Workflow Pipeline', 'pipeline');
     const out: { name: string; blob: Blob; origSize: number }[] = [];
+    let failedCount = 0;
 
     try {
       for (let i = 0; i < files.length; i++) {
@@ -107,49 +113,68 @@ export const PipelineModule: React.FC = () => {
           detail: `${i + 1}/${files.length}: ${f.name}`,
         });
 
-        const img = await loadImageFromBlob(f);
-        let w = img.naturalWidth;
-        let h = img.naturalHeight;
-        if (cfg.resizeEnabled && w > cfg.maxWidth) {
-          h = Math.round((h * cfg.maxWidth) / w);
-          w = cfg.maxWidth;
-        }
+        try {
+          const img = await loadImageFromBlob(f);
+          let w = img.naturalWidth;
+          let h = img.naturalHeight;
+          const maxEdge = Math.max(64, Math.min(8192, Number(cfg.maxWidth) || 1920));
+          const longEdge = Math.max(w, h);
+          if (cfg.resizeEnabled && longEdge > maxEdge) {
+            const scale = maxEdge / longEdge;
+            w = Math.max(1, Math.round(w * scale));
+            h = Math.max(1, Math.round(h * scale));
+          }
 
-        const c = document.createElement('canvas');
-        c.width = w;
-        c.height = h;
-        const ctx = c.getContext('2d')!;
-        ctx.drawImage(img, 0, 0, w, h);
+          const c = document.createElement('canvas');
+          c.width = w;
+          c.height = h;
+          const ctx = c.getContext('2d')!;
+          if (cfg.compressFormat === 'image/jpeg') {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, w, h);
+          }
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, w, h);
 
-        if (cfg.wmEnabled) {
-          const resizedImg = await loadImageFromBlob(
-            await new Promise<Blob>((res) => c.toBlob((b) => res(b!), 'image/png'))
+          if (cfg.wmEnabled) {
+            const tmpPng = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/png'));
+            if (!tmpPng) throw new Error('Canvas encode failed');
+            const resizedImg = await loadImageFromBlob(tmpPng);
+            renderWatermarkCanvas(c, resizedImg, f.name, {
+              ...DEFAULT_WM_SETTINGS,
+              text: cfg.wmText,
+              position: cfg.wmTiled ? 'tiled' : 'br',
+              rotation: cfg.wmTiled ? 330 : 0,
+              opacity: cfg.wmTiled ? 32 : 60,
+            });
+          }
+
+          const blob = await new Promise<Blob | null>((res) =>
+            c.toBlob(res, cfg.compressFormat, cfg.quality / 100)
           );
-          renderWatermarkCanvas(c, resizedImg, f.name, {
-            ...DEFAULT_WM_SETTINGS,
-            text: cfg.wmText,
-            position: cfg.wmTiled ? 'tiled' : 'br',
-            rotation: cfg.wmTiled ? 330 : 0,
-            opacity: cfg.wmTiled ? 32 : 60,
-          });
+          c.width = 0;
+          c.height = 0;
+          if (!blob) throw new Error('Canvas output null');
+          const ext = cfg.compressFormat === 'image/webp' ? 'webp' : 'jpg';
+          const num = String(i + 1).padStart(3, '0');
+          const datePart = cfg.useDate ? `${todayStamp()}_` : '';
+          const name = `${cfg.renamePrefix}${datePart}${num}_${getBaseName(f.name).slice(0, 20)}.${ext}`;
+          out.push({ name, blob, origSize: f.size });
+        } catch {
+          failedCount++;
         }
-
-        const blob = await new Promise<Blob>((res) =>
-          c.toBlob((b) => res(b!), cfg.compressFormat, cfg.quality / 100)
-        );
-        const ext = cfg.compressFormat === 'image/webp' ? 'webp' : 'jpg';
-        const num = String(i + 1).padStart(3, '0');
-        const datePart = cfg.useDate ? `${todayStamp()}_` : '';
-        const name = `${cfg.renamePrefix}${datePart}${num}_${getBaseName(f.name).slice(0, 20)}.${ext}`;
-        out.push({ name, blob, origSize: f.size });
       }
 
       setResults(out);
-      finishTask(taskId, 'done', `รันสูตรสำเร็จ ${out.length} ไฟล์`);
-      notify(`Workflow Pipeline เสร็จสมบูรณ์ ${out.length} ไฟล์`, 'success');
-    } catch {
-      finishTask(taskId, 'error', 'เกิดข้อผิดพลาดระหว่างรัน Pipeline');
-      notify('รัน Pipeline ไม่สำเร็จ', 'error');
+      if (out.length === 0) {
+        finishTask(taskId, 'error', 'ไม่สามารถประมวลผลไฟล์ที่เลือกได้');
+        notify('รัน Pipeline ไม่สำเร็จ (ไฟล์รูปอาจเสียหรือไม่รองรับ)', 'error');
+      } else {
+        const suffix = failedCount > 0 ? ` (ข้าม ${failedCount} ไฟล์เสีย)` : '';
+        finishTask(taskId, 'done', `รันสูตรสำเร็จ ${out.length} ไฟล์${suffix}`);
+        notify(`Workflow Pipeline เสร็จสมบูรณ์ ${out.length} ไฟล์${suffix}`, failedCount > 0 ? 'warning' : 'success');
+      }
     } finally {
       setBusy(false);
     }
@@ -178,9 +203,15 @@ export const PipelineModule: React.FC = () => {
           {supportsDirectoryPicker() && results.length > 0 && (
             <button
               onClick={() =>
-                exportToFolder(results.map((r) => ({ name: r.name, blob: r.blob }))).then(() =>
-                  notify('บันทึกลงโฟลเดอร์แล้ว', 'success')
-                )
+                exportToFolder(results.map((r) => ({ name: r.name, blob: r.blob })))
+                  .then((ok) => {
+                    if (ok) notify('บันทึกลงโฟลเดอร์แล้ว', 'success');
+                  })
+                  .catch((err) => {
+                    if ((err as { name?: string })?.name !== 'AbortError') {
+                      notify('ไม่สามารถบันทึกลงโฟลเดอร์ได้', 'error');
+                    }
+                  })
               }
               className="studio-btn text-xs"
             >
@@ -194,7 +225,7 @@ export const PipelineModule: React.FC = () => {
                   results.map((r) => ({ name: r.name, blob: r.blob })),
                   `Pipeline_${todayStamp()}.zip`,
                   6
-                )
+                ).catch(() => notify('ไม่สามารถสร้างไฟล์ ZIP ได้', 'error'))
               }
               className="studio-btn studio-btn-primary text-xs"
             >

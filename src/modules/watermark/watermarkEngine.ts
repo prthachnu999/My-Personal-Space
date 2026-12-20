@@ -158,11 +158,17 @@ export async function renderWatermarkBlob(
 ): Promise<Blob> {
   const c = document.createElement('canvas');
   renderWatermarkCanvas(c, img, filename, settings, logoImg, false);
+  const isAlphaFormat = /\.(png|webp|gif)$/i.test(filename);
+  const outMime = isAlphaFormat
+    ? /\.webp$/i.test(filename)
+      ? 'image/webp'
+      : 'image/png'
+    : 'image/jpeg';
   return new Promise((resolve, reject) => {
     c.toBlob(
       (b) => (b ? resolve(b) : reject(new Error('Failed to encode canvas'))),
-      'image/jpeg',
-      0.92
+      outMime,
+      outMime === 'image/png' ? undefined : 0.92
     );
   });
 }

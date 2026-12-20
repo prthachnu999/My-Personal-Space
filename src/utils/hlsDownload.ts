@@ -12,6 +12,8 @@ import Hls from 'hls.js';
 export interface HlsInspectResult {
   mediaPlaylistUrl: string;
   segments: string[];
+  initSegmentUrl?: string;
+  isFmp4?: boolean;
   totalDurationSec: number;
   resolution?: string;
   bandwidth?: number;
@@ -43,17 +45,37 @@ function createTimeoutSignal(ms: number): AbortSignal {
   return ctrl.signal;
 }
 
+function combineSignals(signal: AbortSignal | undefined, timeoutMs: number): AbortSignal {
+  const timeout = createTimeoutSignal(timeoutMs);
+  if (!signal) return timeout;
+  if (typeof AbortSignal !== 'undefined' && typeof (AbortSignal as unknown as { any?: (s: AbortSignal[]) => AbortSignal }).any === 'function') {
+    return (AbortSignal as unknown as { any: (s: AbortSignal[]) => AbortSignal }).any([signal, timeout]);
+  }
+  const ctrl = new AbortController();
+  const onAbort = () => ctrl.abort();
+  if (signal.aborted || timeout.aborted) {
+    ctrl.abort();
+  } else {
+    signal.addEventListener('abort', onAbort, { once: true });
+    timeout.addEventListener('abort', onAbort, { once: true });
+  }
+  return ctrl.signal;
+}
+
 async function fetchTextSmart(
   url: string,
   proxyBase: string,
-  preferProxy: boolean
+  preferProxy: boolean,
+  referer?: string,
+  signal?: AbortSignal
 ): Promise<{ text: string; usedProxy: boolean }> {
   const order = preferProxy ? [true, false] : [false, true];
   let lastErr: unknown;
   for (const useProxy of order) {
+    if (signal?.aborted) throw new Error('ยกเลิกการดาวน์โหลดแล้ว');
     try {
-      const target = useProxy ? buildProxyUrl(proxyBase, url) : url;
-      const res = await fetch(target, { signal: createTimeoutSignal(15000) });
+      const target = useProxy ? buildProxyUrl(proxyBase, url, referer) : url;
+      const res = await fetch(target, { signal: combineSignals(signal, 15000) });
       if (res.ok) {
         const text = await res.text();
         if (text.includes('#EXTM3U')) {
@@ -61,6 +83,7 @@ async function fetchTextSmart(
         }
       }
     } catch (e) {
+      if (signal?.aborted) throw e;
       lastErr = e;
     }
   }
@@ -71,9 +94,11 @@ async function fetchTextSmart(
 
 export async function inspectHlsPlaylist(
   m3u8Url: string,
-  proxyBase: string
+  proxyBase: string,
+  referer?: string,
+  signal?: AbortSignal
 ): Promise<HlsInspectResult> {
-  const first = await fetchTextSmart(m3u8Url, proxyBase, false);
+  const first = await fetchTextSmart(m3u8Url, proxyBase, false, referer, signal);
   let curUrl = m3u8Url;
   let text = first.text;
   let useProxy = first.usedProxy;
@@ -103,7 +128,7 @@ export async function inspectHlsPlaylist(
       curUrl = variants[0].url;
       resolution = variants[0].res;
       bandwidth = variants[0].bw;
-      const second = await fetchTextSmart(curUrl, proxyBase, useProxy);
+      const second = await fetchTextSmart(curUrl, proxyBase, useProxy, referer, signal);
       text = second.text;
       useProxy = second.usedProxy;
     }
@@ -116,9 +141,19 @@ export async function inspectHlsPlaylist(
     .filter(Boolean);
 
   let totalDurationSec = 0;
+  let initSegmentUrl: string | undefined;
   const segments: string[] = [];
   for (const ln of rawLines) {
-    if (ln.startsWith('#EXTINF:')) {
+    if (ln.startsWith('#EXT-X-MAP:')) {
+      const mapMatch = ln.match(/URI="([^"]+)"/i);
+      if (mapMatch) {
+        try {
+          initSegmentUrl = new URL(mapMatch[1], curUrl).href;
+        } catch {
+          // ignore malformed init map URI
+        }
+      }
+    } else if (ln.startsWith('#EXTINF:')) {
       const m = ln.match(/#EXTINF:([\d.]+)/);
       if (m) totalDurationSec += parseFloat(m[1]);
     } else if (!ln.startsWith('#')) {
@@ -130,9 +165,15 @@ export async function inspectHlsPlaylist(
     }
   }
 
+  const isFmp4 =
+    Boolean(initSegmentUrl) ||
+    segments.some((s) => /\.(m4s|mp4|cmfv|cmfa)(\?|$)/i.test(s));
+
   return {
     mediaPlaylistUrl: curUrl,
     segments,
+    initSegmentUrl,
+    isFmp4,
     totalDurationSec,
     resolution,
     bandwidth,
@@ -145,13 +186,14 @@ async function fetchSegmentWithRetry(
   segUrl: string,
   proxyBase: string,
   useProxy: boolean,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  referer?: string
 ): Promise<Uint8Array> {
-  const target = useProxy ? buildProxyUrl(proxyBase, segUrl) : segUrl;
+  const target = useProxy ? buildProxyUrl(proxyBase, segUrl, referer) : segUrl;
   for (let attempt = 0; attempt < 3; attempt++) {
     if (signal?.aborted) throw new Error('ยกเลิกการดาวน์โหลดแล้ว');
     try {
-      const res = await fetch(target, { signal: signal ?? createTimeoutSignal(20000) });
+      const res = await fetch(target, { signal: combineSignals(signal, 20000) });
       if (res.ok) {
         const buf = await res.arrayBuffer();
         if (buf.byteLength > 0) return new Uint8Array(buf);
@@ -169,22 +211,31 @@ export async function downloadHlsToDevice(
   options: {
     proxyBase: string;
     filename: string;
+    referer?: string;
     concurrency?: number;
     onProgress?: (p: HlsProgress) => void;
     signal?: AbortSignal;
   }
 ): Promise<{ savedBytes: number; segments: number; mode: 'disk-stream' | 'memory-blob'; filename: string }> {
-  const info = await inspectHlsPlaylist(m3u8Url, options.proxyBase);
+  const info = await inspectHlsPlaylist(m3u8Url, options.proxyBase, options.referer, options.signal);
+  if (options.signal?.aborted) {
+    throw new Error('ยกเลิกการดาวน์โหลดแล้ว');
+  }
   if (info.encrypted) {
     throw new Error('สตรีมนี้มีการเข้ารหัส AES-128 (DRM) — แนะนำโหลดผ่าน Local Engine (yt-dlp) แทนครับ');
   }
   if (!info.segments.length) {
-    throw new Error('ไม่พบชิ้นส่วนวิดีโอ (.ts) ในไฟล์ .m3u8 นี้');
+    throw new Error('ไม่พบชิ้นส่วนวิดีโอในไฟล์ .m3u8 นี้');
   }
 
   const concurrency = Math.max(2, Math.min(8, options.concurrency ?? 8));
-  const safeName = options.filename.replace(/[\\/:*?"<>|]/g, '_').replace(/\.m3u8$/i, '') || 'kirito_hls';
-  const outFilename = safeName.endsWith('.ts') ? safeName : `${safeName}.ts`;
+  const outExt = info.isFmp4 ? '.mp4' : '.ts';
+  const outMime = info.isFmp4 ? 'video/mp4' : 'video/mp2t';
+  const safeName =
+    options.filename
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/\.(m3u8|ts|mp4)$/i, '') || 'kirito_hls';
+  const outFilename = `${safeName}${outExt}`;
 
   // Prefer File System Access API (showSaveFilePicker) on desktop Chrome/Edge to avoid RAM blowup on huge streams
   const winPicker = (window as unknown as {
@@ -207,7 +258,11 @@ export async function downloadHlsToDevice(
     try {
       const handle = await winPicker({
         suggestedName: outFilename,
-        types: [{ description: 'MPEG-TS Video Stream', accept: { 'video/mp2t': ['.ts'] } }],
+        types: [
+          info.isFmp4
+            ? { description: 'MP4 Video Stream (fMP4)', accept: { 'video/mp4': ['.mp4'] } }
+            : { description: 'MPEG-TS Video Stream', accept: { 'video/mp2t': ['.ts'] } },
+        ],
       });
       writable = await handle.createWritable();
     } catch (e) {
@@ -237,10 +292,18 @@ export async function downloadHlsToDevice(
     });
   };
 
+  const initChunk = info.initSegmentUrl
+    ? await fetchSegmentWithRetry(info.initSegmentUrl, options.proxyBase, info.useProxy, options.signal, options.referer)
+    : null;
+  if (initChunk) totalBytes += initChunk.byteLength;
+
   if (writable) {
     // Sliding-window batch write: keeps RAM tiny (~20-40 MB) even for 9,000+ segments!
     const batchSize = concurrency * 2;
     try {
+      if (initChunk) {
+        await writable.write(initChunk);
+      }
       for (let start = 0; start < total; start += batchSize) {
         const slice = info.segments.slice(start, start + batchSize);
         const batchResults = new Array<Uint8Array>(slice.length);
@@ -248,7 +311,7 @@ export async function downloadHlsToDevice(
         const workers = Array.from({ length: Math.min(concurrency, slice.length) }, async () => {
           while (cursor < slice.length) {
             const idx = cursor++;
-            const chunk = await fetchSegmentWithRetry(slice[idx], options.proxyBase, info.useProxy, options.signal);
+            const chunk = await fetchSegmentWithRetry(slice[idx], options.proxyBase, info.useProxy, options.signal, options.referer);
             batchResults[idx] = chunk;
             done++;
             totalBytes += chunk.byteLength;
@@ -274,7 +337,7 @@ export async function downloadHlsToDevice(
   const workers = Array.from({ length: Math.min(concurrency, total) }, async () => {
     while (cursor < total) {
       const idx = cursor++;
-      const chunk = await fetchSegmentWithRetry(info.segments[idx], options.proxyBase, info.useProxy, options.signal);
+      const chunk = await fetchSegmentWithRetry(info.segments[idx], options.proxyBase, info.useProxy, options.signal, options.referer);
       chunks[idx] = chunk;
       done++;
       totalBytes += chunk.byteLength;
@@ -283,7 +346,8 @@ export async function downloadHlsToDevice(
   });
   await Promise.all(workers);
 
-  const blob = new Blob(chunks as BlobPart[], { type: 'video/mp2t' });
+  const blobParts: BlobPart[] = initChunk ? [initChunk as BlobPart, ...(chunks as BlobPart[])] : (chunks as BlobPart[]);
+  const blob = new Blob(blobParts, { type: outMime });
   const objUrl = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = objUrl;
@@ -359,7 +423,8 @@ export async function captureHlsThumbnail(
   m3u8Url: string,
   proxyBase: string,
   timeoutMs = 15000,
-  preInspected?: HlsInspectResult | null
+  preInspected?: HlsInspectResult | null,
+  referer?: string
 ): Promise<{ thumb: string | null; width?: number; height?: number; duration?: number }> {
   if (!Hls.isSupported()) {
     return { thumb: null };
@@ -368,7 +433,7 @@ export async function captureHlsThumbnail(
   let info = preInspected ?? null;
   if (!info) {
     try {
-      info = await inspectHlsPlaylist(m3u8Url, proxyBase);
+      info = await inspectHlsPlaylist(m3u8Url, proxyBase, referer);
     } catch {
       return { thumb: null };
     }
@@ -383,10 +448,14 @@ export async function captureHlsThumbnail(
       ? Math.min(20, Math.max(2, Math.floor(info.segments.length * 0.02)))
       : 0;
   const chosenSegs = info.segments.slice(pickIdx, pickIdx + 2);
+  const mapLine = info.initSegmentUrl
+    ? `#EXT-X-MAP:URI="${buildProxyUrl(proxyBase, info.initSegmentUrl, referer)}"\n`
+    : '';
   const segLines = chosenSegs
-    .map((u) => `#EXTINF:6.0,\n${buildProxyUrl(proxyBase, u)}`)
+    .map((u) => `#EXTINF:6.0,\n${buildProxyUrl(proxyBase, u, referer)}`)
     .join('\n');
-  const miniPlaylist = `#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n${segLines}\n#EXT-X-ENDLIST\n`;
+  const ver = info.initSegmentUrl ? '7' : '3';
+  const miniPlaylist = `#EXTM3U\n#EXT-X-VERSION:${ver}\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n${mapLine}${segLines}\n#EXT-X-ENDLIST\n`;
   const miniBlobUrl = URL.createObjectURL(new Blob([miniPlaylist], { type: 'application/vnd.apple.mpegurl' }));
 
   return new Promise((resolve) => {
@@ -476,7 +545,8 @@ export async function captureHlsThumbnail(
 export async function captureDirectVideoThumbnail(
   videoUrl: string,
   proxyBase: string,
-  timeoutMs = 10000
+  timeoutMs = 10000,
+  referer?: string
 ): Promise<{ thumb: string | null; width?: number; height?: number; duration?: number }> {
   return new Promise((resolve) => {
     const video = document.createElement('video');
@@ -516,6 +586,6 @@ export async function captureDirectVideoThumbnail(
     };
 
     video.onerror = () => finish({ thumb: null });
-    video.src = buildProxyUrl(proxyBase, videoUrl);
+    video.src = buildProxyUrl(proxyBase, videoUrl, referer);
   });
 }
