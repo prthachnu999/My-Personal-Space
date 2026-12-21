@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { Send, ChevronDown } from 'lucide-react';
+import { Send, ChevronDown, Share2 } from 'lucide-react';
 import { MODULES, ModuleId } from '../types';
 import { useApp } from '../store/AppContext';
+import { shareFilesNative } from '../utils/webShare';
 
 interface SendToMenuProps {
   currentModule: ModuleId;
@@ -51,6 +52,25 @@ export const SendToMenu: React.FC<SendToMenuProps> = ({
     }
   };
 
+  const handleShareNative = async () => {
+    setOpen(false);
+    try {
+      const files = await getFiles();
+      if (!files.length) {
+        notify('ยังไม่มีไฟล์สำหรับแชร์', 'warning');
+        return;
+      }
+      const res = await shareFilesNative(files);
+      if (res.status === 'shared') {
+        notify(`แชร์ ${res.count} ไฟล์เรียบร้อย`, 'success');
+      } else if (res.status === 'unsupported') {
+        notify(res.reason, 'warning');
+      }
+    } catch {
+      notify('ไม่สามารถเตรียมไฟล์สำหรับแชร์ได้', 'error');
+    }
+  };
+
   return (
     <div className="relative inline-block">
       <button
@@ -95,6 +115,16 @@ export const SendToMenu: React.FC<SendToMenuProps> = ({
             >
               <span className="font-semibold text-emerald-300">ส่งเก็บใน Pinora</span>
               <span className="text-[10px] font-mono-code text-emerald-400">PINORA</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleShareNative()}
+              className="w-full text-left px-2.5 py-2 rounded-lg text-xs hover:bg-cyan-500/15 flex items-center justify-between transition"
+            >
+              <span className="font-medium text-cyan-300 flex items-center gap-1.5">
+                <Share2 size={13} /> แชร์ออกแอปอื่น
+              </span>
+              <span className="text-[10px] font-mono-code text-cyan-400">SHARE</span>
             </button>
           </div>
         </>

@@ -32,6 +32,7 @@ import { SettingsModal } from './SettingsModal';
 import { LightboxModal } from '../components/LightboxModal';
 import { FluidNotchNav } from '../components/FluidNotchNav';
 import { getPinoraAppUrl } from '../utils/crossAppBridge';
+import { VersionChangelogModal, STUDIO_OS_VERSION } from '../components/VersionChangelogModal';
 
 const MODULE_ICONS: Record<ModuleId, React.ReactNode> = {
   hub: <Home size={18} />,
@@ -98,7 +99,17 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [collapsed, setCollapsed] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [versionModalOpen, setVersionModalOpen] = useState(false);
+  const [pinoraPopupDragY, setPinoraPopupDragY] = useState(0);
+  const pinoraPopupTouchStartYRef = useRef<number | null>(null);
   const [, setTaskTick] = useState(0);
+
+  useEffect(() => {
+    if (!pinoraPopupOpen) {
+      setPinoraPopupDragY(0);
+      pinoraPopupTouchStartYRef.current = null;
+    }
+  }, [pinoraPopupOpen]);
   const sidebarNavRef = useRef<HTMLElement>(null);
   const sidebarBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [sidebarPill, setSidebarPill] = useState({ top: 0, height: 48, ready: false });
@@ -158,8 +169,24 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
             <div className="hidden sm:block leading-tight">
               <div className="font-display font-bold text-xs tracking-wide flex items-center gap-1.5">
                 <span>MY PERSONAL SPACE</span>
-                <span className="text-[10px] font-mono-code px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)]">
-                  V10
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setVersionModalOpen(true);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setVersionModalOpen(true);
+                    }
+                  }}
+                  title="ดูรายละเอียดเวอร์ชั่นและประวัติการอัปเดต"
+                  className="text-[10px] font-mono-code px-1.5 py-0.5 rounded bg-[var(--accent-soft)] text-[var(--accent)] hover:brightness-125 transition cursor-pointer"
+                >
+                  {STUDIO_OS_VERSION}
                 </span>
               </div>
               <div className="text-[10px] text-[var(--text-muted)]">Studio OS • Porathat_012</div>
@@ -333,12 +360,28 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
           </nav>
 
           {!collapsed && (
-            <div className="p-3 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)]">
-              <div className="flex items-center justify-between">
-                <span>100% Local Privacy</span>
-                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+            <div className="p-3 border-t border-[var(--border-subtle)] text-[11px] text-[var(--text-muted)] space-y-2">
+              <div>
+                <div className="flex items-center justify-between">
+                  <span>100% Local Privacy</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                </div>
+                <div className="text-[10px] mt-0.5 opacity-75">ไฟล์ประมวลผลในเบราว์เซอร์</div>
               </div>
-              <div className="text-[10px] mt-0.5 opacity-75">ไฟล์ประมวลผลในเบราว์เซอร์</div>
+              <button
+                type="button"
+                onClick={() => setVersionModalOpen(true)}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] flex items-center justify-between text-left transition cursor-pointer"
+                title="ดูรายละเอียดเวอร์ชั่นและความสามารถของ Studio OS"
+              >
+                <span className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
+                  <Sparkles size={12} className="text-[var(--accent)]" />
+                  รายละเอียดเวอร์ชั่น
+                </span>
+                <span className="font-mono-code text-[10px] text-[var(--accent)] font-semibold">
+                  {STUDIO_OS_VERSION}
+                </span>
+              </button>
             </div>
           )}
         </aside>
@@ -420,58 +463,120 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
                   </div>
                 </div>
               </button>
+              <button
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setVersionModalOpen(true);
+                }}
+                className="p-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] text-left flex items-center gap-2.5 col-span-2 transition"
+              >
+                <Sparkles size={18} className="text-[var(--accent)]" />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-semibold truncate">
+                    รายละเอียดเวอร์ชั่น &amp; ประวัติอัปเดต ({STUDIO_OS_VERSION})
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    ดูความสามารถของ Studio OS และสิ่งที่อัปเดตล่าสุด
+                  </div>
+                </div>
+              </button>
             </div>
           </div>
         </div>
       )}
 
+      <VersionChangelogModal
+        open={versionModalOpen}
+        onClose={() => setVersionModalOpen(false)}
+      />
+
       {/* In-App Pinora Popup Modal (Mobile Bottom Sheet 93dvh / Desktop 92vh) */}
       {pinoraPopupOpen && (
         <div
-          className="fixed inset-0 z-[105] bg-black/45 backdrop-blur-lg flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="fixed inset-0 z-[105] bg-black/45 backdrop-blur-lg flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-none"
           role="dialog"
           aria-modal="true"
           aria-label="Pinora"
+          onClick={() => setPinoraPopupOpen(false)}
         >
-          <div className="relative w-full max-w-[1440px] h-[93dvh] sm:h-[92vh] rounded-t-3xl sm:rounded-2xl border-t sm:border border-white/15 bg-zinc-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden">
-            <div className="sm:hidden flex justify-center pt-2 pb-0.5 bg-zinc-900/95 shrink-0">
-              <div className="w-10 h-1 rounded-full bg-white/25" />
-            </div>
-            <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-white/10 bg-zinc-900/95 shrink-0">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 shrink-0">
-                  Pinora
-                </span>
-                <span className="text-xs text-zinc-200 truncate">
-                  กดปุ่ม &quot;ส่งต่อ&quot; ในรายการเพื่อดึงไฟล์เข้า Studio OS ทันที
-                </span>
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              transform: pinoraPopupDragY > 0 ? `translateY(${pinoraPopupDragY}px)` : undefined,
+              transition:
+                pinoraPopupTouchStartYRef.current !== null
+                  ? 'none'
+                  : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+            }}
+            className="relative w-full max-w-[1440px] h-[93dvh] sm:h-[92vh] rounded-t-3xl sm:rounded-2xl border-t sm:border border-white/15 bg-zinc-950 shadow-[0_24px_80px_rgba(0,0,0,0.75)] flex flex-col overflow-hidden overscroll-contain"
+          >
+            <div
+              className="touch-none select-none shrink-0"
+              onTouchStart={(e) => {
+                if (e.touches.length !== 1) return;
+                pinoraPopupTouchStartYRef.current = e.touches[0].clientY;
+              }}
+              onTouchMove={(e) => {
+                if (pinoraPopupTouchStartYRef.current === null || e.touches.length !== 1) return;
+                const dy = e.touches[0].clientY - pinoraPopupTouchStartYRef.current;
+                if (dy > 0) {
+                  e.preventDefault();
+                  setPinoraPopupDragY(dy);
+                }
+              }}
+              onTouchEnd={() => {
+                const dy = pinoraPopupDragY;
+                pinoraPopupTouchStartYRef.current = null;
+                if (dy > 90) {
+                  setPinoraPopupOpen(false);
+                } else {
+                  setPinoraPopupDragY(0);
+                }
+              }}
+              onTouchCancel={() => {
+                pinoraPopupTouchStartYRef.current = null;
+                setPinoraPopupDragY(0);
+              }}
+            >
+              <div className="sm:hidden flex justify-center pt-2.5 pb-1 bg-zinc-900/95 cursor-grab active:cursor-grabbing">
+                <div className="w-11 h-1.5 rounded-full bg-white/30" />
               </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <a
-                  href={getPinoraAppUrl()}
-                  target="pinora_app"
-                  rel="noopener"
-                  title="เปิด Pinora ในแท็บเต็ม"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition-colors"
-                >
-                  <ExternalLink size={14} />
-                  <span className="hidden sm:inline">เปิดแท็บเต็ม</span>
-                </a>
-                <button
-                  type="button"
-                  onClick={() => setPinoraPopupOpen(false)}
-                  title="ปิดหน้าต่าง Pinora"
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white bg-white/[0.06] hover:bg-rose-500/20 hover:text-rose-200 border border-white/10 transition-colors"
-                >
-                  <X size={15} />
-                  <span className="hidden sm:inline">ปิด</span>
-                </button>
+              <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-white/10 bg-zinc-900/95">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 shrink-0">
+                    Pinora
+                  </span>
+                  <span className="text-xs text-zinc-200 truncate">
+                    กดปุ่ม &quot;เปิดใน Studio OS&quot; ในรายการเพื่อดึงไฟล์เข้า Studio OS ทันที
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <a
+                    href={getPinoraAppUrl()}
+                    target="pinora_app"
+                    rel="noopener"
+                    title="เปิด Pinora ในแท็บเต็ม"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 transition-colors"
+                  >
+                    <ExternalLink size={14} />
+                    <span className="hidden sm:inline">เปิดแท็บเต็ม</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setPinoraPopupOpen(false)}
+                    title="ปิดหน้าต่าง Pinora"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium text-zinc-300 hover:text-white bg-white/[0.06] hover:bg-rose-500/20 hover:text-rose-200 border border-white/10 transition-colors"
+                  >
+                    <X size={15} />
+                    <span className="hidden sm:inline">ปิด</span>
+                  </button>
+                </div>
               </div>
             </div>
             <iframe
               src={getPinoraAppUrl()}
               title="Pinora"
-              className="w-full flex-1 border-0 bg-zinc-950"
+              className="w-full flex-1 border-0 bg-zinc-950 overscroll-contain"
               allow="clipboard-read; clipboard-write"
             />
           </div>

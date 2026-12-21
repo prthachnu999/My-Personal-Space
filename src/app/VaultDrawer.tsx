@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { X, Trash2, Send, FolderArchive, Download, FileIcon, Eye, CheckSquare, Square } from 'lucide-react';
+import { X, Trash2, Send, Share2, FolderArchive, Download, FileIcon, Eye, CheckSquare, Square } from 'lucide-react';
 import { saveAs } from 'file-saver';
 import { useApp } from '../store/AppContext';
 import { formatBytes } from '../utils/format';
+import { shareFilesNative } from '../utils/webShare';
 import { ModuleId, PreviewKind } from '../types';
 
 function detectVaultPreviewKind(type: string, name: string): PreviewKind | null {
@@ -113,6 +114,7 @@ export const VaultDrawer: React.FC = () => {
     sendFilesToModule,
     sendFilesToPinora,
     setLightbox,
+    notify,
   } = useApp();
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -265,6 +267,20 @@ export const VaultDrawer: React.FC = () => {
     });
   };
 
+  const shareSelectedNative = async () => {
+    const targets = selectedVault.length > 0 ? selectedVault : vault;
+    if (!targets.length) return;
+    const files = targets.map(
+      (i) => new File([i.blob], i.name, { type: i.type, lastModified: i.lastModified })
+    );
+    const res = await shareFilesNative(files);
+    if (res.status === 'shared') {
+      notify(`แชร์ ${res.count} ไฟล์เรียบร้อย`, 'success');
+    } else if (res.status === 'unsupported') {
+      notify(res.reason, 'warning');
+    }
+  };
+
   return (
     <div className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-xs flex justify-end" onClick={() => setVaultDrawerOpen(false)}>
       <aside
@@ -319,6 +335,14 @@ export const VaultDrawer: React.FC = () => {
                 title={`ส่ง ${selectedVault.length} ไฟล์ที่เลือกกลับไปเก็บใน Pinora`}
               >
                 <Send size={11} /> ส่งไป Pinora
+              </button>
+              <button
+                onClick={() => void shareSelectedNative()}
+                disabled={selectedVault.length === 0}
+                className="studio-btn !py-1 !px-2.5 text-[11px] !border-cyan-500/40 !text-cyan-300 hover:!bg-cyan-500/15 disabled:opacity-40"
+                title={`แชร์ ${selectedVault.length} ไฟล์ที่เลือกออกไปแอปอื่น`}
+              >
+                <Share2 size={11} /> แชร์
               </button>
             </div>
           </div>
@@ -485,6 +509,24 @@ export const VaultDrawer: React.FC = () => {
                     }}
                   >
                     <Send size={13} />
+                  </button>
+                  <button
+                    className="studio-btn !p-1.5 !text-cyan-300 hover:!border-cyan-500/40"
+                    title="แชร์ไฟล์นี้ออกไปแอปอื่น (LINE / AirDrop / อื่นๆ)"
+                    onClick={async () => {
+                      const file = new File([item.blob], item.name, {
+                        type: item.type,
+                        lastModified: item.lastModified,
+                      });
+                      const res = await shareFilesNative([file], item.name);
+                      if (res.status === 'shared') {
+                        notify('แชร์ไฟล์เรียบร้อย', 'success');
+                      } else if (res.status === 'unsupported') {
+                        notify(res.reason, 'warning');
+                      }
+                    }}
+                  >
+                    <Share2 size={13} />
                   </button>
                   <button
                     className="studio-btn !p-1.5"
