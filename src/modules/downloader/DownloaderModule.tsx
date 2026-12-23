@@ -1024,8 +1024,12 @@ export const DownloaderModule: React.FC = () => {
         activeAbortRef.current = ctrl;
         const taskId = startTask(`กำลังโหลด ${baseName}`, 'downloader', undefined, () => ctrl.abort());
         try {
+          const isYouTubeStream =
+            /(?:^|\.)googlevideo\.com$/i.test((() => { try { return new URL(item.url).hostname; } catch { return ''; } })()) ||
+            /(?:youtube\.com|youtu\.be)/i.test(ref || '');
+          const maxRetries = isYouTubeStream ? 1 : 3;
           let res: Response | null = null;
-          for (let retry = 0; retry < 3; retry++) {
+          for (let retry = 0; retry < maxRetries; retry++) {
             if (retry > 0) await new Promise((r) => setTimeout(r, 600));
             const attemptRes = await fetch(proxyUrl, { signal: ctrl.signal });
             res = attemptRes;
@@ -1036,12 +1040,19 @@ export const DownloaderModule: React.FC = () => {
             let errMsg = `ดาวน์โหลดไม่สำเร็จ (HTTP ${res?.status ?? 0})`;
             try {
               const j = await res?.json();
-              if (j?.error) {
+              if (j?.debug) console.warn('[KiritoDownloader Proxy Debug]', j.debug);
+              if (isYouTubeStream && (res?.status === 403 || res?.status === 410)) {
+                errMsg = 'YouTube บล็อกการดึงไฟล์ตรงจาก Cloud API (PO Token / HTTP 403) — กรุณาใช้ Local Engine (yt-dlp) บนคอมแทนครับ';
+              } else if (j?.error) {
                 errMsg = j?.debug
                   ? `ดาวน์โหลดไม่สำเร็จ: ${j.error} [${j.debug}]`
                   : `ดาวน์โหลดไม่สำเร็จ: ${j.error}`;
               }
-            } catch {}
+            } catch {
+              if (isYouTubeStream && (res?.status === 403 || res?.status === 410)) {
+                errMsg = 'YouTube บล็อกการดึงไฟล์ตรงจาก Cloud API (PO Token / HTTP 403) — กรุณาใช้ Local Engine (yt-dlp) บนคอมแทนครับ';
+              }
+            }
             throw new Error(errMsg);
           }
           const totalBytes = Number(res.headers.get('Content-Length') || 0);
