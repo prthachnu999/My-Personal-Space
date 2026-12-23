@@ -1028,7 +1028,7 @@ export const DownloaderModule: React.FC = () => {
           let blob: Blob;
           if (isGoogleVideo) {
             // YouTube iOS adaptive streams require bounded Range requests (full GET returns 403)
-            const CHUNK_SIZE = 2 * 1024 * 1024;
+            const CHUNK_SIZE = 1024 * 1024;
             const chunks: Uint8Array[] = [];
             let start = 0;
             let totalBytes = 0;
@@ -1036,14 +1036,21 @@ export const DownloaderModule: React.FC = () => {
 
             while (totalBytes === 0 || start < totalBytes) {
               const end = totalBytes > 0 ? Math.min(start + CHUNK_SIZE - 1, totalBytes - 1) : start + CHUNK_SIZE - 1;
-              const res = await fetch(proxyUrl, {
-                headers: { Range: `bytes=${start}-${end}` },
-                signal: ctrl.signal,
-              });
-              if (!res.ok && res.status !== 206) {
-                let errMsg = `ดาวน์โหลดไม่สำเร็จ (HTTP ${res.status})`;
+              let res: Response | null = null;
+              for (let retry = 0; retry < 3; retry++) {
+                if (retry > 0) await new Promise((r) => setTimeout(r, 600));
+                const attemptRes = await fetch(proxyUrl, {
+                  headers: { Range: `bytes=${start}-${end}` },
+                  signal: ctrl.signal,
+                });
+                res = attemptRes;
+                if (attemptRes.ok || attemptRes.status === 206) break;
+                if (attemptRes.status !== 403 && attemptRes.status !== 502 && attemptRes.status !== 429) break;
+              }
+              if (!res || (!res.ok && res.status !== 206)) {
+                let errMsg = `ดาวน์โหลดไม่สำเร็จ (HTTP ${res?.status ?? 0})`;
                 try {
-                  const j = await res.json();
+                  const j = await res?.json();
                   if (j?.error) errMsg = `ดาวน์โหลดไม่สำเร็จ: ${j.error}`;
                 } catch {}
                 throw new Error(errMsg);
@@ -1053,12 +1060,6 @@ export const DownloaderModule: React.FC = () => {
               const buf = new Uint8Array(await res.arrayBuffer());
               chunks.push(buf);
               start += buf.byteLength;
-
-              if (res.status === 200) {
-                // Server returned the full file without partial range
-                totalBytes = start;
-                break;
-              }
 
               const cr = res.headers.get('Content-Range') || '';
               const mTotal = cr.match(/\/(\d+)$/);

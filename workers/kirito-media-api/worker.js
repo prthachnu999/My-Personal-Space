@@ -957,10 +957,15 @@ export default {
         };
 
         const fetchProxyTarget = async (u) => {
+          let fetchUrl = u;
+          if (range && /(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname) && !/[?&]range=/i.test(u)) {
+            const rm = range.match(/bytes=(\d+)-(\d+)/i);
+            if (rm) fetchUrl = `${u}&range=${rm[1]}-${rm[2]}`;
+          }
           const hdrCtrl = new AbortController();
           const hdrTimer = setTimeout(() => hdrCtrl.abort(), 25000);
           try {
-            return await fetch(u, {
+            return await fetch(fetchUrl, {
               redirect: 'follow',
               headers: buildProxyHeaders(u),
               signal: hdrCtrl.signal,
