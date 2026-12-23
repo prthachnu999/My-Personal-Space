@@ -631,33 +631,7 @@ async function extractTwitter(url) {
   return { platform: 'twitter', title, finalUrl: url, items: dedupeItems(items) };
 }
 
-const YT_CLIENTS = [
-  {
-    clientName: 'ANDROID_VR',
-    clientVersion: '1.60.19',
-    ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
-  },
-  {
-    clientName: 'IOS',
-    clientVersion: '20.10.4',
-    ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
-    extra: { deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82' },
-  },
-  {
-    clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
-    clientVersion: '2.0',
-    ua: 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36',
-    thirdParty: { embedUrl: 'https://www.youtube.com/' },
-  },
-  {
-    clientName: 'WEB_EMBEDDED_PLAYER',
-    clientVersion: '1.20250923.21.00',
-    ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    thirdParty: { embedUrl: 'https://www.youtube.com/' },
-  },
-];
-
-async function extractYouTube(url, options = {}) {
+async function extractYouTube(url) {
   const m =
     url.match(/[?&]v=([A-Za-z0-9_-]{11})/) ||
     url.match(/youtu\.be\/([A-Za-z0-9_-]{11})/) ||
@@ -667,58 +641,50 @@ async function extractYouTube(url, options = {}) {
   const thumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   const items = [];
   let title = `YouTube_${videoId}`;
-  const excludeSet = new Set((options.excludeClients || []).map((c) => String(c).toUpperCase()));
-  const clientsToTry = YT_CLIENTS.filter((c) => !excludeSet.has(c.clientName.toUpperCase()));
+
+  const ytClients = [
+    {
+      clientName: 'ANDROID_VR',
+      clientVersion: '1.60.19',
+      ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    },
+    {
+      clientName: 'IOS',
+      clientVersion: '20.10.4',
+      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    },
+  ];
 
   let ytWarning = '';
-  let usedClient = '';
-  for (const cli of clientsToTry) {
+  for (const cli of ytClients) {
     try {
-      const context = {
-        client: {
-          clientName: cli.clientName,
-          clientVersion: cli.clientVersion,
-          hl: 'en',
-          gl: 'US',
-          ...(cli.extra || {}),
-        },
-      };
-      if (cli.thirdParty) context.thirdParty = cli.thirdParty;
       const res = await fetchWithTimeout('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': cli.ua },
-        body: JSON.stringify({ videoId, context }),
+        body: JSON.stringify({
+          videoId,
+          context: { client: { clientName: cli.clientName, clientVersion: cli.clientVersion, hl: 'en', gl: 'US' } },
+        }),
       });
       if (!res.ok) continue;
       const data = await res.json();
       if (data?.videoDetails?.title) title = data.videoDetails.title;
       const fmts = data?.streamingData?.formats || [];
       const afmts = data?.streamingData?.adaptiveFormats || [];
-      // 1. Progressive MP4 (video + audio — highest priority, avoids PO-Token 403)
+      // 1. Progressive MP4 (video + audio)
       const mp4s = fmts.filter((f) => f.url && /mp4/i.test(f.mimeType || '')).sort((a, b) => (b.height || 0) - (a.height || 0));
       if (mp4s[0]?.url) {
-        items.push({ url: mp4s[0].url, kind: 'video', ext: 'mp4', thumb, title: `${title} (${mp4s[0].height || 360}p วิดีโอ+เสียง)` });
+        items.push({ url: mp4s[0].url, kind: 'video', ext: 'mp4', thumb, title });
       } else if (data?.streamingData?.hlsManifestUrl) {
         // 2. HLS manifest (video + audio)
-        items.push({ url: data.streamingData.hlsManifestUrl, kind: 'video', ext: 'm3u8', thumb, title: `${title} (วิดีโอ+เสียง)` });
+        items.push({ url: data.streamingData.hlsManifestUrl, kind: 'video', ext: 'm3u8', thumb, title });
       } else {
-        // 3. Adaptive video MP4 (video-only fallback when progressive/HLS is unavailable; prefer H.264 avc1)
+        // 3. Adaptive video MP4 (IOS fallback when progressive is unavailable)
         const vAdaptive = afmts
           .filter((f) => f.url && /video\/mp4/i.test(f.mimeType || '') && (f.height || 0) <= 1080)
-          .sort((a, b) => {
-            const aAvc = /avc1/i.test(a.mimeType || '') ? 1 : 0;
-            const bAvc = /avc1/i.test(b.mimeType || '') ? 1 : 0;
-            if (aAvc !== bAvc) return bAvc - aAvc;
-            return (b.height || 0) - (a.height || 0);
-          });
+          .sort((a, b) => (b.height || 0) - (a.height || 0));
         if (vAdaptive[0]?.url) {
-          items.push({
-            url: vAdaptive[0].url,
-            kind: 'video',
-            ext: 'mp4',
-            thumb,
-            title: `${title} (${vAdaptive[0].height || 'HD'}p ภาพอย่างเดียว)`,
-          });
+          items.push({ url: vAdaptive[0].url, kind: 'video', ext: 'mp4', thumb, title: `${title} (${vAdaptive[0].height || 'HD'}p)` });
         }
       }
       // Best M4A audio track
@@ -726,10 +692,7 @@ async function extractYouTube(url, options = {}) {
       if (audios[0]?.url) {
         items.push({ url: audios[0].url, kind: 'audio', ext: 'm4a', thumb, title: `${title} (เสียง M4A)` });
       }
-      if (items.some((i) => i.kind === 'video')) {
-        usedClient = cli.clientName;
-        break;
-      }
+      if (items.some((i) => i.kind === 'video')) break;
       if (data?.playabilityStatus?.status === 'LOGIN_REQUIRED') {
         ytWarning = 'YouTube ขอการยืนยันตัวตนสำหรับคลิปนี้ — แนะนำส่งให้ Local Engine (yt-dlp) แทนครับ';
       }
@@ -742,7 +705,6 @@ async function extractYouTube(url, options = {}) {
     title,
     finalUrl: url,
     items: dedupeItems(items),
-    ...(usedClient ? { client: usedClient } : {}),
     ...(!items.some((i) => i.kind === 'video') && ytWarning ? { warning: ytWarning } : {}),
   };
 }
@@ -970,68 +932,36 @@ export default {
           return jsonResp({ ok: false, error: 'Blocked proxy target host' }, 403);
         }
         const isGoogleVideo = host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
-        const range = request.headers.get('Range') || reqUrl.searchParams.get('range') || '';
-
-        const buildProxyHeaders = (u, omitRange = false) => {
-          const isGv = /(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname);
-          let h;
-          if (isGv) {
-            const cParam = ((u.match(/[?&]c=([^&]+)/i) || [])[1] || '').toUpperCase();
-            const matchedCli = YT_CLIENTS.find((cli) => cli.clientName === cParam);
-            h = {
-              'User-Agent': matchedCli
-                ? matchedCli.ua
-                : 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+        const reqHeaders = isGoogleVideo
+          ? {
+              'User-Agent':
+                'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
               Accept: '*/*',
-            };
-          } else {
-            h = {
+            }
+          : {
               'User-Agent': UA,
               Referer: customReferer || `${parsed.origin}/`,
               Accept: '*/*',
             };
-          }
-          if (range && !omitRange) h.Range = range;
-          return h;
-        };
+        const range = request.headers.get('Range');
+        if (range) reqHeaders.Range = range;
 
         const fetchProxyTarget = async (u) => {
-          const isGv = /(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname);
-          const hasQueryRange = /[?&]range=/i.test(u);
-          const rm = range ? range.match(/bytes=(\d+)-(\d+)/i) : null;
-
-          const doFetch = async (targetUrl, omitRangeHeader) => {
-            const hdrCtrl = new AbortController();
-            const hdrTimer = setTimeout(() => hdrCtrl.abort(), 25000);
-            try {
-              return await fetch(targetUrl, {
-                redirect: 'follow',
-                headers: buildProxyHeaders(u, omitRangeHeader),
-                signal: hdrCtrl.signal,
-              });
-            } finally {
-              clearTimeout(hdrTimer);
-            }
-          };
-
-          // Match original 634c59d behavior: try plain GET first without forcing &range=
-          if (isGv && !hasQueryRange && rm) {
-            return await doFetch(`${u}&range=${rm[1]}-${rm[2]}`, true);
+          const hdrCtrl = new AbortController();
+          const hdrTimer = setTimeout(() => hdrCtrl.abort(), 25000);
+          try {
+            return await fetch(u, {
+              redirect: 'follow',
+              headers: reqHeaders,
+              signal: hdrCtrl.signal,
+            });
+          } finally {
+            clearTimeout(hdrTimer);
           }
-          const first = await doFetch(u, false);
-          if (isGv && !hasQueryRange && !range && first.status === 403 && /[?&]c=IOS(?:&|$)/i.test(u)) {
-            await first.body?.cancel?.().catch(() => {});
-            const clenMatch = u.match(/[?&]clen=(\d+)/i);
-            const clenNum = clenMatch ? Number(clenMatch[1]) : 0;
-            const endByte = clenNum > 0 ? String(clenNum - 1) : '999999999';
-            return await doFetch(`${u}&range=0-${endByte}`, true);
-          }
-          return first;
         };
 
         // Only time out waiting for response headers; clear before streaming body so large files complete
         let upstream = await fetchProxyTarget(target);
-        const ytDebug = [`init:${upstream.status}`];
 
         // If YouTube googlevideo.com returns 403/410 (e.g. Worker egress IP rotated or URL expired),
         // re-extract on this exact same Worker instance/IP and retry seamlessly.
@@ -1041,41 +971,23 @@ export default {
           /(?:youtube\.com|youtu\.be)/i.test(customReferer)
         ) {
           await upstream.body?.cancel?.().catch(() => {});
-          const wantsAudio =
-            /mime=audio/i.test(target) ||
-            /\.(m4a|mp3|opus|webm)$/i.test(filename) ||
-            /เสียง|audio/i.test(filename);
-          const failedClients = [];
-          const initialClient = ((target.match(/[?&]c=([^&]+)/i) || [])[1] || '').toUpperCase();
-          if (initialClient) failedClients.push(initialClient);
-          for (let attempt = 0; attempt < YT_CLIENTS.length; attempt++) {
-            try {
-              const refreshed = await extractYouTube(customReferer, { excludeClients: failedClients });
-              const pick =
-                refreshed?.items?.find((i) => i.kind === (wantsAudio ? 'audio' : 'video')) ||
-                refreshed?.items?.find((i) => i.kind === 'video' || i.kind === 'audio');
-              if (!pick?.url) {
-                ytDebug.push(`a${attempt}:noitem`);
-                break;
-              }
-              const c = ((pick.url.match(/[?&]c=([^&]+)/i) || [])[1] || '?').toUpperCase();
-              if (refreshed?.client) failedClients.push(refreshed.client.toUpperCase());
-              else if (c !== '?') failedClients.push(c);
+          try {
+            const refreshed = await extractYouTube(customReferer);
+            const wantsAudio =
+              /mime=audio/i.test(target) ||
+              /\.(m4a|mp3|opus|webm)$/i.test(filename) ||
+              /เสียง|audio/i.test(filename);
+            const pick =
+              refreshed?.items?.find((i) => i.kind === (wantsAudio ? 'audio' : 'video')) ||
+              refreshed?.items?.find((i) => i.kind === 'video' || i.kind === 'audio');
+            if (pick?.url) {
               upstream = await fetchProxyTarget(pick.url);
-              ytDebug.push(`a${attempt}:${c}:${upstream.status}`);
-              if (upstream.ok || upstream.status === 206) break;
-              await upstream.body?.cancel?.().catch(() => {});
-            } catch (e) {
-              ytDebug.push(`a${attempt}:err`);
             }
-          }
+          } catch {}
         }
 
         if (!upstream.ok && upstream.status !== 206) {
-          return jsonResp(
-            { ok: false, error: `Upstream HTTP ${upstream.status}`, debug: ytDebug.join(' ') },
-            upstream.status
-          );
+          return jsonResp({ ok: false, error: `Upstream HTTP ${upstream.status}` }, upstream.status);
         }
         const headers = new Headers(CORS_HEADERS);
         const ctype = upstream.headers.get('Content-Type') || 'application/octet-stream';
