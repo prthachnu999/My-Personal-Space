@@ -631,7 +631,34 @@ async function extractTwitter(url) {
   return { platform: 'twitter', title, finalUrl: url, items: dedupeItems(items) };
 }
 
-async function extractYouTube(url) {
+const YT_CLIENTS = [
+  {
+    clientName: 'ANDROID_VR',
+    clientVersion: '1.60.19',
+    ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    extra: { deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12L' },
+  },
+  {
+    clientName: 'IOS',
+    clientVersion: '20.10.4',
+    ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
+    extra: { deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82' },
+  },
+  {
+    clientName: 'TVHTML5_SIMPLY_EMBEDDED_PLAYER',
+    clientVersion: '2.0',
+    ua: 'Mozilla/5.0 (SMART-TV; LINUX; Tizen 6.5) AppleWebKit/537.36 (KHTML, like Gecko) 85.0.4183.93/6.5 TV Safari/537.36',
+    thirdParty: { embedUrl: 'https://www.youtube.com/' },
+  },
+  {
+    clientName: 'WEB_EMBEDDED_PLAYER',
+    clientVersion: '1.20250923.21.00',
+    ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+    thirdParty: { embedUrl: 'https://www.youtube.com/' },
+  },
+];
+
+async function extractYouTube(url, options = {}) {
   const m =
     url.match(/[?&]v=([A-Za-z0-9_-]{11})/) ||
     url.match(/youtu\.be\/([A-Za-z0-9_-]{11})/) ||
@@ -641,47 +668,34 @@ async function extractYouTube(url) {
   const thumb = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   const items = [];
   let title = `YouTube_${videoId}`;
-
-  const ytClients = [
-    {
-      clientName: 'ANDROID_VR',
-      clientVersion: '1.60.19',
-      ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
-      extra: { deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12L' },
-    },
-    {
-      clientName: 'IOS',
-      clientVersion: '20.10.4',
-      ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
-      extra: { deviceMake: 'Apple', deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82' },
-    },
-  ];
+  const excludeSet = new Set((options.excludeClients || []).map((c) => String(c).toUpperCase()));
+  const clientsToTry = YT_CLIENTS.filter((c) => !excludeSet.has(c.clientName.toUpperCase()));
 
   let ytWarning = '';
-  for (const cli of ytClients) {
+  let usedClient = '';
+  for (const cli of clientsToTry) {
     try {
+      const context = {
+        client: {
+          clientName: cli.clientName,
+          clientVersion: cli.clientVersion,
+          hl: 'en',
+          gl: 'US',
+          ...(cli.extra || {}),
+        },
+      };
+      if (cli.thirdParty) context.thirdParty = cli.thirdParty;
       const res = await fetchWithTimeout('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'User-Agent': cli.ua },
-        body: JSON.stringify({
-          videoId,
-          context: {
-            client: {
-              clientName: cli.clientName,
-              clientVersion: cli.clientVersion,
-              hl: 'en',
-              gl: 'US',
-              ...(cli.extra || {}),
-            },
-          },
-        }),
+        body: JSON.stringify({ videoId, context }),
       });
       if (!res.ok) continue;
       const data = await res.json();
       if (data?.videoDetails?.title) title = data.videoDetails.title;
       const fmts = data?.streamingData?.formats || [];
       const afmts = data?.streamingData?.adaptiveFormats || [];
-      // 1. Progressive MP4 (video + audio)
+      // 1. Progressive MP4 (video + audio — highest priority, avoids PO-Token 403)
       const mp4s = fmts.filter((f) => f.url && /mp4/i.test(f.mimeType || '')).sort((a, b) => (b.height || 0) - (a.height || 0));
       if (mp4s[0]?.url) {
         items.push({ url: mp4s[0].url, kind: 'video', ext: 'mp4', thumb, title: `${title} (${mp4s[0].height || 360}p วิดีโอ+เสียง)` });
@@ -713,7 +727,10 @@ async function extractYouTube(url) {
       if (audios[0]?.url) {
         items.push({ url: audios[0].url, kind: 'audio', ext: 'm4a', thumb, title: `${title} (เสียง M4A)` });
       }
-      if (items.some((i) => i.kind === 'video')) break;
+      if (items.some((i) => i.kind === 'video')) {
+        usedClient = cli.clientName;
+        break;
+      }
       if (data?.playabilityStatus?.status === 'LOGIN_REQUIRED') {
         ytWarning = 'YouTube ขอการยืนยันตัวตนสำหรับคลิปนี้ — แนะนำส่งให้ Local Engine (yt-dlp) แทนครับ';
       }
@@ -726,6 +743,7 @@ async function extractYouTube(url) {
     title,
     finalUrl: url,
     items: dedupeItems(items),
+    ...(usedClient ? { client: usedClient } : {}),
     ...(!items.some((i) => i.kind === 'video') && ytWarning ? { warning: ytWarning } : {}),
   };
 }
@@ -959,10 +977,11 @@ export default {
           const isGv = /(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname);
           let h;
           if (isGv) {
-            const isIosStream = /[?&]c=IOS(?:&|$)/i.test(u);
+            const cParam = ((u.match(/[?&]c=([^&]+)/i) || [])[1] || '').toUpperCase();
+            const matchedCli = YT_CLIENTS.find((cli) => cli.clientName === cParam);
             h = {
-              'User-Agent': isIosStream
-                ? 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)'
+              'User-Agent': matchedCli
+                ? matchedCli.ua
                 : 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
               Accept: '*/*',
             };
@@ -1008,6 +1027,7 @@ export default {
 
         // Only time out waiting for response headers; clear before streaming body so large files complete
         let upstream = await fetchProxyTarget(target);
+        const ytDebug = [`init:${upstream.status}`];
 
         // If YouTube googlevideo.com returns 403/410 (e.g. Worker egress IP rotated or URL expired),
         // re-extract on this exact same Worker instance/IP and retry seamlessly.
@@ -1017,23 +1037,41 @@ export default {
           /(?:youtube\.com|youtu\.be)/i.test(customReferer)
         ) {
           await upstream.body?.cancel?.().catch(() => {});
-          try {
-            const refreshed = await extractYouTube(customReferer);
-            const wantsAudio =
-              /mime=audio/i.test(target) ||
-              /\.(m4a|mp3|opus|webm)$/i.test(filename) ||
-              /เสียง|audio/i.test(filename);
-            const pick =
-              refreshed?.items?.find((i) => i.kind === (wantsAudio ? 'audio' : 'video')) ||
-              refreshed?.items?.find((i) => i.kind === 'video' || i.kind === 'audio');
-            if (pick?.url) {
+          const wantsAudio =
+            /mime=audio/i.test(target) ||
+            /\.(m4a|mp3|opus|webm)$/i.test(filename) ||
+            /เสียง|audio/i.test(filename);
+          const failedClients = [];
+          const initialClient = ((target.match(/[?&]c=([^&]+)/i) || [])[1] || '').toUpperCase();
+          if (initialClient) failedClients.push(initialClient);
+          for (let attempt = 0; attempt < YT_CLIENTS.length; attempt++) {
+            try {
+              const refreshed = await extractYouTube(customReferer, { excludeClients: failedClients });
+              const pick =
+                refreshed?.items?.find((i) => i.kind === (wantsAudio ? 'audio' : 'video')) ||
+                refreshed?.items?.find((i) => i.kind === 'video' || i.kind === 'audio');
+              if (!pick?.url) {
+                ytDebug.push(`a${attempt}:noitem`);
+                break;
+              }
+              const c = ((pick.url.match(/[?&]c=([^&]+)/i) || [])[1] || '?').toUpperCase();
+              if (refreshed?.client) failedClients.push(refreshed.client.toUpperCase());
+              else if (c !== '?') failedClients.push(c);
               upstream = await fetchProxyTarget(pick.url);
+              ytDebug.push(`a${attempt}:${c}:${upstream.status}`);
+              if (upstream.ok || upstream.status === 206) break;
+              await upstream.body?.cancel?.().catch(() => {});
+            } catch (e) {
+              ytDebug.push(`a${attempt}:err`);
             }
-          } catch {}
+          }
         }
 
         if (!upstream.ok && upstream.status !== 206) {
-          return jsonResp({ ok: false, error: `Upstream HTTP ${upstream.status}` }, upstream.status);
+          return jsonResp(
+            { ok: false, error: `Upstream HTTP ${upstream.status}`, debug: ytDebug.join(' ') },
+            upstream.status
+          );
         }
         const headers = new Headers(CORS_HEADERS);
         const ctype = upstream.headers.get('Content-Type') || 'application/octet-stream';
