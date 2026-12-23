@@ -1039,8 +1039,8 @@ export const DownloaderModule: React.FC = () => {
               let res: Response | null = null;
               for (let retry = 0; retry < 3; retry++) {
                 if (retry > 0) await new Promise((r) => setTimeout(r, 600));
-                const attemptRes = await fetch(proxyUrl, {
-                  headers: { Range: `bytes=${start}-${end}` },
+                const chunkUrl = `${proxyUrl}&range=${encodeURIComponent(`bytes=${start}-${end}`)}`;
+                const attemptRes = await fetch(chunkUrl, {
                   signal: ctrl.signal,
                 });
                 res = attemptRes;

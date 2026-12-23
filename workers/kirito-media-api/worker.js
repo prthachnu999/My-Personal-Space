@@ -932,7 +932,7 @@ export default {
           return jsonResp({ ok: false, error: 'Blocked proxy target host' }, 403);
         }
         const isGoogleVideo = host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
-        const range = request.headers.get('Range');
+        const range = request.headers.get('Range') || reqUrl.searchParams.get('range') || '';
 
         const buildProxyHeaders = (u, omitRange = false) => {
           const isGv = /(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname);
