@@ -1006,17 +1006,72 @@ export const DownloaderModule: React.FC = () => {
         return;
       }
 
-      // Open cross-origin proxy downloads in a new tab or fetch as blob so upstream 403/502 JSON never wipes the SPA tab
+      // Stream download in-page via Cloud Proxy with live progress (no blank new tab left behind)
       if (!item.isBase64 && (item.kind === 'video' || item.kind === 'audio' || item.kind === 'file')) {
         const proxyUrl = buildCloudProxyUrl(item.url, true, baseName, ref);
-        const a = document.createElement('a');
-        a.href = proxyUrl;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        notify('กำลังดาวน์โหลดไฟล์ลงเครื่องผ่าน Cloud API...', 'success');
+        const ctrl = new AbortController();
+        const onOuterAbort = () => ctrl.abort();
+        if (outerSignal) {
+          if (outerSignal.aborted) ctrl.abort();
+          else outerSignal.addEventListener('abort', onOuterAbort, { once: true });
+        }
+        activeAbortRef.current = ctrl;
+        const taskId = startTask(`กำลังโหลด ${baseName}`, 'downloader', undefined, () => ctrl.abort());
+        try {
+          const res = await fetch(proxyUrl, { signal: ctrl.signal });
+          if (!res.ok) {
+            let errMsg = `ดาวน์โหลดไม่สำเร็จ (HTTP ${res.status})`;
+            try {
+              const j = await res.json();
+              if (j?.error) errMsg = `ดาวน์โหลดไม่สำเร็จ: ${j.error}`;
+            } catch {}
+            throw new Error(errMsg);
+          }
+          const totalBytes = Number(res.headers.get('Content-Length') || 0);
+          const contentType = res.headers.get('Content-Type') || 'application/octet-stream';
+          let blob: Blob;
+          if (res.body && typeof res.body.getReader === 'function') {
+            const reader = res.body.getReader();
+            const chunks: Uint8Array[] = [];
+            let loaded = 0;
+            let lastUpdate = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(value);
+                loaded += value.byteLength;
+                const now = Date.now();
+                if (now - lastUpdate > 150) {
+                  lastUpdate = now;
+                  const mb = (loaded / (1024 * 1024)).toFixed(1);
+                  if (totalBytes > 0) {
+                    const pct = Math.min(99, Math.round((loaded / totalBytes) * 100));
+                    const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+                    updateTask(taskId, { progress: pct, detail: `${mb} / ${totalMb} MB` });
+                  } else {
+                    updateTask(taskId, { progress: 50, detail: `${mb} MB` });
+                  }
+                }
+              }
+            }
+            blob = new Blob(chunks as BlobPart[], { type: contentType });
+          } else {
+            blob = await res.blob();
+          }
+          const mb = (blob.size / (1024 * 1024)).toFixed(1);
+          saveAs(blob, baseName);
+          finishTask(taskId, 'done', `${mb} MB`);
+          notify(`ดาวน์โหลดเสร็จสิ้น (${mb} MB) → ${baseName}`, 'success');
+        } catch (err) {
+          const aborted = ctrl.signal.aborted;
+          const msg = aborted ? 'ยกเลิกการดาวน์โหลดแล้ว' : (err as Error)?.message || 'ดาวน์โหลดไม่สำเร็จ';
+          finishTask(taskId, 'error', msg);
+          notify(msg, aborted ? 'warning' : 'error');
+        } finally {
+          outerSignal?.removeEventListener('abort', onOuterAbort);
+          if (activeAbortRef.current === ctrl) activeAbortRef.current = null;
+        }
         return;
       }
 

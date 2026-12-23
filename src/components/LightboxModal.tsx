@@ -547,7 +547,7 @@ export const LightboxModal: React.FC = () => {
           ) : (
             <div
               onClick={(e) => e.stopPropagation()}
-              className="w-full max-w-lg rounded-2xl border border-white/10 bg-zinc-900/90 p-6 space-y-3"
+              className="w-[calc(100vw-6rem)] sm:w-full max-w-lg rounded-2xl border border-white/10 bg-zinc-900/90 p-5 sm:p-6 space-y-3"
             >
               <div className="text-sm font-medium text-white truncate">{current.title || 'Audio'}</div>
               <audio

@@ -674,17 +674,28 @@ async function extractYouTube(url) {
       // 1. Progressive MP4 (video + audio)
       const mp4s = fmts.filter((f) => f.url && /mp4/i.test(f.mimeType || '')).sort((a, b) => (b.height || 0) - (a.height || 0));
       if (mp4s[0]?.url) {
-        items.push({ url: mp4s[0].url, kind: 'video', ext: 'mp4', thumb, title });
+        items.push({ url: mp4s[0].url, kind: 'video', ext: 'mp4', thumb, title: `${title} (${mp4s[0].height || 360}p วิดีโอ+เสียง)` });
       } else if (data?.streamingData?.hlsManifestUrl) {
         // 2. HLS manifest (video + audio)
-        items.push({ url: data.streamingData.hlsManifestUrl, kind: 'video', ext: 'm3u8', thumb, title });
+        items.push({ url: data.streamingData.hlsManifestUrl, kind: 'video', ext: 'm3u8', thumb, title: `${title} (วิดีโอ+เสียง)` });
       } else {
-        // 3. Adaptive video MP4 (IOS fallback when progressive is unavailable)
+        // 3. Adaptive video MP4 (video-only fallback when progressive/HLS is unavailable; prefer H.264 avc1)
         const vAdaptive = afmts
           .filter((f) => f.url && /video\/mp4/i.test(f.mimeType || '') && (f.height || 0) <= 1080)
-          .sort((a, b) => (b.height || 0) - (a.height || 0));
+          .sort((a, b) => {
+            const aAvc = /avc1/i.test(a.mimeType || '') ? 1 : 0;
+            const bAvc = /avc1/i.test(b.mimeType || '') ? 1 : 0;
+            if (aAvc !== bAvc) return bAvc - aAvc;
+            return (b.height || 0) - (a.height || 0);
+          });
         if (vAdaptive[0]?.url) {
-          items.push({ url: vAdaptive[0].url, kind: 'video', ext: 'mp4', thumb, title: `${title} (${vAdaptive[0].height || 'HD'}p)` });
+          items.push({
+            url: vAdaptive[0].url,
+            kind: 'video',
+            ext: 'mp4',
+            thumb,
+            title: `${title} (${vAdaptive[0].height || 'HD'}p ภาพอย่างเดียว)`,
+          });
         }
       }
       // Best M4A audio track
