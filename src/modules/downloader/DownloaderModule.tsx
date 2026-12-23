@@ -1015,7 +1015,6 @@ export const DownloaderModule: React.FC = () => {
       // Stream download in-page via Cloud Proxy with live progress (no blank new tab left behind)
       if (!item.isBase64 && (item.kind === 'video' || item.kind === 'audio' || item.kind === 'file')) {
         const proxyUrl = buildCloudProxyUrl(item.url, true, baseName, ref);
-        const isGoogleVideo = /googlevideo\.com/i.test(item.url);
         const ctrl = new AbortController();
         const onOuterAbort = () => ctrl.abort();
         if (outerSignal) {
@@ -1025,102 +1024,53 @@ export const DownloaderModule: React.FC = () => {
         activeAbortRef.current = ctrl;
         const taskId = startTask(`กำลังโหลด ${baseName}`, 'downloader', undefined, () => ctrl.abort());
         try {
+          let res: Response | null = null;
+          for (let retry = 0; retry < 3; retry++) {
+            if (retry > 0) await new Promise((r) => setTimeout(r, 600));
+            const attemptRes = await fetch(proxyUrl, { signal: ctrl.signal });
+            res = attemptRes;
+            if (attemptRes.ok) break;
+            if (attemptRes.status !== 403 && attemptRes.status !== 502 && attemptRes.status !== 429) break;
+          }
+          if (!res || !res.ok) {
+            let errMsg = `ดาวน์โหลดไม่สำเร็จ (HTTP ${res?.status ?? 0})`;
+            try {
+              const j = await res?.json();
+              if (j?.error) errMsg = `ดาวน์โหลดไม่สำเร็จ: ${j.error}`;
+            } catch {}
+            throw new Error(errMsg);
+          }
+          const totalBytes = Number(res.headers.get('Content-Length') || 0);
+          const contentType = res.headers.get('Content-Type') || 'application/octet-stream';
           let blob: Blob;
-          if (isGoogleVideo) {
-            // YouTube iOS adaptive streams require bounded Range requests (full GET returns 403)
-            const CHUNK_SIZE = 1024 * 1024;
+          if (res.body && typeof res.body.getReader === 'function') {
+            const reader = res.body.getReader();
             const chunks: Uint8Array[] = [];
-            let start = 0;
-            let totalBytes = 0;
-            let contentType = item.kind === 'audio' ? 'audio/mp4' : 'video/mp4';
-
-            while (totalBytes === 0 || start < totalBytes) {
-              const end = totalBytes > 0 ? Math.min(start + CHUNK_SIZE - 1, totalBytes - 1) : start + CHUNK_SIZE - 1;
-              let res: Response | null = null;
-              for (let retry = 0; retry < 3; retry++) {
-                if (retry > 0) await new Promise((r) => setTimeout(r, 600));
-                const chunkUrl = `${proxyUrl}&range=${encodeURIComponent(`bytes=${start}-${end}`)}`;
-                const attemptRes = await fetch(chunkUrl, {
-                  signal: ctrl.signal,
-                });
-                res = attemptRes;
-                if (attemptRes.ok || attemptRes.status === 206) break;
-                if (attemptRes.status !== 403 && attemptRes.status !== 502 && attemptRes.status !== 429) break;
-              }
-              if (!res || (!res.ok && res.status !== 206)) {
-                let errMsg = `ดาวน์โหลดไม่สำเร็จ (HTTP ${res?.status ?? 0})`;
-                try {
-                  const j = await res?.json();
-                  if (j?.error) errMsg = `ดาวน์โหลดไม่สำเร็จ: ${j.error}`;
-                } catch {}
-                throw new Error(errMsg);
-              }
-              const ct = res.headers.get('Content-Type');
-              if (ct && !ct.includes('application/json')) contentType = ct;
-              const buf = new Uint8Array(await res.arrayBuffer());
-              chunks.push(buf);
-              start += buf.byteLength;
-
-              const cr = res.headers.get('Content-Range') || '';
-              const mTotal = cr.match(/\/(\d+)$/);
-              if (mTotal) {
-                totalBytes = Number(mTotal[1]);
-              } else if (buf.byteLength < CHUNK_SIZE) {
-                totalBytes = start;
-                break;
-              }
-
-              const mb = (start / (1024 * 1024)).toFixed(1);
-              if (totalBytes > 0) {
-                const pct = Math.min(99, Math.round((start / totalBytes) * 100));
-                const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
-                updateTask(taskId, { progress: pct, detail: `${mb} / ${totalMb} MB` });
-              } else {
-                updateTask(taskId, { progress: 50, detail: `${mb} MB` });
+            let loaded = 0;
+            let lastUpdate = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) {
+                chunks.push(value);
+                loaded += value.byteLength;
+                const now = Date.now();
+                if (now - lastUpdate > 150) {
+                  lastUpdate = now;
+                  const mb = (loaded / (1024 * 1024)).toFixed(1);
+                  if (totalBytes > 0) {
+                    const pct = Math.min(99, Math.round((loaded / totalBytes) * 100));
+                    const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+                    updateTask(taskId, { progress: pct, detail: `${mb} / ${totalMb} MB` });
+                  } else {
+                    updateTask(taskId, { progress: 50, detail: `${mb} MB` });
+                  }
+                }
               }
             }
             blob = new Blob(chunks as BlobPart[], { type: contentType });
           } else {
-            const res = await fetch(proxyUrl, { signal: ctrl.signal });
-            if (!res.ok) {
-              let errMsg = `ดาวน์โหลดไม่สำเร็จ (HTTP ${res.status})`;
-              try {
-                const j = await res.json();
-                if (j?.error) errMsg = `ดาวน์โหลดไม่สำเร็จ: ${j.error}`;
-              } catch {}
-              throw new Error(errMsg);
-            }
-            const totalBytes = Number(res.headers.get('Content-Length') || 0);
-            const contentType = res.headers.get('Content-Type') || 'application/octet-stream';
-            if (res.body && typeof res.body.getReader === 'function') {
-              const reader = res.body.getReader();
-              const chunks: Uint8Array[] = [];
-              let loaded = 0;
-              let lastUpdate = 0;
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                if (value) {
-                  chunks.push(value);
-                  loaded += value.byteLength;
-                  const now = Date.now();
-                  if (now - lastUpdate > 150) {
-                    lastUpdate = now;
-                    const mb = (loaded / (1024 * 1024)).toFixed(1);
-                    if (totalBytes > 0) {
-                      const pct = Math.min(99, Math.round((loaded / totalBytes) * 100));
-                      const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
-                      updateTask(taskId, { progress: pct, detail: `${mb} / ${totalMb} MB` });
-                    } else {
-                      updateTask(taskId, { progress: 50, detail: `${mb} MB` });
-                    }
-                  }
-                }
-              }
-              blob = new Blob(chunks as BlobPart[], { type: contentType });
-            } else {
-              blob = await res.blob();
-            }
+            blob = await res.blob();
           }
           const mb = (blob.size / (1024 * 1024)).toFixed(1);
           saveAs(blob, baseName);

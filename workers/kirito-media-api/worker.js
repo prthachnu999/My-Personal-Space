@@ -959,10 +959,16 @@ export default {
         const fetchProxyTarget = async (u) => {
           let fetchUrl = u;
           let usedQueryRange = false;
-          if (range && /(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname) && !/[?&]range=/i.test(u)) {
-            const rm = range.match(/bytes=(\d+)-(\d+)/i);
+          if (/(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname) && !/[?&]range=/i.test(u)) {
+            const rm = range ? range.match(/bytes=(\d+)-(\d+)/i) : null;
             if (rm) {
               fetchUrl = `${u}&range=${rm[1]}-${rm[2]}`;
+              usedQueryRange = true;
+            } else if (!range) {
+              // YouTube c=IOS adaptive streams 403 on plain GET without &range=0-<end>
+              const clenMatch = u.match(/[?&]clen=(\d+)/i);
+              const endByte = clenMatch ? clenMatch[1] : '999999999';
+              fetchUrl = `${u}&range=0-${endByte}`;
               usedQueryRange = true;
             }
           }
