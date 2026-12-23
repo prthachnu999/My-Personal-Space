@@ -53,6 +53,93 @@ function buildCloudProxyUrl(targetUrl: string, dl = false, filename = '', refere
   return `${CLOUD_API_URL}/proxy?${qs.toString()}`;
 }
 
+function isTikTokUrl(url: string): boolean {
+  return /(?:^|\/\/|\.)tiktok\.com/i.test(url);
+}
+
+/**
+ * Browser-side TikTok fallback via TikWM (supports Access-Control-Allow-Origin: * on POST & GET).
+ * Runs from the user's own IP so it bypasses Cloudflare Worker shared-IP rate limits.
+ */
+async function extractTikTokClientSide(
+  targetUrl: string,
+  fallbackTitle?: string,
+  fallbackThumb?: string
+): Promise<{ items: MediaItem[]; title: string } | null> {
+  const mapData = (d: {
+    title?: string;
+    author?: { nickname?: string };
+    hdplay?: string;
+    play?: string;
+    cover?: string;
+    images?: string[];
+    music?: string;
+  }) => {
+    const title = fallbackTitle || d.title || d.author?.nickname || 'TikTok_Video';
+    const out: MediaItem[] = [];
+    const seen = new Set<string>();
+    const push = (item: Omit<MediaItem, 'id' | 'selected'>) => {
+      if (!item.url || !item.url.startsWith('http')) return;
+      const key = `${item.kind}|${item.url.split('?')[0].split('/').pop() || ''}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push({ id: uid('dl'), selected: true, ...item });
+    };
+    const bestVid = d.hdplay || d.play;
+    if (bestVid) {
+      push({ url: bestVid, kind: 'video', ext: 'mp4', thumb: d.cover || fallbackThumb || undefined, title, referer: targetUrl });
+    }
+    if (Array.isArray(d.images)) {
+      for (const img of d.images) {
+        push({ url: img, kind: 'image', ext: 'jpg', title, referer: targetUrl });
+      }
+    }
+    if (d.music) {
+      push({ url: d.music, kind: 'audio', ext: 'mp3', thumb: d.cover || fallbackThumb || undefined, title: `${title}_audio`, referer: targetUrl });
+    }
+    return out.length > 0 ? { items: out, title } : null;
+  };
+
+  let hitTikWm = false;
+  try {
+    hitTikWm = true;
+    const res = await fetch('https://www.tikwm.com/api/', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({ url: targetUrl, hd: '1' }).toString(),
+      signal: createTimeoutSignal(15000),
+    });
+    const data = await res.json().catch(() => null);
+    if (data?.data) {
+      const mapped = mapData(data.data);
+      if (mapped) return mapped;
+    }
+  } catch {
+    // try GET fallback below
+  }
+
+  if (hitTikWm) {
+    await new Promise((r) => setTimeout(r, 1200));
+  }
+  try {
+    const res = await fetch(`https://www.tikwm.com/api/?url=${encodeURIComponent(targetUrl)}&hd=1`, {
+      headers: { Accept: 'application/json' },
+      signal: createTimeoutSignal(15000),
+    });
+    const data = await res.json().catch(() => null);
+    if (data?.data) {
+      const mapped = mapData(data.data);
+      if (mapped) return mapped;
+    }
+  } catch {
+    // give up
+  }
+  return null;
+}
+
 const IMG_EXT = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'avif'];
 const VID_EXT = ['mp4', 'webm', 'mov', 'm4v', 'm3u8', 'ogg'];
 const AUD_EXT = ['mp3', 'wav', 'm4a', 'flac', 'aac'];
@@ -225,6 +312,18 @@ async function composeMergedImageBlob(
 
 export const DownloaderModule: React.FC = () => {
   const { notify, setLightbox, companionUrl, startTask, updateTask, finishTask } = useApp();
+  const copyToClipboard = async (text: string, successMsg: string) => {
+    if (!navigator.clipboard?.writeText) {
+      notify('ไม่สามารถคัดลอกได้ กรุณาลองใหม่', 'warning');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      notify(successMsg, 'success');
+    } catch {
+      notify('ไม่สามารถคัดลอกได้ กรุณาลองใหม่', 'warning');
+    }
+  };
   const [tab, setTab] = useState<'auto' | 'manual' | 'bookmarklet'>('auto');
   const [scanUrl, setScanUrl] = useState('');
   const [manualBase, setManualBase] = useState('');
@@ -337,19 +436,21 @@ export const DownloaderModule: React.FC = () => {
       // Trigger Cloud API extraction for social / shared URLs (FB / IG / TikTok / YouTube / X / Web)
       (async () => {
         setScanning(true);
+        let cloudWarning = '';
+        let cloudItems: MediaItem[] = [];
         try {
-          const res = await fetch(`${CLOUD_API_URL}/extract`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: autoUrl }),
-            signal: createTimeoutSignal(20000),
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data?.warning) setApiWarning(data.warning);
-            if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
-              setItems(
-                data.items.map(
+          try {
+            const res = await fetch(`${CLOUD_API_URL}/extract`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: autoUrl }),
+              signal: createTimeoutSignal(20000),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              if (data?.warning) cloudWarning = data.warning;
+              if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
+                cloudItems = data.items.map(
                   (it: { url: string; kind: 'image' | 'video' | 'audio' | 'file'; ext?: string; thumb?: string; title?: string }) => ({
                     id: uid('dl'),
                     url: it.url,
@@ -360,18 +461,47 @@ export const DownloaderModule: React.FC = () => {
                     referer: data.finalUrl || autoUrl,
                     selected: true,
                   })
-                )
-              );
-              notify(
-                data.warning ? data.warning : `ดึงสื่อสำเร็จ (${data.items.length} รายการ)`,
-                data.warning ? 'warning' : 'success'
-              );
-            } else if (data?.warning) {
-              notify(data.warning, 'warning');
+                );
+              }
+            }
+          } catch {
+            // fall through to client-side / companion fallbacks
+          }
+
+          const tiktokNeedsFallback =
+            isTikTokUrl(autoUrl) &&
+            (cloudItems.length === 0 || (Boolean(cloudWarning) && !cloudItems.some((i) => i.kind === 'video' || i.kind === 'audio')));
+
+          if (tiktokNeedsFallback) {
+            const clientTt = await extractTikTokClientSide(autoUrl, passedTitle || undefined, passedThumb || undefined);
+            if (clientTt) {
+              setApiWarning(null);
+              setItems(clientTt.items);
+              notify(`ดึงสื่อ TikTok สำเร็จ (${clientTt.items.length} รายการ via Browser API)`, 'success');
+              return;
             }
           }
-        } catch {
-          notify('รับลิงก์แล้ว กดปุ่ม "สแกนหาไฟล์สื่อ" เพื่อดึงข้อมูลได้เลยครับ', 'info');
+
+          if (cloudWarning) setApiWarning(cloudWarning);
+          if (cloudItems.length > 0) {
+            setItems(cloudItems);
+            notify(
+              cloudWarning ? cloudWarning : `ดึงสื่อสำเร็จ (${cloudItems.length} รายการ)`,
+              cloudWarning ? 'warning' : 'success'
+            );
+            return;
+          }
+
+          const online = await pollCompanion(true);
+          if (online) {
+            await sendToCompanion(autoUrl);
+            return;
+          }
+          if (cloudWarning) {
+            notify(cloudWarning, 'warning');
+          } else {
+            notify('รับลิงก์แล้ว กดปุ่ม "สแกนหาไฟล์สื่อ" เพื่อดึงข้อมูลได้เลยครับ', 'info');
+          }
         } finally {
           setScanning(false);
         }
@@ -688,6 +818,8 @@ export const DownloaderModule: React.FC = () => {
       }
 
       // 1. Primary: Pure-Web Cloud Media API (Cloudflare Worker — works on Web & Mobile without .bat!)
+      let cloudWarning = '';
+      let cloudItems: MediaItem[] = [];
       try {
         const res = await fetch(`${CLOUD_API_URL}/extract`, {
           method: 'POST',
@@ -697,9 +829,9 @@ export const DownloaderModule: React.FC = () => {
         });
         if (res.ok) {
           const data = await res.json();
-          if (data?.warning) setApiWarning(data.warning);
+          if (data?.warning) cloudWarning = data.warning;
           if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
-            const extracted: MediaItem[] = data.items.map(
+            cloudItems = data.items.map(
               (it: { url: string; kind: 'image' | 'video' | 'audio' | 'file'; ext?: string; thumb?: string; title?: string }) => ({
                 id: uid('dl'),
                 url: it.url,
@@ -711,23 +843,37 @@ export const DownloaderModule: React.FC = () => {
                 selected: true,
               })
             );
-            setItems(extracted);
-            notify(
-              data.warning ? data.warning : `ดึงสื่อสำเร็จ ${extracted.length} รายการ (Cloud Web API)`,
-              data.warning ? 'warning' : 'success'
-            );
-            return;
-          }
-          if (data?.warning) {
-            notify(data.warning, 'warning');
-            return;
           }
         }
       } catch {
         // fall through to fallbacks
       }
 
-      // 2. Fallback: Local Engine if running on PC (for private/YouTube/login-required links)
+      // 1b. Client-side TikTok fallback (bypasses Cloudflare Worker shared-IP rate limits using user's IP)
+      const tiktokNeedsFallback =
+        isTikTokUrl(target) &&
+        (cloudItems.length === 0 || (Boolean(cloudWarning) && !cloudItems.some((i) => i.kind === 'video' || i.kind === 'audio')));
+      if (tiktokNeedsFallback) {
+        const clientTt = await extractTikTokClientSide(target);
+        if (clientTt) {
+          setApiWarning(null);
+          setItems(clientTt.items);
+          notify(`ดึงสื่อ TikTok สำเร็จ ${clientTt.items.length} รายการ (Browser API)`, 'success');
+          return;
+        }
+      }
+
+      if (cloudWarning) setApiWarning(cloudWarning);
+      if (cloudItems.length > 0) {
+        setItems(cloudItems);
+        notify(
+          cloudWarning ? cloudWarning : `ดึงสื่อสำเร็จ ${cloudItems.length} รายการ (Cloud Web API)`,
+          cloudWarning ? 'warning' : 'success'
+        );
+        return;
+      }
+
+      // 2. Fallback: Local Engine if running on PC (for private/YouTube/login-required/age-restricted links)
       const isSocial = /(?:facebook\.com|fb\.com|fb\.watch|instagram\.com|tiktok\.com|youtube\.com|youtu\.be|x\.com|twitter\.com)/i.test(
         target
       );
@@ -737,7 +883,11 @@ export const DownloaderModule: React.FC = () => {
           await sendToCompanion(target);
           return;
         }
-        notify('ไม่พบสื่อสาธารณะในลิงก์นี้ (อาจเป็นโพสต์ส่วนตัว/ติดล็อกอิน — ลองใช้ Bookmarklet FULL บนหน้าเว็บแทนได้ครับ)', 'warning');
+        notify(
+          cloudWarning ||
+            'ไม่พบสื่อสาธารณะในลิงก์นี้ (อาจเป็นโพสต์ส่วนตัว/ติดล็อกอิน — ลองใช้ Bookmarklet FULL บนหน้าเว็บแทนได้ครับ)',
+          'warning'
+        );
         return;
       }
 
@@ -1199,8 +1349,7 @@ export const DownloaderModule: React.FC = () => {
                 </a>
                 <button
                   onClick={() => {
-                    navigator.clipboard.writeText(bookmarkletLiteCode);
-                    notify('คัดลอกโค้ด LITE แล้ว', 'success');
+                    void copyToClipboard(bookmarkletLiteCode, 'คัดลอกโค้ด LITE แล้ว');
                   }}
                   className="studio-btn text-xs !px-2.5"
                   title="คัดลอกโค้ดสำหรับวางบนมือถือ"
@@ -1244,8 +1393,7 @@ export const DownloaderModule: React.FC = () => {
                   disabled={!compactReady}
                   onClick={() => {
                     if (!compactReady || !compactFullCode) return;
-                    navigator.clipboard.writeText(compactFullCode);
-                    notify('คัดลอกโค้ด FULL แล้ว', 'success');
+                    void copyToClipboard(compactFullCode, 'คัดลอกโค้ด FULL แล้ว');
                   }}
                   className="studio-btn text-xs !px-2.5 disabled:opacity-50"
                   title="คัดลอกโค้ดสำหรับวางบนมือถือ"
@@ -1413,8 +1561,10 @@ export const DownloaderModule: React.FC = () => {
               </button>
               <button
                 onClick={() => {
-                  navigator.clipboard.writeText(selectedItems.map((i) => i.url).join('\n'));
-                  notify(`คัดลอก ${selectedItems.length} ลิงก์แล้ว`, 'success');
+                  void copyToClipboard(
+                    selectedItems.map((i) => i.url).join('\n'),
+                    `คัดลอก ${selectedItems.length} ลิงก์แล้ว`
+                  );
                 }}
                 disabled={!selectedItems.length}
                 className="studio-btn !py-1.5 text-xs"
@@ -1712,8 +1862,15 @@ export const DownloaderModule: React.FC = () => {
 
                   <button
                     onClick={() => {
-                      navigator.clipboard.writeText(item.url);
-                      notify('คัดลอกลิงก์แล้ว', 'info');
+                      const successMsg =
+                        item.kind === 'video'
+                          ? 'คัดลอกลิงก์วิดีโอแล้ว'
+                          : item.kind === 'image'
+                            ? 'คัดลอกลิงก์รูปภาพแล้ว'
+                            : item.kind === 'audio'
+                              ? 'คัดลอกลิงก์เสียงแล้ว'
+                              : 'คัดลอกลิงก์ไฟล์แล้ว';
+                      void copyToClipboard(item.url, successMsg);
                     }}
                     className="studio-btn !py-1 !px-2 text-[10px]"
                     title="คัดลอกลิงก์"

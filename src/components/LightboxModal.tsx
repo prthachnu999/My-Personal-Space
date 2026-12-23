@@ -573,7 +573,7 @@ export const LightboxModal: React.FC = () => {
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white transition shrink-0 disabled:opacity-40 cursor-pointer"
               >
                 {textCopied ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
-                {textCopied ? 'คัดลอกแล้ว' : 'คัดลอกทั้งหมด'}
+                {textCopied ? 'คัดลอกเนื้อหาแล้ว' : 'คัดลอกทั้งหมด'}
               </button>
             </div>
             <pre className="p-4 overflow-auto text-xs font-mono-code text-zinc-200 whitespace-pre-wrap break-words leading-relaxed select-text cursor-text">

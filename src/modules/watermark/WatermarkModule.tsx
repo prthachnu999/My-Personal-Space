@@ -734,8 +734,14 @@ export const WatermarkModule: React.FC = () => {
                       </span>
                       <button
                         onClick={() => {
-                          navigator.clipboard.writeText(activeItem.aiCaption || '');
-                          notify('คัดลอกแคปชั่นแล้ว', 'success');
+                          if (!navigator.clipboard?.writeText) {
+                            notify('ไม่สามารถคัดลอกแคปชั่นได้', 'warning');
+                            return;
+                          }
+                          navigator.clipboard
+                            .writeText(activeItem.aiCaption || '')
+                            .then(() => notify('คัดลอกแคปชั่นแล้ว', 'success'))
+                            .catch(() => notify('ไม่สามารถคัดลอกแคปชั่นได้', 'warning'));
                         }}
                         className="studio-btn !py-1 !px-2 text-[11px]"
                       >

@@ -11,7 +11,8 @@ const UA =
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
+  'Access-Control-Allow-Headers': 'Content-Type, Range',
+  'Access-Control-Expose-Headers': 'Content-Length, Content-Range, Accept-Ranges',
 };
 
 function jsonResp(payload, status = 200) {
@@ -132,16 +133,16 @@ async function extractInstagram(url) {
   const items = [];
 
   // 1. Progressive MP4 from video_versions (contains both video + audio!)
-  // On /reel/ or /reels/, Instagram embeds 7+ recommended Reels in the same HTML -> pick ONLY the primary Reel!
+  // Scope strictly around this post's shortcode so recommended Reels/posts on the same page are never mixed in
   const igShortcode = finalUrl.match(/\/(?:reels?|p|tv)\/([A-Za-z0-9_-]+)/i)?.[1] || null;
   const isSingleReel = /\/reels?\//i.test(finalUrl);
-  let igScopedHtml = html;
-  if (igShortcode && isSingleReel) {
+  let igScopedHtml = '';
+  if (igShortcode) {
     let idx = 0;
     const needle = `"${igShortcode}"`;
     while ((idx = html.indexOf(needle, idx)) !== -1) {
-      const slice = html.slice(Math.max(0, idx - 2500), Math.min(html.length, idx + 18000));
-      if (/"video_versions"\s*:\s*\[/.test(slice)) {
+      const slice = html.slice(Math.max(0, idx - 2500), Math.min(html.length, idx + 22000));
+      if (/"video_versions"\s*:\s*\[|"display_url"\s*:\s*"|"carousel_media"\s*:\s*\[/.test(slice)) {
         igScopedHtml = slice;
         break;
       }
@@ -149,23 +150,26 @@ async function extractInstagram(url) {
     }
   }
 
-  const vvMatches = [...igScopedHtml.matchAll(/"video_versions"\s*:\s*\[([^\]]+)\]/g)];
-  for (const blk of vvMatches) {
-    const urls = [...blk[1].matchAll(/"url"\s*:\s*"(https:[^"]+)"/g)].map((m) => unescapeStr(m[1]));
-    let added = false;
-    for (const u of urls) {
-      if (u.startsWith('http')) {
-        items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
-        added = true;
-        break; // Best quality is first
+  const videoSearchHtml = igScopedHtml || (isSingleReel ? html : '');
+  if (videoSearchHtml) {
+    const vvMatches = [...videoSearchHtml.matchAll(/"video_versions"\s*:\s*\[([^\]]+)\]/g)];
+    for (const blk of vvMatches) {
+      const urls = [...blk[1].matchAll(/"url"\s*:\s*"(https:[^"]+)"/g)].map((m) => unescapeStr(m[1]));
+      let added = false;
+      for (const u of urls) {
+        if (u.startsWith('http')) {
+          items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+          added = true;
+          break; // Best quality is first
+        }
       }
+      if (added && isSingleReel) break; // Stop after primary Reel video
     }
-    if (added && isSingleReel) break; // Stop after primary Reel video
   }
 
-  // 2. Fallback: video_url or og:video
+  // 2. Fallback: scoped video_url or og:video
   if (!items.some((i) => i.kind === 'video')) {
-    const vu = html.match(/"video_url"\s*:\s*"(https:[^"]+)"/);
+    const vu = (igScopedHtml || '').match(/"video_url"\s*:\s*"(https:[^"]+)"/);
     if (vu) {
       items.push({ url: unescapeStr(vu[1]), kind: 'video', ext: 'mp4', thumb: ogImg, title });
     } else {
@@ -175,14 +179,21 @@ async function extractInstagram(url) {
     }
   }
 
-  // 3. High-res images (for /p/ photo posts or cover image)
-  const dispMatches = [...html.matchAll(/"display_url"\s*:\s*"(https:[^"]+)"/g)];
-  for (const m of dispMatches) {
-    const u = unescapeStr(m[1]);
-    if (u.startsWith('http')) items.push({ url: u, kind: 'image', ext: 'jpg', title });
-  }
-  if (ogImg) {
-    items.push({ url: ogImg, kind: 'image', ext: 'jpg', title });
+  // 3. High-res images (scoped strictly to this post; skip duplicate cover image when a single Reel video was found)
+  const hasReelVideo = isSingleReel && items.some((i) => i.kind === 'video');
+  if (!hasReelVideo) {
+    if (igScopedHtml) {
+      const dispMatches = [...igScopedHtml.matchAll(/"display_url"\s*:\s*"(https:[^"]+)"/g)];
+      for (const m of dispMatches) {
+        const u = unescapeStr(m[1]);
+        if (u.startsWith('http')) items.push({ url: u, kind: 'image', ext: 'jpg', title });
+      }
+    }
+    if (ogImg && items.length === 0) {
+      items.push({ url: ogImg, kind: 'image', ext: 'jpg', title });
+    } else if (ogImg && !isSingleReel && !items.some((i) => i.kind === 'image')) {
+      items.push({ url: ogImg, kind: 'image', ext: 'jpg', title });
+    }
   }
 
   let warning = '';
@@ -220,12 +231,25 @@ async function extractFacebook(url) {
   const items = [];
 
   // 1. Direct HD / SD MP4 video URLs embedded in Facebook HTML payload
-  // Note: Facebook Reel pages embed 5+ recommended next Reels in the same HTML payload.
-  // Pick ONLY the primary video for this URL (match target reel/video ID first, else first match).
+  // IMPORTANT: Facebook /posts/ and /share/p/ HTML includes other Reels & posts from the same page!
+  // Only extract video if this URL is actually a video/reel URL OR has explicit og:video meta.
+  const combinedFbUrl = `${url} ${targetUrl} ${finalUrl}`;
   const targetVidId =
     finalUrl.match(/\/(?:reel|videos)\/(\d+)/i)?.[1] ||
+    targetUrl.match(/\/(?:reel|videos)\/(\d+)/i)?.[1] ||
     finalUrl.match(/[?&]v=(\d+)/i)?.[1] ||
+    targetUrl.match(/[?&]v=(\d+)/i)?.[1] ||
     null;
+  const targetPostId =
+    finalUrl.match(/\/posts\/(pfbid[A-Za-z0-9]+|\d+)/i)?.[1] ||
+    targetUrl.match(/\/posts\/(pfbid[A-Za-z0-9]+|\d+)/i)?.[1] ||
+    finalUrl.match(/[?&]story_fbid=([A-Za-z0-9]+)/i)?.[1] ||
+    null;
+  const ogVideos = getMetaValues(html, 'og:video');
+  const isVideoUrl =
+    Boolean(targetVidId) ||
+    /(?:\/watch|\/videos\/|\/reel\/|\/share\/[rv]\/|fb\.watch)/i.test(combinedFbUrl) ||
+    ogVideos.length > 0;
 
   const vidPatterns = [
     /"browser_native_hd_url"\s*:\s*"(https:[^"]+)"/g,
@@ -239,50 +263,28 @@ async function extractFacebook(url) {
     /"sd_src"\s*:\s*"(https:[^"]+)"/g,
   ];
 
-  // Try scoping around the target video/reel ID first so we never grab a recommended feed Reel
-  let scopedHtml = html;
-  if (targetVidId) {
-    const idPos = html.indexOf(`"${targetVidId}"`);
-    if (idPos !== -1) {
-      const slice = html.slice(Math.max(0, idPos - 2500), Math.min(html.length, idPos + 15000));
-      if (vidPatterns.some((p) => { p.lastIndex = 0; return p.test(slice); })) {
-        scopedHtml = slice;
-      }
-    }
-  }
-
   let pickedPrimaryVideo = false;
-  for (const sourceHtml of scopedHtml !== html ? [scopedHtml, html] : [html]) {
-    for (const pat of vidPatterns) {
-      pat.lastIndex = 0;
-      const m = pat.exec(sourceHtml);
-      if (m && m[1]) {
-        const u = unescapeStr(m[1]);
-        if (u.startsWith('http')) {
-          items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
-          pickedPrimaryVideo = true;
+  if (isVideoUrl) {
+    // Scope strictly around the target video/reel ID first so we never grab a recommended feed Reel
+    let scopedHtml = '';
+    if (targetVidId) {
+      let idPos = 0;
+      const needle = `"${targetVidId}"`;
+      while ((idPos = html.indexOf(needle, idPos)) !== -1) {
+        const slice = html.slice(Math.max(0, idPos - 2500), Math.min(html.length, idPos + 15000));
+        if (vidPatterns.some((p) => { p.lastIndex = 0; return p.test(slice); })) {
+          scopedHtml = slice;
           break;
         }
+        idPos += needle.length;
       }
     }
-    if (pickedPrimaryVideo) break;
-  }
-  if (!pickedPrimaryVideo) {
-    for (const v of getMetaValues(html, 'og:video')) {
-      items.push({ url: v, kind: 'video', ext: 'mp4', thumb: ogImg, title });
-      pickedPrimaryVideo = true;
-      break;
-    }
-  }
-  // Fallback: Official Facebook video embed plugin (bypasses datacenter /login redirects!)
-  if (!pickedPrimaryVideo && /(?:watch|videos|reel|fb\.watch)/i.test(targetUrl)) {
-    try {
-      const emb = await fetchHtml(
-        `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(targetUrl)}&show_text=0`
-      );
+
+    const searchSources = scopedHtml ? [scopedHtml] : [html];
+    for (const sourceHtml of searchSources) {
       for (const pat of vidPatterns) {
         pat.lastIndex = 0;
-        const m = pat.exec(emb.html);
+        const m = pat.exec(sourceHtml);
         if (m && m[1]) {
           const u = unescapeStr(m[1]);
           if (u.startsWith('http')) {
@@ -292,24 +294,81 @@ async function extractFacebook(url) {
           }
         }
       }
-    } catch {}
+      if (pickedPrimaryVideo) break;
+    }
+    if (!pickedPrimaryVideo && ogVideos.length > 0) {
+      items.push({ url: ogVideos[0], kind: 'video', ext: 'mp4', thumb: ogImg, title });
+      pickedPrimaryVideo = true;
+    }
+    // Fallback: Official Facebook video embed plugin (bypasses datacenter /login redirects!)
+    if (!pickedPrimaryVideo && /(?:watch|videos|reel|fb\.watch)/i.test(combinedFbUrl)) {
+      try {
+        const emb = await fetchHtml(
+          `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(targetUrl)}&show_text=0`
+        );
+        for (const pat of vidPatterns) {
+          pat.lastIndex = 0;
+          const m = pat.exec(emb.html);
+          if (m && m[1]) {
+            const u = unescapeStr(m[1]);
+            if (u.startsWith('http')) {
+              items.push({ url: u, kind: 'video', ext: 'mp4', thumb: ogImg, title });
+              pickedPrimaryVideo = true;
+              break;
+            }
+          }
+        }
+      } catch {}
+    }
   }
 
-  // 2. High-res Post Images (og:image + multi-photo all_subattachments)
-  const addFbImg = (u) => {
-    if (!u || !u.startsWith('http')) return;
-    const low = u.toLowerCase();
-    if (low.includes('/t39.1997-6/') || low.includes('static.xx.fbcdn.net') || low.includes('emoji.php')) return;
-    if (/[?&]stp=[^&]*(?:s50x50|p50x50|p100x100|p160x160|s160x160|p200x200)/i.test(low)) return;
-    items.push({ url: u, kind: 'image', ext: 'jpg', title });
-  };
+  // 2. High-res Post Images (skip duplicate cover image if a video/reel was already extracted)
+  if (!pickedPrimaryVideo) {
+    const addFbImg = (u) => {
+      if (!u || !u.startsWith('http')) return;
+      const low = u.toLowerCase();
+      if (low.includes('/t39.1997-6/') || low.includes('static.xx.fbcdn.net') || low.includes('emoji.php')) return;
+      if (/[?&]stp=[^&]*(?:s50x50|p50x50|p100x100|p160x160|s160x160|p200x200)/i.test(low)) return;
+      items.push({ url: u, kind: 'image', ext: 'jpg', title });
+    };
 
-  for (const u of [...getMetaValues(html, 'og:image'), ...getMetaValues(html, 'twitter:image')]) {
-    addFbImg(u);
-  }
-  for (const sub of html.matchAll(/"all_subattachments"\s*:\s*\{.{0,12000}?"nodes"\s*:\s*\[(.{0,25000}?)\]/g)) {
-    for (const m of sub[1].matchAll(/"(?:photo_image|viewer_image|image)"\s*:\s*\{[^{}]*?"uri"\s*:\s*"(https:\\\/\\\/scontent[^"]+)"/g)) {
-      addFbImg(unescapeStr(m[1]));
+    for (const u of [...getMetaValues(html, 'og:image'), ...getMetaValues(html, 'twitter:image')]) {
+      addFbImg(u);
+    }
+
+    // Only read multi-photo all_subattachments that actually belong to THIS post
+    // (never grab another post's album from the page feed, and never stop at <meta og:url> in <head>!)
+    const ogFileName = ogImg ? ogImg.split('?')[0].split('/').pop() || '' : '';
+    const ogAssetCore = ogFileName.match(/(\d{6,}_\d{6,})/)?.[1] || '';
+    const allSubMatches = [
+      ...html.matchAll(/"all_subattachments"\s*:\s*\{.{0,12000}?"nodes"\s*:\s*\[(.{0,60000}?)\]/g),
+    ];
+
+    let matchedSubNodes = '';
+    for (const sub of allSubMatches) {
+      const nodesStr = sub[1] || '';
+      const unescapedNodes = nodesStr.replace(/\\\//g, '/');
+      const matchesOgPhoto =
+        (ogFileName && unescapedNodes.includes(ogFileName)) ||
+        (ogAssetCore && unescapedNodes.includes(ogAssetCore));
+      const beforeChunk =
+        targetPostId && typeof sub.index === 'number'
+          ? html.slice(Math.max(0, sub.index - 25000), sub.index)
+          : '';
+      const matchesPostId = Boolean(targetPostId && beforeChunk.includes(targetPostId));
+
+      if (matchesOgPhoto || matchesPostId) {
+        matchedSubNodes = nodesStr;
+        break;
+      }
+    }
+
+    if (matchedSubNodes) {
+      for (const m of matchedSubNodes.matchAll(
+        /"(?:photo_image|viewer_image|image)"\s*:\s*\{[^{}]*?"uri"\s*:\s*"(https:\\\/\\\/scontent[^"]+)"/g
+      )) {
+        addFbImg(unescapeStr(m[1]));
+      }
     }
   }
 
@@ -322,90 +381,37 @@ async function extractFacebook(url) {
   return { platform: 'facebook', title, finalUrl, items: dedupeItems(items), ...(warning ? { warning } : {}) };
 }
 
-async function extractTikTok(url) {
-  let d = null;
-  // 1. Primary: TikWM POST API (with 1 retry on 1 req/s shared IP rate-limit)
-  for (let attempt = 0; attempt < 2; attempt++) {
+async function resolveTikTokUrl(url) {
+  if (!/(?:vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com\/t\/)/i.test(url)) return url;
+  let current = url;
+  for (let i = 0; i < 3; i++) {
     try {
-      const res = await fetchWithTimeout('https://www.tikwm.com/api/', {
-        method: 'POST',
-        headers: {
-          'User-Agent': UA,
-          Accept: 'application/json',
-          'Content-Type': 'application/x-www-form-urlencoded',
-          Referer: 'https://www.tikwm.com/',
+      const r = await fetchWithTimeout(
+        current,
+        {
+          redirect: 'manual',
+          headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' },
         },
-        body: new URLSearchParams({ url, hd: '1' }).toString(),
-      });
-      const data = await res.json().catch(() => null);
-      if (data?.data) {
-        d = data.data;
-        break;
-      }
-      if (data?.code === -1 && attempt === 0) {
-        await new Promise((r) => setTimeout(r, 1150));
+        8000
+      );
+      const loc = r.headers.get('location');
+      if (loc && loc.startsWith('http')) {
+        current = loc;
+        if (!/(?:vt\.tiktok\.com|vm\.tiktok\.com|tiktok\.com\/t\/)/i.test(current)) break;
         continue;
       }
-    } catch {}
-    break;
-  }
-
-  // 2. Fallback: TikWM GET API
-  if (!d) {
-    try {
-      const res = await fetchWithTimeout(`https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&hd=1`, {
-        headers: { 'User-Agent': UA, Accept: 'application/json' },
-      });
-      const data = await res.json().catch(() => null);
-      if (data?.data) d = data.data;
-    } catch {}
-  }
-
-  if (!d) {
-    // 3. Fallback: tnktok.com (vxTikTok/fxTikTok style Discord embed resolver — works reliably on Cloudflare Workers!)
-    try {
-      const parsed = new URL(url);
-      const tnkUrl = `https://www.tnktok.com${parsed.pathname}${parsed.search}`;
-      const r = await fetchWithTimeout(tnkUrl, {
-        redirect: 'follow',
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)' },
-      });
-      if (r.ok) {
-        const h = await r.text();
-        const ogV = getMetaValues(h, 'og:video')[0] || '';
-        const ogI = getMetaValues(h, 'og:image')[0] || '';
-        const ogT = getMetaValues(h, 'og:title')[0] || 'TikTok_Video';
-        if (ogV && ogV.startsWith('http')) {
-          const tItems = [{ url: ogV, kind: 'video', ext: 'mp4', thumb: ogI, title: ogT }];
-          if (ogI) tItems.push({ url: ogI, kind: 'image', ext: 'jpg', title: ogT });
-          return { platform: 'tiktok', title: ogT, finalUrl: url, items: dedupeItems(tItems) };
-        }
+      if (r.url && r.url !== current && r.url.startsWith('http')) {
+        current = r.url;
       }
-    } catch {}
-    // 4. Fallback oEmbed so user at least gets metadata + clear reason
-    try {
-      const oe = await fetchWithTimeout(`https://www.tiktok.com/oembed?url=${encodeURIComponent(url)}`, {
-        headers: { 'User-Agent': UA },
-      }).then((r) => (r.ok ? r.json() : null));
-      if (oe?.thumbnail_url) {
-        return {
-          platform: 'tiktok',
-          title: oe.title || 'TikTok',
-          finalUrl: url,
-          items: [{ url: oe.thumbnail_url, kind: 'image', ext: 'jpg', title: oe.title || 'TikTok' }],
-          warning: 'TikTok API ปลายทางติดจำกัดอัตราชั่วคราว — ลองกดสแกนใหม่อีกครั้งใน 2 วินาที หรือส่งให้ Local Engine (yt-dlp)',
-        };
-      }
-    } catch {}
-    return {
-      platform: 'tiktok',
-      title: 'TikTok',
-      finalUrl: url,
-      items: [],
-      warning: 'ไม่สามารถดึงวิดีโอ TikTok ได้ในขณะนี้ (ปลายทางติดจำกัดอัตราชั่วคราว) ลองกดสแกนใหม่ใน 2 วินาทีครับ',
-    };
+      break;
+    } catch {
+      break;
+    }
   }
+  return current;
+}
 
+function mapTikWmData(d, finalUrl) {
   const title = d.title || d.author?.nickname || 'TikTok_Video';
   const items = [];
   const bestVid = d.hdplay || d.play;
@@ -416,7 +422,162 @@ async function extractTikTok(url) {
     }
   }
   if (d.music) items.push({ url: d.music, kind: 'audio', ext: 'mp3', title: `${title}_audio` });
-  return { platform: 'tiktok', title, finalUrl: url, items: dedupeItems(items) };
+  return { platform: 'tiktok', title, finalUrl, items: dedupeItems(items) };
+}
+
+async function extractTikTok(url) {
+  const canonicalUrl = await resolveTikTokUrl(url);
+  let rateLimited = false;
+  let ageRestricted = false;
+  let lastError = '';
+  let hitTikWm = false;
+
+  // 1. Primary: TikWM POST API (with 1250ms backoff retry on 1 req/s shared IP rate-limit)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      hitTikWm = true;
+      const res = await fetchWithTimeout('https://www.tikwm.com/api/', {
+        method: 'POST',
+        headers: {
+          'User-Agent': UA,
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Referer: 'https://www.tikwm.com/',
+        },
+        body: new URLSearchParams({ url: canonicalUrl, hd: '1' }).toString(),
+      });
+      if (res.status === 429) {
+        rateLimited = true;
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 1250));
+          continue;
+        }
+        break;
+      }
+      const data = await res.json().catch(() => null);
+      if (data?.data && (data.data.hdplay || data.data.play || (Array.isArray(data.data.images) && data.data.images.length > 0))) {
+        return mapTikWmData(data.data, canonicalUrl);
+      }
+      if (data?.code === -1 || /limit|frequency|busy|too many/i.test(data?.msg || '')) {
+        rateLimited = true;
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 1250));
+          continue;
+        }
+      } else if (data?.msg) {
+        lastError = data.msg;
+      }
+    } catch (e) {
+      lastError = String(e?.message || e);
+    }
+    break;
+  }
+
+  // 2. Fallback: TikWM GET API (wait 1250ms if we just hit TikWM so we don't trip 1 req/s limit)
+  if (hitTikWm) {
+    await new Promise((r) => setTimeout(r, 1250));
+  }
+  try {
+    const res = await fetchWithTimeout(`https://www.tikwm.com/api/?url=${encodeURIComponent(canonicalUrl)}&hd=1`, {
+      headers: { 'User-Agent': UA, Accept: 'application/json' },
+    });
+    if (res.status === 429) rateLimited = true;
+    const data = await res.json().catch(() => null);
+    if (data?.data && (data.data.hdplay || data.data.play || (Array.isArray(data.data.images) && data.data.images.length > 0))) {
+      return mapTikWmData(data.data, canonicalUrl);
+    }
+    if (data?.code === -1 || /limit|frequency|busy|too many/i.test(data?.msg || '')) {
+      rateLimited = true;
+    } else if (data?.msg) {
+      lastError = data.msg;
+    }
+  } catch (e) {
+    lastError = String(e?.message || e);
+  }
+
+  // 3. Fallback: tnktok.com (fxTikTok Discord embed resolver — works on CF Workers for normal videos)
+  try {
+    const parsed = new URL(canonicalUrl);
+    const tnkUrl = `https://www.tnktok.com${parsed.pathname}${parsed.search}`;
+    const r = await fetchWithTimeout(tnkUrl, {
+      redirect: 'follow',
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)' },
+    });
+    if (r.ok) {
+      const h = await r.text();
+      if (/Sensitive Content|age-restricted/i.test(h)) {
+        ageRestricted = true;
+      } else {
+        const ogV = getMetaValues(h, 'og:video')[0] || '';
+        const ogI = getMetaValues(h, 'og:image')[0] || '';
+        const ogT = getMetaValues(h, 'og:title')[0] || 'TikTok_Video';
+        if (ogV && ogV.startsWith('http')) {
+          const tItems = [{ url: ogV, kind: 'video', ext: 'mp4', thumb: ogI, title: ogT }];
+          return { platform: 'tiktok', title: ogT, finalUrl: canonicalUrl, items: dedupeItems(tItems) };
+        }
+      }
+    }
+  } catch (e) {
+    lastError = String(e?.message || e);
+  }
+
+  // 4. Fallback: tiktxk.com (Discord embed resolver)
+  try {
+    const parsed = new URL(canonicalUrl);
+    const txkUrl = `https://www.tiktxk.com${parsed.pathname}${parsed.search}`;
+    const r = await fetchWithTimeout(txkUrl, {
+      redirect: 'follow',
+      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)' },
+    });
+    if (r.ok) {
+      const h = await r.text();
+      const ogV = getMetaValues(h, 'og:video')[0] || '';
+      const ogI = getMetaValues(h, 'og:image')[0] || '';
+      const ogT = getMetaValues(h, 'og:title')[0] || 'TikTok_Video';
+      if (ogV && ogV.startsWith('http')) {
+        const tItems = [{ url: ogV, kind: 'video', ext: 'mp4', thumb: ogI, title: ogT }];
+        return { platform: 'tiktok', title: ogT, finalUrl: canonicalUrl, items: dedupeItems(tItems) };
+      }
+    }
+  } catch (e) {
+    lastError = String(e?.message || e);
+  }
+
+  // Build accurate warning message based on what actually happened
+  let warning;
+  if (ageRestricted) {
+    warning =
+      'คลิป TikTok นี้ติดจำกัดอายุ/เนื้อหาอ่อนไหว (Age-restricted) บนระบบ Cloud — ระบบจะลองดึงผ่านเบราว์เซอร์ของคุณแทน หรือส่งให้ Local Engine (yt-dlp)';
+  } else if (rateLimited) {
+    warning =
+      'TikTok API ปลายทางติดจำกัดอัตราชั่วคราวบน Cloud IP — ระบบจะลองดึงผ่านเบราว์เซอร์ของคุณแทน หรือกดสแกนใหม่ใน 2 วินาทีครับ';
+  } else {
+    warning = `ไม่สามารถดึงวิดีโอ TikTok ได้จาก Cloud API${lastError ? ` (${lastError.slice(0, 80)})` : ''} — ลองส่งให้ Local Engine (yt-dlp) แทนได้ครับ`;
+  }
+
+  // 5. Fallback oEmbed so user at least gets metadata + thumbnail + accurate reason
+  try {
+    const oe = await fetchWithTimeout(`https://www.tiktok.com/oembed?url=${encodeURIComponent(canonicalUrl)}`, {
+      headers: { 'User-Agent': UA },
+    }).then((r) => (r.ok ? r.json() : null));
+    if (oe?.thumbnail_url) {
+      return {
+        platform: 'tiktok',
+        title: oe.title || 'TikTok',
+        finalUrl: canonicalUrl,
+        items: [{ url: oe.thumbnail_url, kind: 'image', ext: 'jpg', title: oe.title || 'TikTok' }],
+        warning,
+      };
+    }
+  } catch {}
+
+  return {
+    platform: 'tiktok',
+    title: 'TikTok',
+    finalUrl: canonicalUrl,
+    items: [],
+    warning,
+  };
 }
 
 async function extractTwitter(url) {
