@@ -636,7 +636,6 @@ const YT_CLIENTS = [
     clientName: 'ANDROID_VR',
     clientVersion: '1.60.19',
     ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
-    extra: { deviceMake: 'Oculus', deviceModel: 'Quest 3', osName: 'Android', osVersion: '12L' },
   },
   {
     clientName: 'IOS',
@@ -997,33 +996,37 @@ export default {
         };
 
         const fetchProxyTarget = async (u) => {
-          let fetchUrl = u;
-          let usedQueryRange = false;
-          if (/(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname) && !/[?&]range=/i.test(u)) {
-            const rm = range ? range.match(/bytes=(\d+)-(\d+)/i) : null;
-            if (rm) {
-              fetchUrl = `${u}&range=${rm[1]}-${rm[2]}`;
-              usedQueryRange = true;
-            } else if (!range) {
-              // Byte ranges are 0-indexed inclusive: 0..(clen - 1)
-              const clenMatch = u.match(/[?&]clen=(\d+)/i);
-              const clenNum = clenMatch ? Number(clenMatch[1]) : 0;
-              const endByte = clenNum > 0 ? String(clenNum - 1) : '999999999';
-              fetchUrl = `${u}&range=0-${endByte}`;
-              usedQueryRange = true;
+          const isGv = /(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname);
+          const hasQueryRange = /[?&]range=/i.test(u);
+          const rm = range ? range.match(/bytes=(\d+)-(\d+)/i) : null;
+
+          const doFetch = async (targetUrl, omitRangeHeader) => {
+            const hdrCtrl = new AbortController();
+            const hdrTimer = setTimeout(() => hdrCtrl.abort(), 25000);
+            try {
+              return await fetch(targetUrl, {
+                redirect: 'follow',
+                headers: buildProxyHeaders(u, omitRangeHeader),
+                signal: hdrCtrl.signal,
+              });
+            } finally {
+              clearTimeout(hdrTimer);
             }
+          };
+
+          // Match original 634c59d behavior: try plain GET first without forcing &range=
+          if (isGv && !hasQueryRange && rm) {
+            return await doFetch(`${u}&range=${rm[1]}-${rm[2]}`, true);
           }
-          const hdrCtrl = new AbortController();
-          const hdrTimer = setTimeout(() => hdrCtrl.abort(), 25000);
-          try {
-            return await fetch(fetchUrl, {
-              redirect: 'follow',
-              headers: buildProxyHeaders(u, usedQueryRange),
-              signal: hdrCtrl.signal,
-            });
-          } finally {
-            clearTimeout(hdrTimer);
+          const first = await doFetch(u, false);
+          if (isGv && !hasQueryRange && !range && first.status === 403 && /[?&]c=IOS(?:&|$)/i.test(u)) {
+            await first.body?.cancel?.().catch(() => {});
+            const clenMatch = u.match(/[?&]clen=(\d+)/i);
+            const clenNum = clenMatch ? Number(clenMatch[1]) : 0;
+            const endByte = clenNum > 0 ? String(clenNum - 1) : '999999999';
+            return await doFetch(`${u}&range=0-${endByte}`, true);
           }
+          return first;
         };
 
         // Only time out waiting for response headers; clear before streaming body so large files complete
