@@ -934,7 +934,7 @@ export default {
         const isGoogleVideo = host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
         const range = request.headers.get('Range');
 
-        const buildProxyHeaders = (u) => {
+        const buildProxyHeaders = (u, omitRange = false) => {
           const isGv = /(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname);
           let h;
           if (isGv) {
@@ -952,22 +952,26 @@ export default {
               Accept: '*/*',
             };
           }
-          if (range) h.Range = range;
+          if (range && !omitRange) h.Range = range;
           return h;
         };
 
         const fetchProxyTarget = async (u) => {
           let fetchUrl = u;
+          let usedQueryRange = false;
           if (range && /(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname) && !/[?&]range=/i.test(u)) {
             const rm = range.match(/bytes=(\d+)-(\d+)/i);
-            if (rm) fetchUrl = `${u}&range=${rm[1]}-${rm[2]}`;
+            if (rm) {
+              fetchUrl = `${u}&range=${rm[1]}-${rm[2]}`;
+              usedQueryRange = true;
+            }
           }
           const hdrCtrl = new AbortController();
           const hdrTimer = setTimeout(() => hdrCtrl.abort(), 25000);
           try {
             return await fetch(fetchUrl, {
               redirect: 'follow',
-              headers: buildProxyHeaders(u),
+              headers: buildProxyHeaders(u, usedQueryRange),
               signal: hdrCtrl.signal,
             });
           } finally {
