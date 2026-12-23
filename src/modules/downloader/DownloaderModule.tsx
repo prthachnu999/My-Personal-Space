@@ -723,7 +723,8 @@ export const DownloaderModule: React.FC = () => {
         }
       }
       if (dedupe) {
-        const key = item.isBase64 ? item.url.slice(0, 120) : item.url.split('?')[0];
+        const baseKey = item.isBase64 ? item.url.slice(0, 120) : item.url.split('?')[0];
+        const key = `${item.kind}:${item.ext}:${baseKey}`;
         if (seen.has(key)) return false;
         seen.add(key);
       }
@@ -1669,19 +1670,31 @@ export const DownloaderModule: React.FC = () => {
                       const playable = visibleItems.filter(
                         (v): v is MediaItem & { kind: 'image' | 'video' | 'audio' } => v.kind !== 'file'
                       );
+                      const extractYt = (raw?: string) => {
+                        if (!raw) return null;
+                        const m =
+                          raw.match(/[?&]v=([A-Za-z0-9_-]{11})/) ||
+                          raw.match(/youtu\.be\/([A-Za-z0-9_-]{11})/) ||
+                          raw.match(/youtube\.com\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{11})/i);
+                        return m ? { id: m[1], isShorts: /youtube\.com\/shorts\//i.test(raw) } : null;
+                      };
                       const slides = playable.map((v) => {
                         const ov = mergeLayers && v.kind === 'image' ? overlayInfo.overlayByBase.get(v.url) : undefined;
                         const r = v.referer || scanUrl || manualBase;
+                        const yt = v.kind === 'video' ? extractYt(r) : null;
                         return {
                           url: v.kind === 'image' ? (v.isBase64 ? v.url : buildCloudProxyUrl(v.url, false, '', r)) : v.url,
                           overlayUrl: ov ? buildCloudProxyUrl(ov, false, '', r) : undefined,
                           fallbackUrl:
                             v.kind === 'video' && !v.isBase64 ? buildCloudProxyUrl(v.url, false, '', r) : undefined,
+                          youtubeId: yt?.id,
+                          isYouTubeShorts: yt?.isShorts,
                           title: v.title || v.url,
                           kind: v.kind,
                         };
                       });
                       const startIdx = Math.max(0, playable.findIndex((v) => v.id === item.id));
+                      const activeYt = item.kind === 'video' ? extractYt(imgRef) : null;
                       const active = slides[startIdx] || {
                         url: item.kind === 'image' ? proxiedSrc : item.url,
                         overlayUrl: proxiedOverlay,
@@ -1689,6 +1702,8 @@ export const DownloaderModule: React.FC = () => {
                           item.kind === 'video' && !item.isBase64
                             ? buildCloudProxyUrl(item.url, false, '', imgRef)
                             : undefined,
+                        youtubeId: activeYt?.id,
+                        isYouTubeShorts: activeYt?.isShorts,
                         title: item.title || item.url,
                         kind: item.kind,
                       };

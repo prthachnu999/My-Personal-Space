@@ -45,6 +45,8 @@ export interface LightboxSlide {
   url: string;
   overlayUrl?: string;
   fallbackUrl?: string;
+  youtubeId?: string;
+  isYouTubeShorts?: boolean;
   title?: string;
   kind: PreviewKind;
   file?: File;

@@ -459,19 +459,44 @@ export const LightboxModal: React.FC = () => {
         )}
         {current.kind === 'video' &&
           (videoError ? (
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="max-w-md rounded-xl border border-red-500/30 bg-zinc-900/90 p-5 text-center space-y-2"
-            >
-              <AlertCircle size={28} className="text-red-400 mx-auto" />
-              <div className="text-sm font-semibold text-white">
-                เบราว์เซอร์ไม่รองรับการเล่นตัวอย่างวิดีโอนี้
+            current.youtubeId ? (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className={
+                  current.isYouTubeShorts
+                    ? 'h-[76vh] max-h-[760px] aspect-[9/16] max-w-[90vw] rounded-xl overflow-hidden border border-white/15 shadow-2xl bg-black'
+                    : 'w-[90vw] max-w-4xl aspect-video rounded-xl overflow-hidden border border-white/15 shadow-2xl bg-black'
+                }
+              >
+                <iframe
+                  src={`https://www.youtube.com/embed/${current.youtubeId}?autoplay=1`}
+                  title={current.title || 'YouTube preview'}
+                  className="w-full h-full border-0"
+                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                  allowFullScreen
+                />
               </div>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                ไฟล์ต้นฉบับอาจใช้โคเดกที่เบราว์เซอร์ไม่รองรับโดยตรง (เช่น H.265/HEVC หรือ MKV)
-                แต่สามารถกด <span className="text-teal-400 font-medium">เริ่มบีบอัดทั้งหมด</span> เพื่อให้ระบบแปลงเป็น MP4 (H.264) ได้
-              </p>
-            </div>
+            ) : (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-md rounded-xl border border-red-500/30 bg-zinc-900/90 p-5 text-center space-y-2"
+              >
+                <AlertCircle size={28} className="text-red-400 mx-auto" />
+                <div className="text-sm font-semibold text-white">
+                  เบราว์เซอร์ไม่รองรับการเล่นตัวอย่างวิดีโอนี้
+                </div>
+                {current.url.startsWith('blob:') ? (
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    ไฟล์ต้นฉบับอาจใช้โคเดกที่เบราว์เซอร์ไม่รองรับโดยตรง (เช่น H.265/HEVC หรือ MKV)
+                    แต่สามารถกด <span className="text-teal-400 font-medium">เริ่มบีบอัดทั้งหมด</span> เพื่อให้ระบบแปลงเป็น MP4 (H.264) ได้
+                  </p>
+                ) : (
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    เบราว์เซอร์นี้ไม่รองรับโคเดกวิดีโอหรือปลายทางจำกัดการสตรีมตัวอย่างโดยตรง แต่ยังสามารถกดปุ่ม <span className="text-cyan-400 font-medium">โหลด</span> เพื่อดาวน์โหลดไฟล์ได้ครับ
+                  </p>
+                )}
+              </div>
+            )
           ) : /\.m3u8(\?|$)/i.test(current.url) ? (
             <HlsLightboxVideo
               key={current.url}
@@ -481,7 +506,7 @@ export const LightboxModal: React.FC = () => {
             />
           ) : (
             <video
-              key={current.url}
+              key={`${current.url}:${useVideoFallback ? 'fallback' : 'primary'}`}
               src={useVideoFallback && current.fallbackUrl ? current.fallbackUrl : current.url}
               controls
               autoPlay
