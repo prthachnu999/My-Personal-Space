@@ -976,6 +976,7 @@ export default {
           return jsonResp({ ok: false, error: 'Active HTML/JS content is blocked on /proxy' }, 415);
         }
         headers.set('Content-Type', ctype);
+        headers.set('Cross-Origin-Resource-Policy', 'cross-origin');
         headers.set('X-Content-Type-Options', 'nosniff');
         headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
         const clen = upstream.headers.get('Content-Length');
