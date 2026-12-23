@@ -439,34 +439,40 @@ export const DownloaderModule: React.FC = () => {
         setScanning(true);
         let cloudWarning = '';
         let cloudItems: MediaItem[] = [];
+        const isYouTubeUrl = /(?:youtube\.com|youtu\.be)/i.test(autoUrl);
+        const maxAttempts = isYouTubeUrl ? 3 : 1;
         try {
-          try {
-            const res = await fetch(`${CLOUD_API_URL}/extract`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ url: autoUrl }),
-              signal: createTimeoutSignal(20000),
-            });
-            if (res.ok) {
-              const data = await res.json();
-              if (data?.warning) cloudWarning = data.warning;
-              if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
-                cloudItems = data.items.map(
-                  (it: { url: string; kind: 'image' | 'video' | 'audio' | 'file'; ext?: string; thumb?: string; title?: string }) => ({
-                    id: uid('dl'),
-                    url: it.url,
-                    kind: it.kind || 'video',
-                    ext: it.ext || 'mp4',
-                    thumb: it.thumb || passedThumb || undefined,
-                    title: passedTitle || it.title || data.title,
-                    referer: data.finalUrl || autoUrl,
-                    selected: true,
-                  })
-                );
+          for (let attempt = 0; attempt < maxAttempts; attempt++) {
+            if (attempt > 0) await new Promise((r) => setTimeout(r, 650));
+            try {
+              const res = await fetch(`${CLOUD_API_URL}/extract`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ url: autoUrl }),
+                signal: createTimeoutSignal(20000),
+              });
+              if (res.ok) {
+                const data = await res.json();
+                cloudWarning = data?.warning || '';
+                if (data?.ok && Array.isArray(data.items) && data.items.length > 0) {
+                  cloudItems = data.items.map(
+                    (it: { url: string; kind: 'image' | 'video' | 'audio' | 'file'; ext?: string; thumb?: string; title?: string }) => ({
+                      id: uid('dl'),
+                      url: it.url,
+                      kind: it.kind || 'video',
+                      ext: it.ext || 'mp4',
+                      thumb: it.thumb || passedThumb || undefined,
+                      title: passedTitle || it.title || data.title,
+                      referer: data.finalUrl || autoUrl,
+                      selected: true,
+                    })
+                  );
+                }
               }
+            } catch {
+              // fall through to retry / client-side / companion fallbacks
             }
-          } catch {
-            // fall through to client-side / companion fallbacks
+            if (!isYouTubeUrl || cloudItems.some((i) => i.kind === 'video' || i.kind === 'audio')) break;
           }
 
           const tiktokNeedsFallback =
