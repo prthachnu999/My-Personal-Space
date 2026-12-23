@@ -1036,7 +1036,11 @@ export const DownloaderModule: React.FC = () => {
             let errMsg = `ดาวน์โหลดไม่สำเร็จ (HTTP ${res?.status ?? 0})`;
             try {
               const j = await res?.json();
-              if (j?.error) errMsg = `ดาวน์โหลดไม่สำเร็จ: ${j.error}`;
+              if (j?.error) {
+                errMsg = j?.debug
+                  ? `ดาวน์โหลดไม่สำเร็จ: ${j.error} [${j.debug}]`
+                  : `ดาวน์โหลดไม่สำเร็จ: ${j.error}`;
+              }
             } catch {}
             throw new Error(errMsg);
           }

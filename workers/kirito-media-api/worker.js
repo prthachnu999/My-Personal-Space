@@ -1005,9 +1005,10 @@ export default {
               fetchUrl = `${u}&range=${rm[1]}-${rm[2]}`;
               usedQueryRange = true;
             } else if (!range) {
-              // YouTube c=IOS adaptive streams 403 on plain GET without &range=0-<end>
+              // Byte ranges are 0-indexed inclusive: 0..(clen - 1)
               const clenMatch = u.match(/[?&]clen=(\d+)/i);
-              const endByte = clenMatch ? clenMatch[1] : '999999999';
+              const clenNum = clenMatch ? Number(clenMatch[1]) : 0;
+              const endByte = clenNum > 0 ? String(clenNum - 1) : '999999999';
               fetchUrl = `${u}&range=0-${endByte}`;
               usedQueryRange = true;
             }
