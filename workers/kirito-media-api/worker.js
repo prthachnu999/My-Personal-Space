@@ -932,19 +932,29 @@ export default {
           return jsonResp({ ok: false, error: 'Blocked proxy target host' }, 403);
         }
         const isGoogleVideo = host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
-        const reqHeaders = isGoogleVideo
-          ? {
-              'User-Agent':
-                'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+        const range = request.headers.get('Range');
+
+        const buildProxyHeaders = (u) => {
+          const isGv = /(?:^|\.)googlevideo\.com$/i.test(new URL(u).hostname);
+          let h;
+          if (isGv) {
+            const isIosStream = /[?&]c=IOS(?:&|$)/i.test(u);
+            h = {
+              'User-Agent': isIosStream
+                ? 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)'
+                : 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
               Accept: '*/*',
-            }
-          : {
+            };
+          } else {
+            h = {
               'User-Agent': UA,
               Referer: customReferer || `${parsed.origin}/`,
               Accept: '*/*',
             };
-        const range = request.headers.get('Range');
-        if (range) reqHeaders.Range = range;
+          }
+          if (range) h.Range = range;
+          return h;
+        };
 
         const fetchProxyTarget = async (u) => {
           const hdrCtrl = new AbortController();
@@ -952,7 +962,7 @@ export default {
           try {
             return await fetch(u, {
               redirect: 'follow',
-              headers: reqHeaders,
+              headers: buildProxyHeaders(u),
               signal: hdrCtrl.signal,
             });
           } finally {
