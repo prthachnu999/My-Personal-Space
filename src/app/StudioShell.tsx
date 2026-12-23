@@ -696,9 +696,9 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         </div>
       )}
 
-      {/* Global Task Queue Dock (Bottom Right) */}
+      {/* Global Task Queue Dock (Bottom Right on Desktop, Above Bottom Nav on Mobile) */}
       {tasks.length > 0 && (
-        <div className="fixed bottom-16 md:bottom-4 right-4 z-50 w-80 space-y-2">
+        <div className="fixed bottom-[5.75rem] md:bottom-4 left-3 right-3 sm:left-auto sm:right-4 sm:w-80 z-50 space-y-2">
           {tasks.map((task) => {
             const elapsedSeconds = task.startedAt ? (Date.now() - task.startedAt) / 1000 : 0;
             const remainingSeconds = task.progress > 0 && task.progress < 99
@@ -771,8 +771,8 @@ export const StudioShell: React.FC<{ children: React.ReactNode }> = ({ children 
         </div>
       )}
 
-      {/* Toasts (Bottom Center, non-blocking) */}
-      <div className="fixed bottom-20 md:bottom-4 left-1/2 -translate-x-1/2 z-[110] flex flex-col items-center gap-2 pointer-events-none max-w-[92vw]">
+      {/* Toasts (Top Center on Mobile to avoid overlapping Task Dock & Bottom Nav, Bottom Center on Desktop) */}
+      <div className="fixed top-16 md:top-auto md:bottom-4 left-1/2 -translate-x-1/2 z-[110] flex flex-col items-center gap-2 pointer-events-none max-w-[92vw]">
         {toasts.map((t) => (
           <div
             key={t.id}

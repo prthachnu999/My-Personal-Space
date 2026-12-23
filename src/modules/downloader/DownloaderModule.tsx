@@ -1014,6 +1014,14 @@ export const DownloaderModule: React.FC = () => {
 
       // Stream download in-page via Cloud Proxy with live progress (no blank new tab left behind)
       if (!item.isBase64 && (item.kind === 'video' || item.kind === 'audio' || item.kind === 'file')) {
+        const isYouTubeStream =
+          /(?:^|\.)googlevideo\.com$/i.test((() => { try { return new URL(item.url).hostname; } catch { return ''; } })()) ||
+          /(?:youtube\.com|youtu\.be)/i.test(ref || '');
+        // When Local Engine (yt-dlp) is ONLINE on desktop, route YouTube downloads to it automatically for 1080p + audio without Cloud 403
+        if (isYouTubeStream && compOnline && /(?:youtube\.com|youtu\.be)/i.test(ref || item.url)) {
+          await sendToCompanion([/(?:youtube\.com|youtu\.be)/i.test(ref) ? ref : item.url]);
+          return;
+        }
         const proxyUrl = buildCloudProxyUrl(item.url, true, baseName, ref);
         const ctrl = new AbortController();
         const onOuterAbort = () => ctrl.abort();
@@ -1024,9 +1032,6 @@ export const DownloaderModule: React.FC = () => {
         activeAbortRef.current = ctrl;
         const taskId = startTask(`กำลังโหลด ${baseName}`, 'downloader', undefined, () => ctrl.abort());
         try {
-          const isYouTubeStream =
-            /(?:^|\.)googlevideo\.com$/i.test((() => { try { return new URL(item.url).hostname; } catch { return ''; } })()) ||
-            /(?:youtube\.com|youtu\.be)/i.test(ref || '');
           const maxRetries = isYouTubeStream ? 1 : 3;
           let res: Response | null = null;
           for (let retry = 0; retry < maxRetries; retry++) {
