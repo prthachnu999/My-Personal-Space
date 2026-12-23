@@ -107,10 +107,10 @@ async function fetchHtml(url, extraHeaders = {}) {
     ctype.includes('application/zip')
   ) {
     await res.body?.cancel?.().catch(() => {});
-    return { finalUrl: res.url || url, status: res.status, html: '' };
+    return { finalUrl: res.url || url, status: res.status, html: '', contentType: ctype };
   }
   const text = await res.text();
-  return { finalUrl: res.url || url, status: res.status, html: text };
+  return { finalUrl: res.url || url, status: res.status, html: text, contentType: ctype };
 }
 
 function dedupeItems(items) {
@@ -736,7 +736,28 @@ const AD_BLACKLIST_RE =
 const FILE_EXTS = ['pdf', 'zip', 'rar', '7z', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'apk', 'txt', 'csv'];
 
 async function extractGeneral(url) {
-  const { html, finalUrl } = await fetchHtml(url);
+  const { html, finalUrl, contentType = '' } = await fetchHtml(url);
+  if (!html && contentType) {
+    const parsed = new URL(finalUrl);
+    const stem = parsed.pathname.split('/').filter(Boolean).pop() || parsed.hostname;
+    const ct = contentType.split(';')[0].trim().toLowerCase();
+    if (ct.startsWith('image/')) {
+      const ext = ct.replace('image/', '').replace('jpeg', 'jpg').replace('svg+xml', 'svg') || 'jpg';
+      return { platform: 'direct', title: stem, finalUrl, items: [{ url: finalUrl, kind: 'image', ext, title: stem }] };
+    }
+    if (ct.startsWith('video/')) {
+      const ext = ct.replace('video/', '').replace('quicktime', 'mov') || 'mp4';
+      return { platform: 'direct', title: stem, finalUrl, items: [{ url: finalUrl, kind: 'video', ext, title: stem }] };
+    }
+    if (ct.startsWith('audio/')) {
+      const ext = ct.replace('audio/', '').replace('mpeg', 'mp3').replace('mp4', 'm4a') || 'mp3';
+      return { platform: 'direct', title: stem, finalUrl, items: [{ url: finalUrl, kind: 'audio', ext, title: stem }] };
+    }
+    if (ct === 'application/pdf' || ct === 'application/zip') {
+      const ext = ct === 'application/pdf' ? 'pdf' : 'zip';
+      return { platform: 'direct', title: stem, finalUrl, items: [{ url: finalUrl, kind: 'file', ext, title: stem }] };
+    }
+  }
   const titleMatch = html.match(/<title[^>]*>([^<]+)<\/title>/i);
   const title = titleMatch ? unescapeStr(titleMatch[1]) : new URL(finalUrl).hostname;
   const items = [];
