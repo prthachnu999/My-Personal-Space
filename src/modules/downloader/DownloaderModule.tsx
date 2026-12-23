@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Terminal,
   Play,
+  Music,
   CheckSquare,
   Square,
   Loader2,
@@ -1686,7 +1687,9 @@ export const DownloaderModule: React.FC = () => {
                           url: v.kind === 'image' ? (v.isBase64 ? v.url : buildCloudProxyUrl(v.url, false, '', r)) : v.url,
                           overlayUrl: ov ? buildCloudProxyUrl(ov, false, '', r) : undefined,
                           fallbackUrl:
-                            v.kind === 'video' && !v.isBase64 ? buildCloudProxyUrl(v.url, false, '', r) : undefined,
+                            (v.kind === 'video' || v.kind === 'audio') && !v.isBase64
+                              ? buildCloudProxyUrl(v.url, false, '', r)
+                              : undefined,
                           youtubeId: yt?.id,
                           isYouTubeShorts: yt?.isShorts,
                           title: v.title || v.url,
@@ -1699,7 +1702,7 @@ export const DownloaderModule: React.FC = () => {
                         url: item.kind === 'image' ? proxiedSrc : item.url,
                         overlayUrl: proxiedOverlay,
                         fallbackUrl:
-                          item.kind === 'video' && !item.isBase64
+                          (item.kind === 'video' || item.kind === 'audio') && !item.isBase64
                             ? buildCloudProxyUrl(item.url, false, '', imgRef)
                             : undefined,
                         youtubeId: activeYt?.id,
@@ -1756,10 +1759,19 @@ export const DownloaderModule: React.FC = () => {
                         loading="lazy"
                         className="w-full h-full object-cover"
                       />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-black/20 flex items-center justify-center">
-                        <div className="w-10 h-10 rounded-full bg-black/65 border border-white/25 flex items-center justify-center text-red-400 shadow-lg backdrop-blur-xs">
-                          <Play size={18} />
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20 flex flex-col items-center justify-center gap-1">
+                        <div
+                          className={`w-10 h-10 rounded-full bg-black/65 border border-white/25 flex items-center justify-center shadow-lg backdrop-blur-xs ${
+                            item.kind === 'audio' ? 'text-amber-400' : 'text-red-400'
+                          }`}
+                        >
+                          {item.kind === 'audio' ? <Music size={18} /> : <Play size={18} />}
                         </div>
+                        {item.kind === 'audio' && (
+                          <span className="px-1.5 py-0.5 rounded bg-black/70 text-[10px] font-medium text-amber-300 border border-amber-400/30">
+                            เสียงเท่านั้น
+                          </span>
+                        )}
                       </div>
                     </div>
                   ) : item.kind === 'video' && ['mp4', 'webm', 'mov', 'm4v'].includes(item.ext) ? (

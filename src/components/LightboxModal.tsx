@@ -91,6 +91,7 @@ export const LightboxModal: React.FC = () => {
   const [videoError, setVideoError] = useState(false);
   const [useVideoFallback, setUseVideoFallback] = useState(false);
   const [audioError, setAudioError] = useState(false);
+  const [useAudioFallback, setUseAudioFallback] = useState(false);
   const [textContent, setTextContent] = useState<string | null>(null);
   const [textLoading, setTextLoading] = useState(false);
   const [textCopied, setTextCopied] = useState(false);
@@ -111,6 +112,7 @@ export const LightboxModal: React.FC = () => {
     setVideoError(false);
     setUseVideoFallback(false);
     setAudioError(false);
+    setUseAudioFallback(false);
   }, [lightbox]);
 
   const list = lightbox?.items && lightbox.items.length > 0 ? lightbox.items : null;
@@ -126,6 +128,7 @@ export const LightboxModal: React.FC = () => {
     setVideoError(false);
     setUseVideoFallback(false);
     setAudioError(false);
+    setUseAudioFallback(false);
   };
 
   useEffect(() => {
@@ -531,9 +534,15 @@ export const LightboxModal: React.FC = () => {
               <div className="text-sm font-semibold text-white">
                 เบราว์เซอร์ไม่รองรับการเล่นไฟล์เสียงนี้โดยตรง
               </div>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                สามารถกด <span className="text-teal-400 font-medium">เริ่มแปลงไฟล์</span> เพื่อแปลงเป็น MP3/WAV/M4A ได้ครับ
-              </p>
+              {current.url.startsWith('blob:') ? (
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  สามารถกด <span className="text-teal-400 font-medium">เริ่มแปลงไฟล์</span> เพื่อแปลงเป็น MP3/WAV/M4A ได้ครับ
+                </p>
+              ) : (
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  เบราว์เซอร์นี้ไม่รองรับโคเดกเสียงหรือปลายทางจำกัดการสตรีมตัวอย่างโดยตรง แต่ยังสามารถกดปุ่ม <span className="text-cyan-400 font-medium">โหลด</span> เพื่อดาวน์โหลดไฟล์ได้ครับ
+                </p>
+              )}
             </div>
           ) : (
             <div
@@ -542,11 +551,17 @@ export const LightboxModal: React.FC = () => {
             >
               <div className="text-sm font-medium text-white truncate">{current.title || 'Audio'}</div>
               <audio
-                key={current.url}
-                src={current.url}
+                key={`${current.url}:${useAudioFallback ? 'fallback' : 'primary'}`}
+                src={useAudioFallback && current.fallbackUrl ? current.fallbackUrl : current.url}
                 controls
                 autoPlay
-                onError={() => setAudioError(true)}
+                onError={() => {
+                  if (!useAudioFallback && current.fallbackUrl) {
+                    setUseAudioFallback(true);
+                  } else {
+                    setAudioError(true);
+                  }
+                }}
                 className="w-full"
               />
             </div>

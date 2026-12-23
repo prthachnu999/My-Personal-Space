@@ -690,7 +690,7 @@ async function extractYouTube(url) {
       // Best M4A audio track
       const audios = afmts.filter((f) => f.url && /audio\/mp4/i.test(f.mimeType || '')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0));
       if (audios[0]?.url) {
-        items.push({ url: audios[0].url, kind: 'audio', ext: 'm4a', thumb, title: `${title}_audio` });
+        items.push({ url: audios[0].url, kind: 'audio', ext: 'm4a', thumb, title: `${title} (เสียง M4A)` });
       }
       if (items.some((i) => i.kind === 'video')) break;
       if (data?.playabilityStatus?.status === 'LOGIN_REQUIRED') {
@@ -910,27 +910,61 @@ export default {
         ) {
           return jsonResp({ ok: false, error: 'Blocked proxy target host' }, 403);
         }
-        const reqHeaders = {
-          'User-Agent': UA,
-          Referer: customReferer || `${parsed.origin}/`,
-          Accept: '*/*',
-        };
+        const isGoogleVideo = host === 'googlevideo.com' || host.endsWith('.googlevideo.com');
+        const reqHeaders = isGoogleVideo
+          ? {
+              'User-Agent':
+                'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+              Accept: '*/*',
+            }
+          : {
+              'User-Agent': UA,
+              Referer: customReferer || `${parsed.origin}/`,
+              Accept: '*/*',
+            };
         const range = request.headers.get('Range');
         if (range) reqHeaders.Range = range;
 
+        const fetchProxyTarget = async (u) => {
+          const hdrCtrl = new AbortController();
+          const hdrTimer = setTimeout(() => hdrCtrl.abort(), 25000);
+          try {
+            return await fetch(u, {
+              redirect: 'follow',
+              headers: reqHeaders,
+              signal: hdrCtrl.signal,
+            });
+          } finally {
+            clearTimeout(hdrTimer);
+          }
+        };
+
         // Only time out waiting for response headers; clear before streaming body so large files complete
-        const hdrCtrl = new AbortController();
-        const hdrTimer = setTimeout(() => hdrCtrl.abort(), 25000);
-        let upstream;
-        try {
-          upstream = await fetch(target, {
-            redirect: 'follow',
-            headers: reqHeaders,
-            signal: hdrCtrl.signal,
-          });
-        } finally {
-          clearTimeout(hdrTimer);
+        let upstream = await fetchProxyTarget(target);
+
+        // If YouTube googlevideo.com returns 403/410 (e.g. Worker egress IP rotated or URL expired),
+        // re-extract on this exact same Worker instance/IP and retry seamlessly.
+        if (
+          isGoogleVideo &&
+          (upstream.status === 403 || upstream.status === 410) &&
+          /(?:youtube\.com|youtu\.be)/i.test(customReferer)
+        ) {
+          await upstream.body?.cancel?.().catch(() => {});
+          try {
+            const refreshed = await extractYouTube(customReferer);
+            const wantsAudio =
+              /mime=audio/i.test(target) ||
+              /\.(m4a|mp3|opus|webm)$/i.test(filename) ||
+              /เสียง|audio/i.test(filename);
+            const pick =
+              refreshed?.items?.find((i) => i.kind === (wantsAudio ? 'audio' : 'video')) ||
+              refreshed?.items?.find((i) => i.kind === 'video' || i.kind === 'audio');
+            if (pick?.url) {
+              upstream = await fetchProxyTarget(pick.url);
+            }
+          } catch {}
         }
+
         if (!upstream.ok && upstream.status !== 206) {
           return jsonResp({ ok: false, error: `Upstream HTTP ${upstream.status}` }, upstream.status);
         }
