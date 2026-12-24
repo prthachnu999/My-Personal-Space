@@ -383,6 +383,8 @@ export const DownloaderModule: React.FC = () => {
   const [apiWarning, setApiWarning] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const cloudDownloadInFlightRef = useRef(false);
+  const dispatchActionsRef = useRef(false);
   const [cloudMediaInfo, setCloudMediaInfo] = useState<CloudMediaInfo | null>(null);
   const [selectedCloudFormatIdx, setSelectedCloudFormatIdx] = useState<number>(0);
   const [cloudDownloading, setCloudDownloading] = useState(false);
@@ -463,11 +465,13 @@ export const DownloaderModule: React.FC = () => {
     quality = '1080',
     fallbackTitle = 'media'
   ): Promise<boolean> => {
+    if (cloudDownloadInFlightRef.current) return false;
     const baseUrl = getRailwayMediaApiUrl();
     if (!baseUrl) {
       notify('ยังไม่ได้ตั้งค่า Railway Cloud API URL (VITE_RAILWAY_MEDIA_API_URL)', 'warning');
       return false;
     }
+    cloudDownloadInFlightRef.current = true;
     const ctrl = new AbortController();
     activeAbortRef.current = ctrl;
     setCloudDownloading(true);
@@ -534,6 +538,7 @@ export const DownloaderModule: React.FC = () => {
       notify(msg, aborted ? 'warning' : 'error');
       return false;
     } finally {
+      cloudDownloadInFlightRef.current = false;
       setCloudDownloading(false);
       if (activeAbortRef.current === ctrl) activeAbortRef.current = null;
     }
@@ -544,6 +549,8 @@ export const DownloaderModule: React.FC = () => {
     mode: 'mp4' | 'mp3' | 'mp4_subs' = 'mp4',
     quality = 'best'
   ) => {
+    if (dispatchActionsRef.current) return;
+    dispatchActionsRef.current = true;
     setDispatchingActions(true);
     try {
       const baseUrl = getRailwayMediaApiUrl();
@@ -554,14 +561,14 @@ export const DownloaderModule: React.FC = () => {
           body: JSON.stringify({ url: targetUrl, mode, quality, folder: 'gdrive:Media_Downloads' }),
           signal: createTimeoutSignal(15000),
         });
-        if (res.ok) {
-          const data = await res.json();
-          if (data?.status === 'ok') {
+        const data = await res.json().catch(() => null);
+        if (res.ok && data) {
+          if (data.status === 'ok') {
             notify('ส่งงานเข้า GitHub Actions สำเร็จ! ไฟล์จะถูกเซฟลง Google Drive (Media_Downloads) อัตโนมัติ', 'success');
             if (data.actions_url) window.open(data.actions_url, '_blank', 'noopener,noreferrer');
             return;
           }
-          if (data?.actions_url) {
+          if (data.actions_url) {
             try {
               await navigator.clipboard?.writeText(targetUrl);
             } catch {
@@ -572,9 +579,20 @@ export const DownloaderModule: React.FC = () => {
             return;
           }
         }
+        const detail = data?.detail || data?.message || '';
+        notify(
+          detail
+            ? `ส่งงานเข้า GitHub Actions ไม่สำเร็จ: ${detail}`
+            : `ส่งงานเข้า GitHub Actions ไม่สำเร็จ (HTTP ${res.status})`,
+          'warning'
+        );
+        return;
       }
       notify('ไม่สามารถเชื่อมต่อ GitHub Actions fallback ได้ กรุณาตรวจสอบ Railway Cloud API', 'warning');
+    } catch {
+      notify('เชื่อมต่อ GitHub Actions fallback ไม่สำเร็จ กรุณาลองใหม่อีกครั้ง', 'warning');
     } finally {
+      dispatchActionsRef.current = false;
       setDispatchingActions(false);
     }
   };
@@ -1646,19 +1664,31 @@ export const DownloaderModule: React.FC = () => {
               <Radar size={14} /> {scanning ? 'กำลังดึงข้อมูล...' : 'สแกนหาไฟล์สื่อ'}
             </button>
             {scanUrl.trim() && (
-              <button
-                onClick={() =>
-                  getRailwayMediaApiUrl()
-                    ? void downloadViaRailwayCloud(scanUrl.trim(), 'mp4', '1080', 'Cloud_Video')
-                    : void sendToCompanion(scanUrl.trim())
-                }
-                disabled={cloudDownloading}
-                className="studio-btn text-xs shrink-0 !border-emerald-500/40 !text-emerald-300"
-                title="ดาวน์โหลดวิดีโอ 1080p ลงเครื่องทันทีผ่าน Railway Cloud"
-              >
-                {cloudDownloading ? <Loader2 size={14} className="animate-spin" /> : <CloudDownload size={14} />}
-                โหลดด่วน (Cloud)
-              </button>
+              cloudDownloading && activeAbortRef.current ? (
+                <button
+                  onClick={() => activeAbortRef.current?.abort()}
+                  className="studio-btn text-xs shrink-0 !border-red-500/50 !bg-red-500/20 !text-red-300 hover:!bg-red-500/35"
+                  title="ยกเลิกการดาวน์โหลดบน Railway Cloud"
+                >
+                  ✕ ยกเลิกโหลด
+                </button>
+              ) : (
+                <button
+                  onClick={() =>
+                    getRailwayMediaApiUrl()
+                      ? void downloadViaRailwayCloud(scanUrl.trim(), 'mp4', '1080', 'Cloud_Video')
+                      : compOnline
+                        ? void sendToCompanion(scanUrl.trim())
+                        : notify('ยังไม่ได้ตั้งค่า Railway Cloud API และไม่ได้เปิด Local Engine', 'warning')
+                  }
+                  disabled={cloudDownloading}
+                  className="studio-btn text-xs shrink-0 !border-emerald-500/40 !text-emerald-300 disabled:opacity-40"
+                  title="ดาวน์โหลดวิดีโอ 1080p ลงเครื่องทันทีผ่าน Railway Cloud"
+                >
+                  {cloudDownloading ? <Loader2 size={14} className="animate-spin" /> : <CloudDownload size={14} />}
+                  {cloudDownloading ? 'กำลังโหลด...' : 'โหลดด่วน (Cloud)'}
+                </button>
+              )
             )}
           </div>
         )}
@@ -1947,18 +1977,20 @@ export const DownloaderModule: React.FC = () => {
               >
                 <FileText size={13} /> TXT
               </button>
-              <button
-                onClick={() =>
-                  sendToCompanion(
-                    selectedItems.filter((i) => !i.isBase64).map((i) => i.url)
-                  )
-                }
-                disabled={!selectedItems.some((i) => !i.isBase64)}
-                className="studio-btn !py-1.5 text-xs !border-emerald-500/40 !text-emerald-300"
-                title="ส่งทุกลิงก์ที่เลือกให้ Local Engine (DoH + 8-Thread + yt-dlp) โหลดลงเครื่องตรงๆ ไม่ติด CORS"
-              >
-                <Terminal size={13} /> ส่ง Local Engine
-              </button>
+              {compOnline && (
+                <button
+                  onClick={() =>
+                    sendToCompanion(
+                      selectedItems.filter((i) => !i.isBase64).map((i) => i.url)
+                    )
+                  }
+                  disabled={!selectedItems.some((i) => !i.isBase64)}
+                  className="studio-btn !py-1.5 text-xs !border-emerald-500/40 !text-emerald-300"
+                  title="ส่งทุกลิงก์ที่เลือกให้ Local Engine (DoH + 8-Thread + yt-dlp) โหลดลงเครื่องตรงๆ ไม่ติด CORS"
+                >
+                  <Terminal size={13} /> ส่ง Local Engine
+                </button>
+              )}
               <button
                 onClick={downloadAllIndividually}
                 disabled={!selectedItems.length}
@@ -2085,7 +2117,7 @@ export const DownloaderModule: React.FC = () => {
                       cloudMediaInfo.title
                     );
                   }}
-                  className="studio-btn studio-btn-primary text-xs"
+                  className="studio-btn studio-btn-primary text-xs disabled:opacity-40"
                 >
                   {cloudDownloading ? (
                     <Loader2 size={14} className="animate-spin" />
@@ -2094,6 +2126,16 @@ export const DownloaderModule: React.FC = () => {
                   )}
                   {cloudDownloading ? 'กำลังดาวน์โหลดลงเครื่อง...' : 'ดาวน์โหลดลงเครื่องทันที'}
                 </button>
+
+                {cloudDownloading && activeAbortRef.current && (
+                  <button
+                    onClick={() => activeAbortRef.current?.abort()}
+                    className="studio-btn text-xs !border-red-500/50 !bg-red-500/20 !text-red-300 hover:!bg-red-500/35"
+                    title="ยกเลิกการดาวน์โหลดบน Railway Cloud"
+                  >
+                    ✕ ยกเลิก
+                  </button>
+                )}
 
                 <button
                   disabled={dispatchingActions}
@@ -2365,8 +2407,8 @@ export const DownloaderModule: React.FC = () => {
                   ) : (
                     <button
                       onClick={() => downloadSingleItem(item, idx)}
-                      disabled={downloadingId === item.id}
-                      className="studio-btn studio-btn-primary !py-1 !px-2 text-[10px] flex-1"
+                      disabled={downloadingId === item.id || cloudDownloading}
+                      className="studio-btn studio-btn-primary !py-1 !px-2 text-[10px] flex-1 disabled:opacity-40"
                       title="ดาวน์โหลดไฟล์นี้ทันที"
                     >
                       {downloadingId === item.id ? (
@@ -2374,7 +2416,7 @@ export const DownloaderModule: React.FC = () => {
                       ) : (
                         <Download size={11} />
                       )}
-                      โหลด
+                      {downloadingId === item.id ? 'กำลังโหลด...' : 'โหลด'}
                     </button>
                   )}
 
@@ -2396,7 +2438,7 @@ export const DownloaderModule: React.FC = () => {
                     <Copy size={11} />
                   </button>
 
-                  {item.kind === 'video' ? (
+                  {item.kind === 'video' && compOnline ? (
                     <button
                       onClick={() => sendToCompanion(item.url)}
                       className="studio-btn !py-1 !px-2 text-[10px] !text-red-300"
