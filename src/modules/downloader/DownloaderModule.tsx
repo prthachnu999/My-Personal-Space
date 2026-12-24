@@ -31,6 +31,48 @@ import { SlidingTabs } from '../../components/SlidingTabs';
 
 const CLOUD_API_URL = 'https://kirito-media-api.kirito-studio.workers.dev';
 
+const RAILWAY_URL_STORAGE_KEY = 'mps_railway_media_api_url';
+
+function getRailwayMediaApiUrl(): string {
+  const envUrl = ((import.meta.env.VITE_RAILWAY_MEDIA_API_URL as string | undefined) || '').trim();
+  if (envUrl) return envUrl.replace(/\/+$/, '');
+  try {
+    const stored = (window.localStorage.getItem(RAILWAY_URL_STORAGE_KEY) || '').trim();
+    if (stored) return stored.replace(/\/+$/, '');
+  } catch {
+    // ignore storage error
+  }
+  return '';
+}
+
+function isCloudMediaPlatformUrl(url: string): boolean {
+  return /(?:youtube\.com|youtu\.be|tiktok\.com|facebook\.com|fb\.com|fb\.watch|instagram\.com|instagr\.am|x\.com|twitter\.com|reddit\.com|redd\.it|soundcloud\.com|vimeo\.com|twitch\.tv|bilibili\.com|b23\.tv|dailymotion\.com|dai\.ly)/i.test(
+    url
+  );
+}
+
+interface CloudMediaFormat {
+  quality: string;
+  mode: 'mp4' | 'mp3';
+  label: string;
+  height?: number | null;
+  ext: string;
+  filesize_mb?: number | null;
+}
+
+interface CloudMediaInfo {
+  url: string;
+  title: string;
+  thumbnail?: string;
+  duration?: number | null;
+  duration_string?: string;
+  uploader?: string;
+  platform: string;
+  is_audio_only?: boolean;
+  recommend_actions?: boolean;
+  formats: CloudMediaFormat[];
+}
+
 interface MediaItem {
   id: string;
   url: string;
@@ -341,6 +383,11 @@ export const DownloaderModule: React.FC = () => {
   const [apiWarning, setApiWarning] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
+  const [cloudMediaInfo, setCloudMediaInfo] = useState<CloudMediaInfo | null>(null);
+  const [selectedCloudFormatIdx, setSelectedCloudFormatIdx] = useState<number>(0);
+  const [cloudDownloading, setCloudDownloading] = useState(false);
+  const [dispatchingActions, setDispatchingActions] = useState(false);
+  const [railwayOnline, setRailwayOnline] = useState<boolean>(false);
   const [standaloneReady, setStandaloneReady] = useState(false);
   const [standaloneFullCode, setStandaloneFullCode] = useState<string | null>(null);
   const [compactReady, setCompactReady] = useState(false);
@@ -355,6 +402,182 @@ export const DownloaderModule: React.FC = () => {
     total: number;
     logs: string[];
   } | null>(null);
+
+  const checkRailwayHealth = async () => {
+    const baseUrl = getRailwayMediaApiUrl();
+    if (!baseUrl) {
+      setRailwayOnline(false);
+      return false;
+    }
+    try {
+      const r = await fetch(`${baseUrl}/health`, { signal: createTimeoutSignal(5000) });
+      const ok = r.ok;
+      setRailwayOnline(ok);
+      return ok;
+    } catch {
+      setRailwayOnline(false);
+      return false;
+    }
+  };
+
+  const fetchRailwayInfo = async (targetUrl: string): Promise<CloudMediaInfo | null> => {
+    const baseUrl = getRailwayMediaApiUrl();
+    if (!baseUrl) return null;
+    try {
+      const res = await fetch(`${baseUrl}/info`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: targetUrl }),
+        signal: createTimeoutSignal(35000),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data?.status !== 'ok' || !data?.title) return null;
+      setRailwayOnline(true);
+      return {
+        url: targetUrl,
+        title: data.title,
+        thumbnail: data.thumbnail || undefined,
+        duration: data.duration ?? null,
+        duration_string: data.duration_string || '',
+        uploader: data.uploader || '',
+        platform: data.platform || 'web',
+        is_audio_only: Boolean(data.is_audio_only),
+        recommend_actions: Boolean(data.recommend_actions),
+        formats: Array.isArray(data.formats) && data.formats.length > 0
+          ? data.formats
+          : [
+              { quality: '1080', mode: 'mp4', label: 'Full HD (1080p)', height: 1080, ext: 'mp4' },
+              { quality: '720', mode: 'mp4', label: 'HD (720p)', height: 720, ext: 'mp4' },
+              { quality: 'best', mode: 'mp3', label: 'เสียงเท่านั้น (MP3)', ext: 'mp3' },
+            ],
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const downloadViaRailwayCloud = async (
+    targetUrl: string,
+    mode: 'mp4' | 'mp3' | 'mp4_subs' = 'mp4',
+    quality = '1080',
+    fallbackTitle = 'media'
+  ): Promise<boolean> => {
+    const baseUrl = getRailwayMediaApiUrl();
+    if (!baseUrl) {
+      notify('ยังไม่ได้ตั้งค่า Railway Cloud API URL (VITE_RAILWAY_MEDIA_API_URL)', 'warning');
+      return false;
+    }
+    const ctrl = new AbortController();
+    activeAbortRef.current = ctrl;
+    setCloudDownloading(true);
+    const label = mode === 'mp3' ? 'MP3' : `${quality === 'best' ? 'Best' : `${quality}p`} MP4`;
+    const taskId = startTask(`Cloud Download (${label}): ${fallbackTitle.slice(0, 36)}`, 'downloader', 'กำลังประมวลผลบน Railway Cloud...', () => ctrl.abort());
+    try {
+      const res = await fetch(`${baseUrl}/download`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: targetUrl, mode, quality, target: 'device' }),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(errText || `Railway Cloud Error (HTTP ${res.status})`);
+      }
+      const totalBytes = Number(res.headers.get('X-File-Size') || res.headers.get('Content-Length') || 0);
+      const headerName = res.headers.get('X-Filename');
+      const safeExt = mode === 'mp3' ? 'mp3' : 'mp4';
+      const fileName = headerName
+        ? decodeURIComponent(headerName)
+        : `${fallbackTitle.slice(0, 56).replace(/[\\/:*?"<>|]/g, '_')}.${safeExt}`;
+      const contentType = res.headers.get('Content-Type') || (mode === 'mp3' ? 'audio/mpeg' : 'video/mp4');
+
+      let blob: Blob;
+      if (res.body && typeof res.body.getReader === 'function') {
+        const reader = res.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let loaded = 0;
+        let lastUpdate = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            chunks.push(value);
+            loaded += value.byteLength;
+            const now = Date.now();
+            if (now - lastUpdate > 150) {
+              lastUpdate = now;
+              const mb = (loaded / (1024 * 1024)).toFixed(1);
+              if (totalBytes > 0) {
+                const pct = Math.min(99, Math.round((loaded / totalBytes) * 100));
+                const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+                updateTask(taskId, { progress: pct, detail: `${mb} / ${totalMb} MB` });
+              } else {
+                updateTask(taskId, { progress: 60, detail: `${mb} MB` });
+              }
+            }
+          }
+        }
+        blob = new Blob(chunks as BlobPart[], { type: contentType });
+      } else {
+        blob = await res.blob();
+      }
+      const mb = (blob.size / (1024 * 1024)).toFixed(1);
+      saveAs(blob, fileName);
+      finishTask(taskId, 'done', `${mb} MB`);
+      notify(`ดาวน์โหลดเสร็จสิ้น (${mb} MB) → ${fileName}`, 'success');
+      return true;
+    } catch (err) {
+      const aborted = ctrl.signal.aborted;
+      const msg = aborted ? 'ยกเลิกการดาวน์โหลดแล้ว' : (err as Error)?.message || 'ดาวน์โหลดผ่าน Cloud ไม่สำเร็จ';
+      finishTask(taskId, 'error', msg);
+      notify(msg, aborted ? 'warning' : 'error');
+      return false;
+    } finally {
+      setCloudDownloading(false);
+      if (activeAbortRef.current === ctrl) activeAbortRef.current = null;
+    }
+  };
+
+  const triggerGithubActionsFallback = async (
+    targetUrl: string,
+    mode: 'mp4' | 'mp3' | 'mp4_subs' = 'mp4',
+    quality = 'best'
+  ) => {
+    setDispatchingActions(true);
+    try {
+      const baseUrl = getRailwayMediaApiUrl();
+      if (baseUrl) {
+        const res = await fetch(`${baseUrl}/actions/dispatch`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: targetUrl, mode, quality, folder: 'gdrive:Media_Downloads' }),
+          signal: createTimeoutSignal(15000),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.status === 'ok') {
+            notify('ส่งงานเข้า GitHub Actions สำเร็จ! ไฟล์จะถูกเซฟลง Google Drive (Media_Downloads) อัตโนมัติ', 'success');
+            if (data.actions_url) window.open(data.actions_url, '_blank', 'noopener,noreferrer');
+            return;
+          }
+          if (data?.actions_url) {
+            try {
+              await navigator.clipboard?.writeText(targetUrl);
+            } catch {
+              // ignore clipboard failure
+            }
+            window.open(data.actions_url, '_blank', 'noopener,noreferrer');
+            notify('คัดลอกลิงก์และเปิดหน้า GitHub Actions แล้ว กด Run workflow เพื่อโหลดคลิปยาว/4K ได้เลยครับ', 'info');
+            return;
+          }
+        }
+      }
+      notify('ไม่สามารถเชื่อมต่อ GitHub Actions fallback ได้ กรุณาตรวจสอบ Railway Cloud API', 'warning');
+    } finally {
+      setDispatchingActions(false);
+    }
+  };
 
   const pollCompanion = async (silent = true) => {
     try {
@@ -377,6 +600,7 @@ export const DownloaderModule: React.FC = () => {
   };
 
   useEffect(() => {
+    void checkRailwayHealth();
     pollCompanion(true);
     const iv = window.setInterval(() => {
       if (compStatus?.running) pollCompanion(true);
@@ -785,6 +1009,8 @@ export const DownloaderModule: React.FC = () => {
     }
     setScanning(true);
     setApiWarning(null);
+    setCloudMediaInfo(null);
+    setSelectedCloudFormatIdx(0);
     setItems([]);
     try {
       // 0. Direct media URL shortcut (.m3u8, .mp4, .mp3, .jpg, etc.) — no HTML scraping needed!
@@ -825,7 +1051,28 @@ export const DownloaderModule: React.FC = () => {
         return;
       }
 
-      // 1. Primary: Pure-Web Cloud Media API (Cloudflare Worker — works on Web & Mobile without .bat!)
+      // 0.5 Primary for video/audio platforms: Railway Cloud Media Downloader (/info -> /download)
+      // Supports YouTube, TikTok, FB, IG, X, Reddit, SoundCloud, etc. with ZERO local .bat required!
+      if (isCloudMediaPlatformUrl(target) && getRailwayMediaApiUrl()) {
+        const rwInfo = await fetchRailwayInfo(target);
+        if (rwInfo) {
+          const preferredIdx = Math.max(
+            0,
+            rwInfo.formats.findIndex((f) =>
+              rwInfo.is_audio_only ? f.mode === 'mp3' : f.quality === '1080' || f.quality === 'best'
+            )
+          );
+          setCloudMediaInfo(rwInfo);
+          setSelectedCloudFormatIdx(preferredIdx);
+          notify(
+            `ดึงข้อมูลสำเร็จ (${rwInfo.formats.length} ความละเอียด) — เลือกความละเอียดแล้วกดดาวน์โหลดได้เลย!`,
+            'success'
+          );
+          return;
+        }
+      }
+
+      // 1. Fallback / Multi-photo albums: Cloudflare Worker Cloud API
       let cloudWarning = '';
       let cloudItems: MediaItem[] = [];
       try {
@@ -1017,10 +1264,17 @@ export const DownloaderModule: React.FC = () => {
         const isYouTubeStream =
           /(?:^|\.)googlevideo\.com$/i.test((() => { try { return new URL(item.url).hostname; } catch { return ''; } })()) ||
           /(?:youtube\.com|youtu\.be)/i.test(ref || '');
-        // When Local Engine (yt-dlp) is ONLINE on desktop, route YouTube downloads to it automatically for 1080p + audio without Cloud 403
-        if (isYouTubeStream && compOnline && /(?:youtube\.com|youtu\.be)/i.test(ref || item.url)) {
-          await sendToCompanion([/(?:youtube\.com|youtu\.be)/i.test(ref) ? ref : item.url]);
-          return;
+        // Route YouTube streams through Railway Cloud API first (no local .bat needed!)
+        if (isYouTubeStream && /(?:youtube\.com|youtu\.be)/i.test(ref || item.url)) {
+          const ytTarget = /(?:youtube\.com|youtu\.be)/i.test(ref) ? ref : item.url;
+          if (getRailwayMediaApiUrl()) {
+            const ok = await downloadViaRailwayCloud(ytTarget, item.kind === 'audio' ? 'mp3' : 'mp4', '1080', item.title || 'YouTube_Video');
+            if (ok) return;
+          }
+          if (compOnline) {
+            await sendToCompanion([ytTarget]);
+            return;
+          }
         }
         const proxyUrl = buildCloudProxyUrl(item.url, true, baseName, ref);
         const ctrl = new AbortController();
@@ -1291,31 +1545,45 @@ export const DownloaderModule: React.FC = () => {
             <CloudDownload size={20} className="text-red-400" />
             Kirito Downloader
             <span className="text-xs font-normal text-emerald-400">
-              Cloud Web API • ใช้บนเว็บได้เลย
+              Railway Cloud Engine • ไม่ต้องเปิดโปรแกรมเสริม
             </span>
           </h1>
           <p className="text-xs text-[var(--text-secondary)]">
-            วางลิงก์ Facebook / Instagram Reel / TikTok หรือเว็บทั่วไปแล้วกดสแกนเพื่อโหลดลงเครื่องได้ทันทีบนเว็บ (ไม่ต้องเปิดโปรแกรมเสริม)
+            วางลิงก์ YouTube / TikTok / Facebook / Instagram / X / Reddit / SoundCloud แล้วเลือกความละเอียดกดโหลดลงเครื่องได้ทันที (รองรับ GitHub Actions สำหรับคลิปยาว/4K)
           </p>
         </div>
 
-        <button
-          onClick={() => pollCompanion(false)}
-          className={`studio-btn text-xs ${
-            compOnline
-              ? '!border-emerald-500/40 !text-emerald-400 !bg-emerald-500/10'
-              : '!text-[var(--text-muted)]'
-          }`}
-          title="ตรวจสถานะเปิด_Local_Downloader.bat"
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              compOnline ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => void checkRailwayHealth()}
+            className={`studio-btn text-xs ${
+              railwayOnline
+                ? '!border-emerald-500/40 !text-emerald-400 !bg-emerald-500/10'
+                : '!text-[var(--text-muted)]'
             }`}
-          />
-          <Terminal size={13} />
-          {compOnline ? 'Local Engine: ONLINE' : 'Local Engine: OFFLINE'}
-        </button>
+            title="ตรวจสถานะ Railway Cloud Media Downloader"
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${
+                railwayOnline ? 'bg-emerald-400 animate-pulse' : 'bg-amber-500'
+              }`}
+            />
+            <CloudDownload size={13} />
+            {railwayOnline ? 'Cloud Engine: ONLINE' : 'Cloud Engine: Standby'}
+          </button>
+
+          {compOnline && (
+            <button
+              onClick={() => pollCompanion(false)}
+              className="studio-btn text-xs !border-emerald-500/40 !text-emerald-400 !bg-emerald-500/10"
+              title="Local Companion กำลังทำงานอยู่"
+            >
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+              <Terminal size={13} />
+              Local: ONLINE
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Live Companion Status Banner */}
@@ -1375,15 +1643,21 @@ export const DownloaderModule: React.FC = () => {
               disabled={scanning}
               className="studio-btn studio-btn-primary text-xs shrink-0"
             >
-              <Radar size={14} /> {scanning ? 'กำลังสแกน...' : 'สแกนหาไฟล์สื่อ'}
+              <Radar size={14} /> {scanning ? 'กำลังดึงข้อมูล...' : 'สแกนหาไฟล์สื่อ'}
             </button>
             {scanUrl.trim() && (
               <button
-                onClick={() => sendToCompanion(scanUrl.trim())}
-                className="studio-btn text-xs shrink-0"
-                title="ส่งลิงก์นี้ตรงไปให้ kirito_dl.py (yt-dlp)"
+                onClick={() =>
+                  getRailwayMediaApiUrl()
+                    ? void downloadViaRailwayCloud(scanUrl.trim(), 'mp4', '1080', 'Cloud_Video')
+                    : void sendToCompanion(scanUrl.trim())
+                }
+                disabled={cloudDownloading}
+                className="studio-btn text-xs shrink-0 !border-emerald-500/40 !text-emerald-300"
+                title="ดาวน์โหลดวิดีโอ 1080p ลงเครื่องทันทีผ่าน Railway Cloud"
               >
-                <Terminal size={14} className="text-red-400" /> ส่งให้ yt-dlp
+                {cloudDownloading ? <Loader2 size={14} className="animate-spin" /> : <CloudDownload size={14} />}
+                โหลดด่วน (Cloud)
               </button>
             )}
           </div>
@@ -1726,13 +2000,142 @@ export const DownloaderModule: React.FC = () => {
         </div>
       )}
 
+      {/* Railway Cloud Media Info & Quality Selector Card */}
+      {cloudMediaInfo && (
+        <div className="studio-panel p-4 border-l-4 border-l-emerald-400 space-y-4">
+          <div className="flex flex-col sm:flex-row gap-4">
+            {cloudMediaInfo.thumbnail && (
+              <div className="relative w-full sm:w-56 h-36 rounded-lg overflow-hidden bg-black/60 shrink-0">
+                <img
+                  src={cloudMediaInfo.thumbnail}
+                  alt={cloudMediaInfo.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                {cloudMediaInfo.duration_string && (
+                  <span className="absolute bottom-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/80 text-[11px] font-mono-code text-white">
+                    {cloudMediaInfo.duration_string}
+                  </span>
+                )}
+              </div>
+            )}
+            <div className="flex-1 min-w-0 space-y-2.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                    <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-mono-code uppercase">
+                      {cloudMediaInfo.platform}
+                    </span>
+                    {cloudMediaInfo.uploader && (
+                      <span className="text-xs text-[var(--text-muted)] truncate">
+                        {cloudMediaInfo.uploader}
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="text-sm font-semibold text-white line-clamp-2">
+                    {cloudMediaInfo.title}
+                  </h2>
+                </div>
+                <button
+                  onClick={() => setCloudMediaInfo(null)}
+                  className="text-xs text-[var(--text-muted)] hover:text-white shrink-0"
+                  title="ปิดการ์ดนี้"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Quality / Format Selector Pills */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] text-[var(--text-secondary)]">เลือกความละเอียด / รูปแบบที่ต้องการดาวน์โหลด:</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {cloudMediaInfo.formats.map((fmt, idx) => {
+                    const active = idx === selectedCloudFormatIdx;
+                    return (
+                      <button
+                        key={`${fmt.mode}-${fmt.quality}-${idx}`}
+                        onClick={() => setSelectedCloudFormatIdx(idx)}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs border transition flex items-center gap-1.5 ${
+                          active
+                            ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200 font-semibold'
+                            : 'bg-[var(--bg-input)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-white'
+                        }`}
+                      >
+                        {fmt.mode === 'mp3' ? <Music size={12} /> : <Play size={12} />}
+                        <span>{fmt.label}</span>
+                        {fmt.filesize_mb ? (
+                          <span className="text-[10px] opacity-75 font-mono-code">~{fmt.filesize_mb} MB</span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Action Buttons */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  disabled={cloudDownloading}
+                  onClick={() => {
+                    const fmt = cloudMediaInfo.formats[selectedCloudFormatIdx] || cloudMediaInfo.formats[0];
+                    void downloadViaRailwayCloud(
+                      cloudMediaInfo.url,
+                      fmt?.mode || 'mp4',
+                      fmt?.quality || '1080',
+                      cloudMediaInfo.title
+                    );
+                  }}
+                  className="studio-btn studio-btn-primary text-xs"
+                >
+                  {cloudDownloading ? (
+                    <Loader2 size={14} className="animate-spin" />
+                  ) : (
+                    <Download size={14} />
+                  )}
+                  {cloudDownloading ? 'กำลังดาวน์โหลดลงเครื่อง...' : 'ดาวน์โหลดลงเครื่องทันที'}
+                </button>
+
+                <button
+                  disabled={dispatchingActions}
+                  onClick={() => {
+                    const fmt = cloudMediaInfo.formats[selectedCloudFormatIdx] || cloudMediaInfo.formats[0];
+                    void triggerGithubActionsFallback(
+                      cloudMediaInfo.url,
+                      fmt?.mode || 'mp4',
+                      fmt?.quality || 'best'
+                    );
+                  }}
+                  className={`studio-btn text-xs ${
+                    cloudMediaInfo.recommend_actions
+                      ? '!border-amber-400/60 !bg-amber-500/15 !text-amber-200'
+                      : '!border-cyan-500/40 !text-cyan-300'
+                  }`}
+                  title="ตัวสำรองสำหรับคลิปยาว 30 นาทีขึ้นไป หรือไฟล์ 4K ขนาดใหญ่ (รันบน GitHub Actions แล้วเซฟเข้า Google Drive)"
+                >
+                  {dispatchingActions ? <Loader2 size={13} className="animate-spin" /> : <ExternalLink size={13} />}
+                  {cloudMediaInfo.recommend_actions
+                    ? 'แนะนำ: โหลดผ่าน GitHub Actions (คลิปยาว / 4K)'
+                    : 'ส่งเข้า GitHub Actions (คลิปยาว / 4K)'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Media Gallery */}
       <div className="studio-panel p-4 min-h-[340px]">
         {visibleItems.length === 0 ? (
           <div className="h-[280px] flex flex-col items-center justify-center text-[var(--text-muted)] text-center">
             <CloudDownload size={38} className="mb-3 opacity-30" />
-            <p className="text-sm font-medium text-[var(--text-secondary)]">ยังไม่มีรายการสื่อ</p>
-            <p className="text-xs mt-1">วาง URL, โค้ด HTML หรือใช้ Kirito Pull ด้านบนเพื่อเริ่มสแกน</p>
+            <p className="text-sm font-medium text-[var(--text-secondary)]">
+              {cloudMediaInfo ? 'พร้อมดาวน์โหลดจากการ์ดด้านบนแล้ว' : 'ยังไม่มีรายการสื่อ'}
+            </p>
+            <p className="text-xs mt-1">
+              {cloudMediaInfo
+                ? 'เลือกความละเอียดแล้วกดปุ่ม "ดาวน์โหลดลงเครื่องทันที" ด้านบนได้เลยครับ'
+                : 'วาง URL วิดีโอ/สื่อ, โค้ด HTML หรือใช้ Kirito Pull ด้านบนเพื่อเริ่มสแกน'}
+            </p>
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-3">
