@@ -1748,7 +1748,7 @@ export const DownloaderModule: React.FC = () => {
                   title="ดาวน์โหลดวิดีโอ 1080p ลงเครื่องทันทีผ่าน Railway Cloud"
                 >
                   {cloudDownloading ? <Loader2 size={14} className="animate-spin" /> : <CloudDownload size={14} />}
-                  {cloudDownloading ? 'กำลังโหลด...' : 'โหลดด่วน (Cloud)'}
+                  {cloudDownloading ? 'กำลังโหลด...' : 'โหลดด่วน 1080p'}
                 </button>
               )
             )}
