@@ -100,6 +100,28 @@ function isTikTokUrl(url: string): boolean {
   return /(?:^|\/\/|\.)tiktok\.com/i.test(url);
 }
 
+function isYouTubeUrl(url: string): boolean {
+  return /(?:^|\/\/|\.)(?:youtube\.com|youtu\.be)/i.test(url);
+}
+
+function isInstagramUrl(url: string): boolean {
+  return /(?:^|\/\/|\.)(?:instagram\.com|instagr\.am)/i.test(url);
+}
+
+function parseErrorDetail(raw: string, fallback: string): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return fallback;
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (typeof parsed?.detail === 'string' && parsed.detail.trim()) return parsed.detail.trim();
+    if (typeof parsed?.error === 'string' && parsed.error.trim()) return parsed.error.trim();
+    if (typeof parsed?.message === 'string' && parsed.message.trim()) return parsed.message.trim();
+  } catch {
+    // not JSON
+  }
+  return trimmed;
+}
+
 /**
  * Browser-side TikTok fallback via TikWM (supports Access-Control-Allow-Origin: * on POST & GET).
  * Runs from the user's own IP so it bypasses Cloudflare Worker shared-IP rate limits.
@@ -381,6 +403,12 @@ export const DownloaderModule: React.FC = () => {
   const [mergeLayers, setMergeLayers] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [apiWarning, setApiWarning] = useState<string | null>(null);
+  const [railwayError, setRailwayError] = useState<string | null>(null);
+  const [emergencyFallback, setEmergencyFallback] = useState<{
+    platform: 'youtube' | 'instagram';
+    url: string;
+    reason: string;
+  } | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const activeAbortRef = useRef<AbortController | null>(null);
   const cloudDownloadInFlightRef = useRef(false);
@@ -422,9 +450,32 @@ export const DownloaderModule: React.FC = () => {
     }
   };
 
-  const fetchRailwayInfo = async (targetUrl: string): Promise<CloudMediaInfo | null> => {
+  const openEmergencyFallback = async (platform: 'youtube' | 'instagram', targetUrl: string) => {
+    const destUrl = platform === 'youtube' ? 'https://en.savefrom.net/' : 'https://saveclip.app/';
+    const label = platform === 'youtube' ? 'SaveFrom' : 'SaveClip';
+    let copied = false;
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(targetUrl);
+        copied = true;
+      } catch {
+        copied = false;
+      }
+    }
+    window.open(destUrl, '_blank', 'noopener,noreferrer');
+    notify(
+      copied
+        ? `คัดลอกลิงก์แล้วและเปิด ${label} ในแท็บใหม่ — กดวาง (Paste) เพื่อดาวน์โหลดได้เลยครับ`
+        : `เปิด ${label} ในแท็บใหม่แล้ว — คัดลอกลิงก์ไปวางเพื่อดาวน์โหลดได้เลยครับ`,
+      'info'
+    );
+  };
+
+  const fetchRailwayInfo = async (
+    targetUrl: string
+  ): Promise<{ info: CloudMediaInfo | null; error: string | null }> => {
     const baseUrl = getRailwayMediaApiUrl();
-    if (!baseUrl) return null;
+    if (!baseUrl) return { info: null, error: null };
     try {
       const res = await fetch(`${baseUrl}/info`, {
         method: 'POST',
@@ -432,30 +483,45 @@ export const DownloaderModule: React.FC = () => {
         body: JSON.stringify({ url: targetUrl }),
         signal: createTimeoutSignal(35000),
       });
-      if (!res.ok) return null;
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        return {
+          info: null,
+          error: parseErrorDetail(errText, `Railway Cloud Error (HTTP ${res.status})`),
+        };
+      }
       const data = await res.json();
-      if (data?.status !== 'ok' || !data?.title) return null;
+      if (data?.status !== 'ok' || !data?.title) {
+        return { info: null, error: 'Railway Cloud ไม่พบข้อมูลสื่อจากลิงก์นี้' };
+      }
       setRailwayOnline(true);
       return {
-        url: targetUrl,
-        title: data.title,
-        thumbnail: data.thumbnail || undefined,
-        duration: data.duration ?? null,
-        duration_string: data.duration_string || '',
-        uploader: data.uploader || '',
-        platform: data.platform || 'web',
-        is_audio_only: Boolean(data.is_audio_only),
-        recommend_actions: Boolean(data.recommend_actions),
-        formats: Array.isArray(data.formats) && data.formats.length > 0
-          ? data.formats
-          : [
-              { quality: '1080', mode: 'mp4', label: 'Full HD (1080p)', height: 1080, ext: 'mp4' },
-              { quality: '720', mode: 'mp4', label: 'HD (720p)', height: 720, ext: 'mp4' },
-              { quality: 'best', mode: 'mp3', label: 'เสียงเท่านั้น (MP3)', ext: 'mp3' },
-            ],
+        info: {
+          url: targetUrl,
+          title: data.title,
+          thumbnail: data.thumbnail || undefined,
+          duration: data.duration ?? null,
+          duration_string: data.duration_string || '',
+          uploader: data.uploader || '',
+          platform: data.platform || 'web',
+          is_audio_only: Boolean(data.is_audio_only),
+          recommend_actions: Boolean(data.recommend_actions),
+          formats:
+            Array.isArray(data.formats) && data.formats.length > 0
+              ? data.formats
+              : [
+                  { quality: '1080', mode: 'mp4', label: 'Full HD (1080p)', height: 1080, ext: 'mp4' },
+                  { quality: '720', mode: 'mp4', label: 'HD (720p)', height: 720, ext: 'mp4' },
+                  { quality: 'best', mode: 'mp3', label: 'เสียงเท่านั้น (MP3)', ext: 'mp3' },
+                ],
+        },
+        error: null,
       };
-    } catch {
-      return null;
+    } catch (err) {
+      return {
+        info: null,
+        error: (err as Error)?.message || 'ไม่สามารถเชื่อมต่อ Railway Cloud ได้',
+      };
     }
   };
 
@@ -463,7 +529,8 @@ export const DownloaderModule: React.FC = () => {
     targetUrl: string,
     mode: 'mp4' | 'mp3' | 'mp4_subs' = 'mp4',
     quality = '1080',
-    fallbackTitle = 'media'
+    fallbackTitle = 'media',
+    options?: { suppressErrorUi?: boolean }
   ): Promise<boolean> => {
     if (cloudDownloadInFlightRef.current) return false;
     const baseUrl = getRailwayMediaApiUrl();
@@ -475,6 +542,8 @@ export const DownloaderModule: React.FC = () => {
     const ctrl = new AbortController();
     activeAbortRef.current = ctrl;
     setCloudDownloading(true);
+    setRailwayError(null);
+    setEmergencyFallback(null);
     const label = mode === 'mp3' ? 'MP3' : `${quality === 'best' ? 'Best' : `${quality}p`} MP4`;
     const taskId = startTask(`Cloud Download (${label}): ${fallbackTitle.slice(0, 36)}`, 'downloader', 'กำลังประมวลผลบน Railway Cloud...', () => ctrl.abort());
     try {
@@ -486,7 +555,7 @@ export const DownloaderModule: React.FC = () => {
       });
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
-        throw new Error(errText || `Railway Cloud Error (HTTP ${res.status})`);
+        throw new Error(parseErrorDetail(errText, `Railway Cloud Error (HTTP ${res.status})`));
       }
       const totalBytes = Number(res.headers.get('X-File-Size') || res.headers.get('Content-Length') || 0);
       const headerName = res.headers.get('X-Filename');
@@ -528,14 +597,29 @@ export const DownloaderModule: React.FC = () => {
       }
       const mb = (blob.size / (1024 * 1024)).toFixed(1);
       saveAs(blob, fileName);
+      setRailwayError(null);
+      setApiWarning(null);
+      setEmergencyFallback(null);
       finishTask(taskId, 'done', `${mb} MB`);
       notify(`ดาวน์โหลดเสร็จสิ้น (${mb} MB) → ${fileName}`, 'success');
       return true;
     } catch (err) {
       const aborted = ctrl.signal.aborted;
       const msg = aborted ? 'ยกเลิกการดาวน์โหลดแล้ว' : (err as Error)?.message || 'ดาวน์โหลดผ่าน Cloud ไม่สำเร็จ';
-      finishTask(taskId, 'error', msg);
-      notify(msg, aborted ? 'warning' : 'error');
+      if (options?.suppressErrorUi && !aborted) {
+        finishTask(taskId, 'done', 'สลับไปใช้ระบบสำรอง...');
+      } else {
+        finishTask(taskId, 'error', msg);
+        if (!aborted) {
+          setRailwayError(msg);
+          if (isYouTubeUrl(targetUrl)) {
+            setEmergencyFallback({ platform: 'youtube', url: targetUrl, reason: msg });
+          } else if (isInstagramUrl(targetUrl)) {
+            setEmergencyFallback({ platform: 'instagram', url: targetUrl, reason: msg });
+          }
+        }
+        notify(msg, aborted ? 'warning' : 'error');
+      }
       return false;
     } finally {
       cloudDownloadInFlightRef.current = false;
@@ -1027,6 +1111,8 @@ export const DownloaderModule: React.FC = () => {
     }
     setScanning(true);
     setApiWarning(null);
+    setRailwayError(null);
+    setEmergencyFallback(null);
     setCloudMediaInfo(null);
     setSelectedCloudFormatIdx(0);
     setItems([]);
@@ -1071,8 +1157,9 @@ export const DownloaderModule: React.FC = () => {
 
       // 0.5 Primary for video/audio platforms: Railway Cloud Media Downloader (/info -> /download)
       // Supports YouTube, TikTok, FB, IG, X, Reddit, SoundCloud, etc. with ZERO local .bat required!
+      let railwayFailReason: string | null = null;
       if (isCloudMediaPlatformUrl(target) && getRailwayMediaApiUrl()) {
-        const rwInfo = await fetchRailwayInfo(target);
+        const { info: rwInfo, error: rwErr } = await fetchRailwayInfo(target);
         if (rwInfo) {
           const preferredIdx = Math.max(
             0,
@@ -1080,6 +1167,8 @@ export const DownloaderModule: React.FC = () => {
               rwInfo.is_audio_only ? f.mode === 'mp3' : f.quality === '1080' || f.quality === 'best'
             )
           );
+          setRailwayError(null);
+          setEmergencyFallback(null);
           setCloudMediaInfo(rwInfo);
           setSelectedCloudFormatIdx(preferredIdx);
           notify(
@@ -1088,6 +1177,7 @@ export const DownloaderModule: React.FC = () => {
           );
           return;
         }
+        railwayFailReason = rwErr;
       }
 
       // 1. Fallback / Multi-photo albums: Cloudflare Worker Cloud API
@@ -1130,6 +1220,8 @@ export const DownloaderModule: React.FC = () => {
         const clientTt = await extractTikTokClientSide(target);
         if (clientTt) {
           setApiWarning(null);
+          setRailwayError(null);
+          setEmergencyFallback(null);
           setItems(clientTt.items);
           notify(`ดึงสื่อ TikTok สำเร็จ ${clientTt.items.length} รายการ (Browser API)`, 'success');
           return;
@@ -1138,6 +1230,31 @@ export const DownloaderModule: React.FC = () => {
 
       if (cloudWarning) setApiWarning(cloudWarning);
       if (cloudItems.length > 0) {
+        const hasVideoOrAudio = cloudItems.some((i) => i.kind === 'video' || i.kind === 'audio');
+        const igCoverOnly =
+          isInstagramUrl(target) &&
+          !hasVideoOrAudio &&
+          (/\/(?:reel|reels|tv)\//i.test(target) || Boolean(cloudWarning));
+        const ytNoPlayable = isYouTubeUrl(target) && !hasVideoOrAudio;
+
+        // Clear any red Railway error because Fallback succeeded in fetching media
+        setRailwayError(null);
+        if (igCoverOnly) {
+          setEmergencyFallback({
+            platform: 'instagram',
+            url: target,
+            reason: cloudWarning || 'ดึงได้เฉพาะภาพปกจาก Instagram (ไม่สามารถดึงไฟล์วิดีโอตรงได้)',
+          });
+        } else if (ytNoPlayable) {
+          setEmergencyFallback({
+            platform: 'youtube',
+            url: target,
+            reason: railwayFailReason || cloudWarning || 'ไม่พบสตรีมวิดีโอ YouTube ที่ดาวน์โหลดได้โดยตรง',
+          });
+        } else {
+          setEmergencyFallback(null);
+        }
+
         setItems(cloudItems);
         notify(
           cloudWarning ? cloudWarning : `ดึงสื่อสำเร็จ ${cloudItems.length} รายการ (Cloud Web API)`,
@@ -1147,20 +1264,28 @@ export const DownloaderModule: React.FC = () => {
       }
 
       // 2. Fallback: Local Engine if running on PC (for private/YouTube/login-required/age-restricted links)
-      const isSocial = /(?:facebook\.com|fb\.com|fb\.watch|instagram\.com|tiktok\.com|youtube\.com|youtu\.be|x\.com|twitter\.com)/i.test(
+      const isSocial = /(?:facebook\.com|fb\.com|fb\.watch|instagram\.com|instagr\.am|tiktok\.com|youtube\.com|youtu\.be|x\.com|twitter\.com)/i.test(
         target
       );
       if (isSocial) {
         const online = compOnline || (await pollCompanion(true));
         if (online) {
+          setRailwayError(null);
+          setEmergencyFallback(null);
           await sendToCompanion(target);
           return;
         }
-        notify(
+        const failMsg =
+          railwayFailReason ||
           cloudWarning ||
-            'ไม่พบสื่อสาธารณะในลิงก์นี้ (อาจเป็นโพสต์ส่วนตัว/ติดล็อกอิน — ลองใช้ Bookmarklet FULL บนหน้าเว็บแทนได้ครับ)',
-          'warning'
-        );
+          'ไม่พบสื่อสาธารณะในลิงก์นี้ (อาจเป็นโพสต์ส่วนตัว/ติดล็อกอิน — ลองใช้ Bookmarklet FULL บนหน้าเว็บแทนได้ครับ)';
+        if (railwayFailReason) setRailwayError(railwayFailReason);
+        if (isYouTubeUrl(target)) {
+          setEmergencyFallback({ platform: 'youtube', url: target, reason: failMsg });
+        } else if (isInstagramUrl(target)) {
+          setEmergencyFallback({ platform: 'instagram', url: target, reason: failMsg });
+        }
+        notify(failMsg, 'warning');
         return;
       }
 
@@ -1286,14 +1411,24 @@ export const DownloaderModule: React.FC = () => {
         if (isYouTubeStream && /(?:youtube\.com|youtu\.be)/i.test(ref || item.url)) {
           const ytTarget = /(?:youtube\.com|youtu\.be)/i.test(ref) ? ref : item.url;
           if (getRailwayMediaApiUrl()) {
-            const ok = await downloadViaRailwayCloud(ytTarget, item.kind === 'audio' ? 'mp3' : 'mp4', '1080', item.title || 'YouTube_Video');
+            const ok = await downloadViaRailwayCloud(
+              ytTarget,
+              item.kind === 'audio' ? 'mp3' : 'mp4',
+              '1080',
+              item.title || 'YouTube_Video',
+              { suppressErrorUi: true }
+            );
             if (ok) return;
           }
           if (compOnline) {
+            setRailwayError(null);
+            setEmergencyFallback(null);
             await sendToCompanion([ytTarget]);
             return;
           }
         }
+        // Clear previous Railway error banner once Fallback proxy download starts
+        setRailwayError(null);
         const proxyUrl = buildCloudProxyUrl(item.url, true, baseName, ref);
         const ctrl = new AbortController();
         const onOuterAbort = () => ctrl.abort();
@@ -1319,7 +1454,7 @@ export const DownloaderModule: React.FC = () => {
               const j = await res?.json();
               if (j?.debug) console.warn('[KiritoDownloader Proxy Debug]', j.debug);
               if (isYouTubeStream && (res?.status === 403 || res?.status === 410)) {
-                errMsg = 'YouTube บล็อกการดึงไฟล์ตรงจาก Cloud API (PO Token / HTTP 403) — กรุณาใช้ Local Engine (yt-dlp) บนคอมแทนครับ';
+                errMsg = 'YouTube บล็อกการดึงไฟล์ตรงจาก Cloud API (PO Token / HTTP 403) — ใช้ปุ่มสำรอง SaveFrom หรือ Local Engine ได้ครับ';
               } else if (j?.error) {
                 errMsg = j?.debug
                   ? `ดาวน์โหลดไม่สำเร็จ: ${j.error} [${j.debug}]`
@@ -1327,7 +1462,7 @@ export const DownloaderModule: React.FC = () => {
               }
             } catch {
               if (isYouTubeStream && (res?.status === 403 || res?.status === 410)) {
-                errMsg = 'YouTube บล็อกการดึงไฟล์ตรงจาก Cloud API (PO Token / HTTP 403) — กรุณาใช้ Local Engine (yt-dlp) บนคอมแทนครับ';
+                errMsg = 'YouTube บล็อกการดึงไฟล์ตรงจาก Cloud API (PO Token / HTTP 403) — ใช้ปุ่มสำรอง SaveFrom หรือ Local Engine ได้ครับ';
               }
             }
             throw new Error(errMsg);
@@ -1366,12 +1501,22 @@ export const DownloaderModule: React.FC = () => {
           }
           const mb = (blob.size / (1024 * 1024)).toFixed(1);
           saveAs(blob, baseName);
+          setRailwayError(null);
+          setEmergencyFallback(null);
           finishTask(taskId, 'done', `${mb} MB`);
           notify(`ดาวน์โหลดเสร็จสิ้น (${mb} MB) → ${baseName}`, 'success');
         } catch (err) {
           const aborted = ctrl.signal.aborted;
           const msg = aborted ? 'ยกเลิกการดาวน์โหลดแล้ว' : (err as Error)?.message || 'ดาวน์โหลดไม่สำเร็จ';
           finishTask(taskId, 'error', msg);
+          if (!aborted) {
+            const sourceUrl = ref || scanUrl.trim() || item.url;
+            if (isYouTubeStream || isYouTubeUrl(sourceUrl)) {
+              setEmergencyFallback({ platform: 'youtube', url: sourceUrl, reason: msg });
+            } else if (isInstagramUrl(sourceUrl)) {
+              setEmergencyFallback({ platform: 'instagram', url: sourceUrl, reason: msg });
+            }
+          }
           notify(msg, aborted ? 'warning' : 'error');
         } finally {
           outerSignal?.removeEventListener('abort', onOuterAbort);
@@ -2029,6 +2174,52 @@ export const DownloaderModule: React.FC = () => {
           >
             ✕
           </button>
+        </div>
+      )}
+
+      {/* Railway Cloud Error Banner (auto-hidden when fallback succeeds) */}
+      {railwayError && !emergencyFallback && (
+        <div className="studio-panel p-3.5 border-l-4 border-l-red-500 bg-red-500/10 text-red-200 text-xs flex items-start justify-between gap-3">
+          <span>❌ {railwayError}</span>
+          <button
+            onClick={() => setRailwayError(null)}
+            className="text-red-300/70 hover:text-red-100 shrink-0"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {/* Emergency 1-Tap Fallback Shortcut (shown only when Cloud + Fallback fail on YouTube / Instagram) */}
+      {emergencyFallback && (
+        <div className="studio-panel p-3.5 border-l-4 border-l-rose-400 bg-rose-500/10 text-rose-100 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1 min-w-0">
+            <div className="font-semibold text-rose-200">
+              ทางลัดสำรองฉุกเฉิน ({emergencyFallback.platform === 'youtube' ? 'YouTube' : 'Instagram'})
+            </div>
+            <div className="text-rose-200/85 break-words">{emergencyFallback.reason}</div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => void openEmergencyFallback(emergencyFallback.platform, emergencyFallback.url)}
+              className="studio-btn text-xs !border-rose-400/60 !bg-rose-500/25 !text-white hover:!bg-rose-500/40"
+            >
+              <ExternalLink size={13} />
+              {emergencyFallback.platform === 'youtube'
+                ? 'คัดลอกลิงก์ + เปิดใน SaveFrom'
+                : 'คัดลอกลิงก์ + เปิดใน SaveClip'}
+            </button>
+            <button
+              onClick={() => {
+                setEmergencyFallback(null);
+                setRailwayError(null);
+              }}
+              className="text-rose-300/70 hover:text-rose-100 px-1"
+              title="ปิดแถบนี้"
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 

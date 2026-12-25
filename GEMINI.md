@@ -6,7 +6,7 @@
 | Role | GitHub Repo | Local Path (Windows) | Live URL |
 | :--- | :--- | :--- | :--- |
 | **My-Personal-Space (this repo)** | `prthachnu999/My-Personal-Space` | `D:\MyProject\My-Personal-Space-main` | `https://prthachnu999.github.io/My-Personal-Space/` |
-| **Pinora (Notes & Media Boards)** | `prthachnu999/pinora` | `D:\MyProject\โน็ต` | `https://prthachnu999.github.io/pinora/` |
+| **Pinora (Notes & Media Boards)** | `prthachnu999/pinora` | `D:\MyProject\pinora` | `https://prthachnu999.github.io/pinora/` |
 | **Cloud Backend (Railway + Actions)** | `prthachnu999/media-cloud-downloader` (Private) | `D:\MyProject\media-cloud-downloader` | `https://media-cloud-downloader-production.up.railway.app` |
 
 ## 2. Cloud Media Downloader Integration
