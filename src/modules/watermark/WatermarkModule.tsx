@@ -37,6 +37,7 @@ import {
   AutoMaskMode,
   clearLamaModelCache,
   detectAutoMask,
+  detectCombinedTextMask,
   InpaintEngineMode,
   inpaintFastLocal,
   inpaintLamaAI,
@@ -299,27 +300,17 @@ export const WatermarkModule: React.FC = () => {
     notify(`ตรวจพบพื้นที่ลายน้ำ ${pct}% ของภาพ — กดปุ่มลบลายน้ำได้เลย`, 'info');
   };
 
-  const handleRunInpaint = async () => {
-    if (!activeItem || !maskCanvasRef.current || removeBusy) return;
-    const w = activeItem.img.naturalWidth || activeItem.img.width;
-    const h = activeItem.img.naturalHeight || activeItem.img.height;
-    const mCtx = maskCanvasRef.current.getContext('2d');
-    if (!mCtx) return;
-
-    const mData = mCtx.getImageData(0, 0, w, h).data;
-    const binaryMask = new Uint8Array(w * h);
-    let maskedPixels = 0;
-    for (let i = 0; i < w * h; i++) {
-      if (mData[i * 4 + 3] > 20) {
-        binaryMask[i] = 1;
-        maskedPixels++;
-      }
-    }
+  const executeInpaintWithMask = async (binaryMask: Uint8Array, maskedPixels: number) => {
+    if (!activeItem || removeBusy) return;
     if (maskedPixels === 0) {
-      notify('กรุณาระบายจุดที่จะลบ หรือกดปุ่มตรวจจับอัตโนมัติก่อนครับ', 'warning');
+      notify('ไม่พบพื้นที่ตัวอักษร/ลายน้ำที่จะลบ ลองเพิ่มความไวหรือระบายเองดูครับ', 'warning');
       return;
     }
 
+    const w = activeItem.img.naturalWidth || activeItem.img.width;
+    const h = activeItem.img.naturalHeight || activeItem.img.height;
+
+    setShowOriginal(false);
     setRemoveBusy(true);
     setLamaProgress(null);
     const taskId = startTask(
@@ -352,7 +343,10 @@ export const WatermarkModule: React.FC = () => {
       }
 
       const blob = await new Promise<Blob>((resolve, reject) =>
-        resultCanvas.toBlob((b) => (b ? resolve(b) : reject(new Error('สร้างภาพผลลัพธ์ไม่สำเร็จ'))), 'image/png')
+        resultCanvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('สร้างภาพผลลัพธ์ไม่สำเร็จ'))),
+          'image/png'
+        )
       );
       const nextImg = await loadImageFromBlob(blob);
       const nextThumbUrl = URL.createObjectURL(blob);
@@ -384,6 +378,45 @@ export const WatermarkModule: React.FC = () => {
       setRemoveBusy(false);
       setLamaProgress(null);
     }
+  };
+
+  const handleRunInpaint = async () => {
+    if (!activeItem || !maskCanvasRef.current || removeBusy) return;
+    const w = activeItem.img.naturalWidth || activeItem.img.width;
+    const h = activeItem.img.naturalHeight || activeItem.img.height;
+    const mCtx = maskCanvasRef.current.getContext('2d');
+    if (!mCtx) return;
+
+    const mData = mCtx.getImageData(0, 0, w, h).data;
+    const binaryMask = new Uint8Array(w * h);
+    let maskedPixels = 0;
+    for (let i = 0; i < w * h; i++) {
+      if (mData[i * 4 + 3] > 20) {
+        binaryMask[i] = 1;
+        maskedPixels++;
+      }
+    }
+    await executeInpaintWithMask(binaryMask, maskedPixels);
+  };
+
+  const handleOneClickAutoClean = async () => {
+    if (!activeItem || removeBusy) return;
+    const w = activeItem.img.naturalWidth || activeItem.img.width;
+    const h = activeItem.img.naturalHeight || activeItem.img.height;
+    const tmp = document.createElement('canvas');
+    tmp.width = w;
+    tmp.height = h;
+    const tCtx = tmp.getContext('2d');
+    if (!tCtx) return;
+    tCtx.drawImage(activeItem.img, 0, 0, w, h);
+    const imgData = tCtx.getImageData(0, 0, w, h);
+
+    const combined = detectCombinedTextMask(imgData, autoSensitivity, autoDilate);
+    let maskedPixels = 0;
+    for (let i = 0; i < combined.length; i++) {
+      if (combined[i] > 0) maskedPixels++;
+    }
+    await executeInpaintWithMask(combined, maskedPixels);
   };
 
   const handleUndoRemove = () => {
@@ -1042,8 +1075,20 @@ export const WatermarkModule: React.FC = () => {
             {tab === 'remove' && (
               <div className="space-y-4">
                 <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 text-[11px] text-emerald-200/90 leading-relaxed">
-                  <strong>ทำงานในเครื่อง 100% (ไม่ติดเซ็นเซอร์):</strong> รูปภาพไม่ถูกส่งออกนอกเครื่อง ระบายจุดที่จะลบหรือกดตรวจจับตัวอักษรอัตโนมัติแล้วสั่งลบได้เลย
+                  <strong>ทำงานในเครื่อง 100% (ไม่ติดเซ็นเซอร์):</strong> กดปุ่มออโต้คลิกเดียวเพื่อลบตัวอักษรทั้งภาพ หรือใช้พู่กันระบายเก็บจุดที่ต้องการได้เลย
                 </div>
+
+                {/* 1-Click Auto Clean Hero Button */}
+                <button
+                  onClick={handleOneClickAutoClean}
+                  disabled={!activeItem || removeBusy}
+                  className="studio-btn w-full !py-2.5 text-xs !bg-gradient-to-r !from-emerald-500 !to-teal-400 hover:!brightness-110 !text-black font-bold !border-emerald-300 shadow-lg shadow-emerald-500/20 disabled:opacity-40"
+                >
+                  <Wand2 size={15} />
+                  {removeBusy
+                    ? 'กำลังลบลายน้ำอัตโนมัติ...'
+                    : 'ออโต้คลิกเดียว: ลบตัวอักษรดำ + แดงทั้งภาพ'}
+                </button>
 
                 {/* Engine Selection */}
                 <div className="space-y-1.5">

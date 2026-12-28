@@ -207,6 +207,24 @@ export function detectAutoMask(
 }
 
 /**
+ * Combined 1-click auto mask for e-commerce / anti-bot overlay images:
+ * Detects both dense dark text and vivid red/colored promo text (e.g. "Summer") in one pass.
+ */
+export function detectCombinedTextMask(
+  imgData: ImageData,
+  sensitivity = 58,
+  dilatePx = 2
+): Uint8Array {
+  const dark = detectAutoMask(imgData, 'dark-text', sensitivity, dilatePx);
+  const red = detectAutoMask(imgData, 'red-text', sensitivity, Math.min(6, dilatePx + 1));
+  const combined = new Uint8Array(dark.length);
+  for (let i = 0; i < dark.length; i++) {
+    combined[i] = dark[i] || red[i] ? 1 : 0;
+  }
+  return combined;
+}
+
+/**
  * Fast 100% client-side inpainting (Boundary-inward weighted diffusion + harmonic smoothing).
  * Runs in milliseconds with zero model download and zero censorship.
  * Especially effective for thin/dense text overlays and small-to-medium watermarks.
@@ -565,7 +583,8 @@ export async function inpaintLamaAI(
   // Yield to browser UI thread so progress renders before heavy WASM inference
   await new Promise((r) => setTimeout(r, 40));
 
-  // Decide crop region: if mask is localized (<70% of image), focus a padded square crop around it
+  // Decide crop region: crop tightly around mask when either axis has unused space
+  // (e.g., tall phone screenshots with black bars top/bottom, or localized stickers)
   const boxW = maxX - minX + 1;
   const boxH = maxY - minY + 1;
   let cropX = 0;
@@ -573,13 +592,17 @@ export async function inpaintLamaAI(
   let cropW = width;
   let cropH = height;
 
-  if (boxW < width * 0.72 && boxH < height * 0.72) {
-    const pad = Math.max(64, Math.round(Math.max(boxW, boxH) * 0.35));
-    const side = Math.min(Math.max(width, height), Math.max(512, Math.max(boxW, boxH) + pad * 2));
-    const cx = Math.round((minX + maxX) / 2);
-    const cy = Math.round((minY + maxY) / 2);
+  if (boxW < width * 0.85 || boxH < height * 0.85) {
+    const padX = Math.max(48, Math.round(boxW * 0.15));
+    const padY = Math.max(48, Math.round(boxH * 0.15));
+    const targetW = Math.min(width, Math.max(512, boxW + padX * 2));
+    const targetH = Math.min(height, Math.max(512, boxH + padY * 2));
+    // Keep crop aspect ratio close to square so 512x512 scaling doesn't distort details
+    const side = Math.max(targetW, targetH);
     cropW = Math.min(width, side);
     cropH = Math.min(height, side);
+    const cx = Math.round((minX + maxX) / 2);
+    const cy = Math.round((minY + maxY) / 2);
     cropX = Math.max(0, Math.min(width - cropW, cx - Math.floor(cropW / 2)));
     cropY = Math.max(0, Math.min(height - cropH, cy - Math.floor(cropH / 2)));
   }
