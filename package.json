@@ -21,6 +21,7 @@
     "jspdf": "^2.5.2",
     "jszip": "^3.10.1",
     "lucide-react": "^0.511.0",
+    "onnxruntime-web": "^1.31.1",
     "pdfjs-dist": "^4.10.38",
     "pptxgenjs": "^3.12.0",
     "react": "^19.1.0",

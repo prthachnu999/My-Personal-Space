@@ -12,7 +12,7 @@ import path from 'node:path';
 const ON_DEMAND_PATTERNS = [
   /\.wasm$/i,
   /^ffmpeg\//i,
-  /(^|\/)(heic2any|pdf\.worker|pdf-|jspdf|pptxgenjs|docx|html2canvas|purify)/i,
+  /(^|\/)(heic2any|pdf\.worker|pdf-|jspdf|pptxgenjs|docx|html2canvas|purify|onnxruntime|ort-)/i,
   /^kiritopull\.js$/i,
 ];
 
@@ -58,7 +58,7 @@ export default defineConfig({
   base: './',
   plugins: [react(), tailwindcss(), offlinePrecachePlugin()],
   optimizeDeps: {
-    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'],
+    exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util', 'onnxruntime-web'],
   },
   build: {
     target: 'es2022',
