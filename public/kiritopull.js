@@ -164,7 +164,7 @@
             let ex = allMedia.find(m => m.url === s);
             if (ex) {
                 if (altThumb && !ex.thumb) ex.thumb = altThumb;
-                if (altTitle && !ex.title) ex.title = altTitle;
+                if (altTitle && (!ex.title || isMain)) ex.title = altTitle;
                 if (isMain) ex.isMain = true;
             }
         }
@@ -345,18 +345,27 @@
         if (!el) return null;
         const direct = el.getAttribute?.('title') || el.getAttribute?.('alt') || el.getAttribute?.('aria-label');
         if (isGoodTitle(direct)) return direct.trim();
-        const card = el.closest?.('article, li, [class*="thumb"], [class*="video-item"], [class*="video_item"], [class*="card"], [class*="item"], a');
-        if (!card) return null;
-        const cands = [
-            card.getAttribute?.('title'),
-            card.querySelector?.('a[title]')?.getAttribute('title'),
-            card.querySelector?.('img[alt]')?.getAttribute('alt'),
-            card.querySelector?.('[class*="title"], [class*="name"], h2, h3, h4')?.textContent
-        ];
-        for (const c of cands) {
-            if (isGoodTitle(c)) return c.replace(/\s+/g, ' ').trim();
+        const cardSel = 'article, li, [class*="thumb"], [class*="video-item"], [class*="video_item"], [class*="card"], [class*="item"]';
+        const tryNode = (node) => {
+            if (!node) return null;
+            const cands = [
+                node.getAttribute?.('title'),
+                node.querySelector?.('a[title]')?.getAttribute('title'),
+                node.querySelector?.('img[alt]')?.getAttribute('alt'),
+                node.querySelector?.('[class*="title"], [class*="name"], h2, h3, h4')?.textContent
+            ];
+            for (const c of cands) {
+                if (isGoodTitle(c)) return c.replace(/\s+/g, ' ').trim();
+            }
+            return null;
+        };
+        let cur = el.closest?.(cardSel);
+        for (let hop = 0; hop < 2 && cur; hop++) {
+            const hit = tryNode(cur);
+            if (hit) return hit;
+            cur = cur.parentElement?.closest?.(cardSel);
         }
-        return null;
+        return tryNode(el.closest?.('a'));
     };
 
     Array.from(document.querySelectorAll('video')).forEach((e, idx) => {
@@ -432,13 +441,41 @@
         }
         return hit;
     };
+    const getJsonObjSlice = (str, startIdx, endIdx) => {
+        let i = startIdx - 1, minI = Math.max(0, startIdx - 1800), depth = 0, steppedOut = 0;
+        for (; i >= minI; i--) {
+            const ch = str[i];
+            if (ch === '}') depth++;
+            else if (ch === '{') {
+                if (depth > 0) depth--;
+                else {
+                    let p = i - 1;
+                    while (p >= 0 && /\s/.test(str[p])) p--;
+                    if (p >= 0 && str[p] === ':' && steppedOut < 2) { steppedOut++; continue; }
+                    break;
+                }
+            }
+        }
+        const before = str.slice(Math.max(minI, i), startIdx);
+        let j = endIdx, maxJ = Math.min(str.length, endIdx + 800), fDepth = 0, canClose = steppedOut;
+        for (; j < maxJ; j++) {
+            const ch = str[j];
+            if (ch === '{') fDepth++;
+            else if (ch === '}') {
+                if (fDepth > 0) fDepth--;
+                else if (canClose > 0) canClose--;
+                else { j++; break; }
+            }
+        }
+        const after = str.slice(endIdx, j);
+        return { before, after };
+    };
     let match;
     while ((match = urlRegex.exec(htmlCode)) !== null) {
         let nearTitle = null;
         if (vidUrlCheck.test(match[0])) {
             const idx = match.index;
-            const before = htmlCode.slice(Math.max(0, idx - 1800), idx);
-            const after = htmlCode.slice(idx + match[0].length, Math.min(htmlCode.length, idx + 800));
+            const { before, after } = getJsonObjSlice(htmlCode, idx, idx + match[0].length);
             nearTitle = pickJsonTitle(before, true) || pickJsonTitle(after, false);
             if (!nearTitle) {
                 const nearHtml = htmlCode.slice(Math.max(0, idx - 500), Math.min(htmlCode.length, idx + 500));
@@ -1699,7 +1736,11 @@
                 }
 
                 const pageTitleClean = (document.title || '').trim();
-                let displayTitle = item.title || (item.isMain && pageTitleClean ? `${pageTitleClean} • ${fname}` : fname);
+                const rawFname = cleanFilename(s, null);
+                const titleText = item.title || (item.isMain ? pageTitleClean : '');
+                let displayTitle = titleText
+                    ? (rawFname && !titleText.toLowerCase().includes(rawFname.toLowerCase()) ? `${titleText} • ${rawFname}` : titleText)
+                    : rawFname;
 
                 if (thumbUrl) {
                     let img = document.createElement('img');
@@ -1740,7 +1781,7 @@
                         card.setAttribute('data-width', this.videoWidth);
                         card.setAttribute('data-duration', this.duration);
                         const shownTitle = (!item.title && this.duration >= 30 && pageTitleClean)
-                            ? `${pageTitleClean} • ${fname}`
+                            ? `${pageTitleClean} • ${rawFname}`
                             : displayTitle;
                         const safeShown = escHtml(shownTitle);
                         setHtml(infoContainer, `<span class="filename" title="${safeShown}">${safeShown}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`);
@@ -1918,7 +1959,7 @@
                     } else {
                         e = liveUrl.substring(11, liveUrl.indexOf(';')).replace('jpeg', 'jpg');
                     }
-                    const cleanPart = (str, maxLen) => String(str || '').replace(/[\\/:*?"<>|#\r\n\t]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+                    const cleanPart = (str, maxLen) => String(str || '').replace(/[\\/:*?"<>|#\r\n\t]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, maxLen).replace(/[\s.]+$/, '');
                     const durSec = parseFloat(card.getAttribute('data-duration') || '0');
                     const clipPart = cleanPart(item.title || ((liveType === 'video' && (item.isMain || durSec >= 30)) ? document.title : ''), 60);
                     let urlStem = '';
