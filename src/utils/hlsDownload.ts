@@ -9,11 +9,21 @@
 
 import Hls from 'hls.js';
 
+export interface HlsSegmentRef {
+  url: string;
+  range?: string;
+}
+
 export interface HlsInspectResult {
   mediaPlaylistUrl: string;
   segments: string[];
+  segmentRefs?: HlsSegmentRef[];
   initSegmentUrl?: string;
+  initSegmentRange?: string;
   isFmp4?: boolean;
+  isAv1?: boolean;
+  codec?: string;
+  hasSeparateAudio?: boolean;
   totalDurationSec: number;
   resolution?: string;
   bandwidth?: number;
@@ -104,30 +114,41 @@ export async function inspectHlsPlaylist(
   let useProxy = first.usedProxy;
   let resolution: string | undefined;
   let bandwidth: number | undefined;
+  let codec: string | undefined;
+  const hasSeparateAudio = /#EXT-X-MEDIA:[^\r\n]*TYPE=AUDIO/i.test(text);
 
-  // Handle Master Playlist -> pick highest BANDWIDTH variant
+  // Handle Master Playlist -> prefer H.264 (avc1) over AV1 (av01) for broad device playback, then highest BANDWIDTH
   if (text.includes('#EXT-X-STREAM-INF')) {
     const lines = text
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    const variants: { bw: number; res?: string; url: string }[] = [];
+    const variants: { bw: number; res?: string; codecs?: string; codecRank: number; url: string }[] = [];
     for (let i = 0; i < lines.length; i++) {
       if (lines[i].startsWith('#EXT-X-STREAM-INF') && i + 1 < lines.length && !lines[i + 1].startsWith('#')) {
         const bwMatch = lines[i].match(/BANDWIDTH=(\d+)/i);
         const resMatch = lines[i].match(/RESOLUTION=(\d+x\d+)/i);
+        const codecMatch = lines[i].match(/CODECS="([^"]+)"/i);
+        const cStr = (codecMatch ? codecMatch[1] : '').toLowerCase();
+        const urlStr = new URL(lines[i + 1], curUrl).href;
+        const isAv1Var = /\bav01\b/i.test(cStr) || /[._-]av1[._-]/i.test(urlStr);
+        const isAvcVar = /\bavc1\b/i.test(cStr) || /[._-]h264[._-]/i.test(urlStr);
+        const codecRank = isAvcVar ? 3 : isAv1Var ? 1 : 2;
         variants.push({
           bw: bwMatch ? parseInt(bwMatch[1], 10) : 0,
           res: resMatch ? resMatch[1] : undefined,
-          url: new URL(lines[i + 1], curUrl).href,
+          codecs: codecMatch ? codecMatch[1] : undefined,
+          codecRank,
+          url: urlStr,
         });
       }
     }
     if (variants.length > 0) {
-      variants.sort((a, b) => b.bw - a.bw);
+      variants.sort((a, b) => (b.codecRank - a.codecRank) || (b.bw - a.bw));
       curUrl = variants[0].url;
       resolution = variants[0].res;
       bandwidth = variants[0].bw;
+      codec = variants[0].codecs;
       const second = await fetchTextSmart(curUrl, proxyBase, useProxy, referer, signal);
       text = second.text;
       useProxy = second.usedProxy;
@@ -142,23 +163,53 @@ export async function inspectHlsPlaylist(
 
   let totalDurationSec = 0;
   let initSegmentUrl: string | undefined;
+  let initSegmentRange: string | undefined;
   const segments: string[] = [];
+  const segmentRefs: HlsSegmentRef[] = [];
+  let pendingRange: string | undefined;
+  let lastRangeEnd = 0;
+
+  const parseByteRange = (expr: string, prevEnd: number): { header: string; nextEnd: number } | null => {
+    const m = expr.match(/^(\d+)(?:@(\d+))?$/);
+    if (!m) return null;
+    const len = parseInt(m[1], 10);
+    const start = m[2] !== undefined ? parseInt(m[2], 10) : prevEnd;
+    if (!len || Number.isNaN(start)) return null;
+    const end = start + len - 1;
+    return { header: `bytes=${start}-${end}`, nextEnd: end + 1 };
+  };
+
   for (const ln of rawLines) {
     if (ln.startsWith('#EXT-X-MAP:')) {
       const mapMatch = ln.match(/URI="([^"]+)"/i);
+      const mapBr = ln.match(/BYTERANGE="([^"]+)"/i);
       if (mapMatch) {
         try {
           initSegmentUrl = new URL(mapMatch[1], curUrl).href;
+          if (mapBr) {
+            const parsedBr = parseByteRange(mapBr[1], 0);
+            if (parsedBr) initSegmentRange = parsedBr.header;
+          }
         } catch {
           // ignore malformed init map URI
         }
+      }
+    } else if (ln.startsWith('#EXT-X-BYTERANGE:')) {
+      const brExpr = ln.slice('#EXT-X-BYTERANGE:'.length).trim();
+      const parsedBr = parseByteRange(brExpr, lastRangeEnd);
+      if (parsedBr) {
+        pendingRange = parsedBr.header;
+        lastRangeEnd = parsedBr.nextEnd;
       }
     } else if (ln.startsWith('#EXTINF:')) {
       const m = ln.match(/#EXTINF:([\d.]+)/);
       if (m) totalDurationSec += parseFloat(m[1]);
     } else if (!ln.startsWith('#')) {
       try {
-        segments.push(new URL(ln, curUrl).href);
+        const segUrl = new URL(ln, curUrl).href;
+        segments.push(segUrl);
+        segmentRefs.push({ url: segUrl, range: pendingRange });
+        pendingRange = undefined;
       } catch {
         // ignore malformed segment line
       }
@@ -168,12 +219,21 @@ export async function inspectHlsPlaylist(
   const isFmp4 =
     Boolean(initSegmentUrl) ||
     segments.some((s) => /\.(m4s|mp4|cmfv|cmfa)(\?|$)/i.test(s));
+  const isAv1 =
+    Boolean(codec && /\bav01\b/i.test(codec)) ||
+    /[._-]av1[._-]/i.test(curUrl) ||
+    /[._-]av1[._-]/i.test(m3u8Url);
 
   return {
     mediaPlaylistUrl: curUrl,
     segments,
+    segmentRefs,
     initSegmentUrl,
+    initSegmentRange,
     isFmp4,
+    isAv1,
+    codec,
+    hasSeparateAudio,
     totalDurationSec,
     resolution,
     bandwidth,
@@ -187,14 +247,16 @@ async function fetchSegmentWithRetry(
   proxyBase: string,
   useProxy: boolean,
   signal?: AbortSignal,
-  referer?: string
+  referer?: string,
+  rangeHeader?: string
 ): Promise<Uint8Array> {
   const target = useProxy ? buildProxyUrl(proxyBase, segUrl, referer) : segUrl;
+  const headers: Record<string, string> | undefined = rangeHeader ? { Range: rangeHeader } : undefined;
   for (let attempt = 0; attempt < 3; attempt++) {
     if (signal?.aborted) throw new Error('ยกเลิกการดาวน์โหลดแล้ว');
     try {
-      const res = await fetch(target, { signal: combineSignals(signal, 20000) });
-      if (res.ok) {
+      const res = await fetch(target, { signal: combineSignals(signal, 20000), headers });
+      if (res.ok || res.status === 206) {
         const buf = await res.arrayBuffer();
         if (buf.byteLength > 0) return new Uint8Array(buf);
       }
@@ -227,6 +289,11 @@ export async function downloadHlsToDevice(
   if (!info.segments.length) {
     throw new Error('ไม่พบชิ้นส่วนวิดีโอในไฟล์ .m3u8 นี้');
   }
+
+  const segRefs: HlsSegmentRef[] =
+    info.segmentRefs && info.segmentRefs.length === info.segments.length
+      ? info.segmentRefs
+      : info.segments.map((url) => ({ url }));
 
   const concurrency = Math.max(2, Math.min(8, options.concurrency ?? 8));
   const outExt = info.isFmp4 ? '.mp4' : '.ts';
@@ -274,7 +341,7 @@ export async function downloadHlsToDevice(
     }
   }
 
-  const total = info.segments.length;
+  const total = segRefs.length;
   const mode: 'disk-stream' | 'memory-blob' = writable ? 'disk-stream' : 'memory-blob';
   const startedAt = performance.now();
   let done = 0;
@@ -293,7 +360,14 @@ export async function downloadHlsToDevice(
   };
 
   const initChunk = info.initSegmentUrl
-    ? await fetchSegmentWithRetry(info.initSegmentUrl, options.proxyBase, info.useProxy, options.signal, options.referer)
+    ? await fetchSegmentWithRetry(
+        info.initSegmentUrl,
+        options.proxyBase,
+        info.useProxy,
+        options.signal,
+        options.referer,
+        info.initSegmentRange
+      )
     : null;
   if (initChunk) totalBytes += initChunk.byteLength;
 
@@ -305,13 +379,20 @@ export async function downloadHlsToDevice(
         await writable.write(initChunk);
       }
       for (let start = 0; start < total; start += batchSize) {
-        const slice = info.segments.slice(start, start + batchSize);
+        const slice = segRefs.slice(start, start + batchSize);
         const batchResults = new Array<Uint8Array>(slice.length);
         let cursor = 0;
         const workers = Array.from({ length: Math.min(concurrency, slice.length) }, async () => {
           while (cursor < slice.length) {
             const idx = cursor++;
-            const chunk = await fetchSegmentWithRetry(slice[idx], options.proxyBase, info.useProxy, options.signal, options.referer);
+            const chunk = await fetchSegmentWithRetry(
+              slice[idx].url,
+              options.proxyBase,
+              info.useProxy,
+              options.signal,
+              options.referer,
+              slice[idx].range
+            );
             batchResults[idx] = chunk;
             done++;
             totalBytes += chunk.byteLength;
@@ -337,7 +418,14 @@ export async function downloadHlsToDevice(
   const workers = Array.from({ length: Math.min(concurrency, total) }, async () => {
     while (cursor < total) {
       const idx = cursor++;
-      const chunk = await fetchSegmentWithRetry(info.segments[idx], options.proxyBase, info.useProxy, options.signal, options.referer);
+      const chunk = await fetchSegmentWithRetry(
+        segRefs[idx].url,
+        options.proxyBase,
+        info.useProxy,
+        options.signal,
+        options.referer,
+        segRefs[idx].range
+      );
       chunks[idx] = chunk;
       done++;
       totalBytes += chunk.byteLength;

@@ -77,11 +77,42 @@ const ActiveWorkspace: React.FC = () => {
   );
 };
 
+const IS_MINI_POPUP =
+  typeof window !== 'undefined' &&
+  new URLSearchParams(window.location.search).get('mini') === '1';
+
+const MiniShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { toasts } = useApp();
+  return (
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] p-2.5 sm:p-3">
+      {children}
+      {toasts.length > 0 && (
+        <div className="fixed bottom-3 left-3 right-3 z-50 flex flex-col gap-1.5 pointer-events-none">
+          {toasts.slice(-2).map((t) => (
+            <div
+              key={t.id}
+              className="rounded-xl px-3 py-2 text-xs font-medium bg-[var(--bg-surface)]/95 border border-[var(--border-subtle)] shadow-lg backdrop-blur"
+            >
+              {t.message}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const App: React.FC = () => (
   <AppProvider>
-    <StudioShell>
-      <ActiveWorkspace />
-    </StudioShell>
+    {IS_MINI_POPUP ? (
+      <MiniShell>
+        <ActiveWorkspace />
+      </MiniShell>
+    ) : (
+      <StudioShell>
+        <ActiveWorkspace />
+      </StudioShell>
+    )}
   </AppProvider>
 );
 

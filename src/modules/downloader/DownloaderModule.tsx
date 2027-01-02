@@ -409,6 +409,9 @@ export const DownloaderModule: React.FC = () => {
   const [standaloneFullCode, setStandaloneFullCode] = useState<string | null>(null);
   const [compactReady, setCompactReady] = useState(false);
   const [compactFullCode, setCompactFullCode] = useState<string | null>(null);
+  const [isMiniPopup] = useState<boolean>(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mini') === '1'
+  );
   const [compOnline, setCompOnline] = useState(false);
   const [compStatus, setCompStatus] = useState<{
     running: boolean;
@@ -680,6 +683,7 @@ export const DownloaderModule: React.FC = () => {
     if (!autoUrl && !litePayload) return;
     const passedTitle = params.get('title')?.trim() || params.get('share_title')?.trim() || '';
     const passedThumb = params.get('thumb')?.trim() || '';
+    const passedReferer = params.get('ref')?.trim() || params.get('referer')?.trim() || '';
 
     // Clean query string so refreshing doesn't re-trigger
     try {
@@ -691,7 +695,9 @@ export const DownloaderModule: React.FC = () => {
 
     if (litePayload && !autoUrl) {
       const extracted = extractMediaFromText(litePayload, '').map((it) =>
-        it.kind === 'video' ? { ...it, title: passedTitle || it.title, thumb: it.thumb || passedThumb || undefined } : it
+        it.kind === 'video'
+          ? { ...it, title: passedTitle || it.title, thumb: it.thumb || passedThumb || undefined, referer: passedReferer || it.referer }
+          : { ...it, referer: passedReferer || it.referer }
       );
       setManualCode(litePayload);
       setItems(extracted);
@@ -714,6 +720,7 @@ export const DownloaderModule: React.FC = () => {
         isBase64: g.isBase64,
         title: passedTitle || deriveClipTitle(autoUrl),
         thumb: passedThumb || undefined,
+        referer: passedReferer || undefined,
         selected: true,
       };
       setItems([item]);
@@ -1618,7 +1625,8 @@ export const DownloaderModule: React.FC = () => {
   }, [tab, bookmarkletLiteCode, compactFullCode, standaloneFullCode]);
 
   return (
-    <div className="space-y-5">
+    <div className={isMiniPopup ? 'space-y-3' : 'space-y-5'}>
+      {!isMiniPopup && (
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-display text-xl font-bold flex items-center gap-2">
@@ -1665,6 +1673,7 @@ export const DownloaderModule: React.FC = () => {
           )}
         </div>
       </div>
+      )}
 
       {/* Live Companion Status Banner */}
       {compOnline && compStatus && (compStatus.running || compStatus.total > 0) && (

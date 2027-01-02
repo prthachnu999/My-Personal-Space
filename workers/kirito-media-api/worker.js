@@ -992,7 +992,12 @@ export default {
         const headers = new Headers(CORS_HEADERS);
         const ctype = upstream.headers.get('Content-Type') || 'application/octet-stream';
         const ctypeLower = ctype.toLowerCase();
-        if (!dl && (ctypeLower.includes('text/html') || ctypeLower.includes('application/xhtml') || ctypeLower.includes('javascript'))) {
+        const isHtmlOrJs =
+          ctypeLower.includes('text/html') ||
+          ctypeLower.includes('application/xhtml') ||
+          ctypeLower.includes('javascript');
+        const expectsMediaFile = /\.(mp4|webm|mov|m4v|ts|m4s|m3u8|mp3|m4a|wav|aac|ogg|jpe?g|png|webp|gif)$/i.test(filename);
+        if (isHtmlOrJs && (!dl || expectsMediaFile)) {
           await upstream.body?.cancel?.().catch(() => {});
           return jsonResp({ ok: false, error: 'Active HTML/JS content is blocked on /proxy' }, 415);
         }

@@ -107,10 +107,9 @@
             else if(!s.startsWith('http') && !s.startsWith('blob:')) s = new URL(s, location.href).href;
             
             try {
-                s = decodeURIComponent(s);
-                let d = new URL(s, 'http://d');
+                let d = new URL(s, location.href);
                 let inr = d.searchParams.get('url');
-                if(inr) s = inr;
+                if(inr && /^https?:\/\//i.test(inr)) s = inr;
             } catch(e) {}
         }
         
@@ -475,7 +474,13 @@
         finalMedia.push(m);
     }
 
-    finalMedia.sort((a, b) => (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0));
+    finalMedia.sort((a, b) => {
+        const aIsAv1 = /[._-]av1[._-]/i.test(a.url) ? 1 : 0;
+        const bIsAv1 = /[._-]av1[._-]/i.test(b.url) ? 1 : 0;
+        const aIsMp4 = a.type === 'video' && !a.url.includes('.m3u8') && !aIsAv1 ? 1 : 0;
+        const bIsMp4 = b.type === 'video' && !b.url.includes('.m3u8') && !bIsAv1 ? 1 : 0;
+        return (b.isMain ? 1 : 0) - (a.isMain ? 1 : 0) || (aIsAv1 - bIsAv1) || (bIsMp4 - aIsMp4);
+    });
     const mediaArray = finalMedia;
 
     // 3) CSS multiple background-image: url(overlay), url(base) in HTML/<style> & URL-structure pair matching
@@ -953,11 +958,12 @@
             showToast('กำลังดาวน์โหลดอีกไฟล์อยู่ กรุณารอให้เสร็จก่อนครับ', 'warn');
             return true;
         }
+        const pageRefParam = '&referer=' + encodeURIComponent(window.location.href);
         const fetchSmart = async (u, preferProxy = false) => {
             const order = preferProxy ? [true, false] : [false, true];
             for (const useProxy of order) {
                 try {
-                    const target = useProxy ? CLOUD_PROXY_BASE + encodeURIComponent(u) : u;
+                    const target = useProxy ? CLOUD_PROXY_BASE + encodeURIComponent(u) + pageRefParam : u;
                     const r = await fetch(target);
                     if (r.ok) return { res: r, usedProxy: useProxy };
                 } catch(e) {}
@@ -987,11 +993,16 @@
                 for (let i = 0; i < lines.length; i++) {
                     if (lines[i].startsWith('#EXT-X-STREAM-INF') && i + 1 < lines.length && !lines[i + 1].startsWith('#')) {
                         const bw = parseInt((lines[i].match(/BANDWIDTH=(\d+)/i) || [])[1] || '0', 10);
-                        variants.push({ bw, url: new URL(lines[i + 1], curUrl).href });
+                        const cStr = ((lines[i].match(/CODECS="([^"]+)"/i) || [])[1] || '').toLowerCase();
+                        const vUrl = new URL(lines[i + 1], curUrl).href;
+                        const isAv1Var = /\bav01\b/i.test(cStr) || /[._-]av1[._-]/i.test(vUrl);
+                        const isAvcVar = /\bavc1\b/i.test(cStr) || /[._-]h264[._-]/i.test(vUrl);
+                        const codecRank = isAvcVar ? 3 : isAv1Var ? 1 : 2;
+                        variants.push({ bw, codecRank, url: vUrl });
                     }
                 }
                 if (variants.length) {
-                    variants.sort((a, b) => b.bw - a.bw);
+                    variants.sort((a, b) => (b.codecRank - a.codecRank) || (b.bw - a.bw));
                     curUrl = variants[0].url;
                     const second = await fetchSmart(curUrl, useProxy);
                     if (!second) throw new Error('CSP_BLOCKED');
@@ -1004,18 +1015,54 @@
                 throw new Error('สตรีมนี้ติดเข้ารหัส DRM — แนะนำโหลดผ่าน Local Engine ครับ');
             }
 
-            const segs = text.split(/\r?\n/).map(l => l.trim()).filter(l => l && !l.startsWith('#')).map(l => new URL(l, curUrl).href);
+            const rawLines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+            let initSegUrl = null, initSegRange = null, pendingRange = null, lastRangeEnd = 0;
+            const parseBr = (expr, prevEnd) => {
+                const m = expr.match(/^(\d+)(?:@(\d+))?$/);
+                if (!m) return null;
+                const len = parseInt(m[1], 10);
+                const start = m[2] !== undefined ? parseInt(m[2], 10) : prevEnd;
+                if (!len || isNaN(start)) return null;
+                const end = start + len - 1;
+                return { header: `bytes=${start}-${end}`, nextEnd: end + 1 };
+            };
+            const segs = [];
+            for (const ln of rawLines) {
+                if (ln.startsWith('#EXT-X-MAP:')) {
+                    const mm = ln.match(/URI="([^"]+)"/i);
+                    const mbr = ln.match(/BYTERANGE="([^"]+)"/i);
+                    if (mm) {
+                        try {
+                            initSegUrl = new URL(mm[1], curUrl).href;
+                            if (mbr) { const p = parseBr(mbr[1], 0); if (p) initSegRange = p.header; }
+                        } catch(e) {}
+                    }
+                } else if (ln.startsWith('#EXT-X-BYTERANGE:')) {
+                    const p = parseBr(ln.slice(17).trim(), lastRangeEnd);
+                    if (p) { pendingRange = p.header; lastRangeEnd = p.nextEnd; }
+                } else if (!ln.startsWith('#')) {
+                    try {
+                        segs.push({ url: new URL(ln, curUrl).href, range: pendingRange });
+                        pendingRange = null;
+                    } catch(e) {}
+                }
+            }
             if (!segs.length) throw new Error('ไม่พบชิ้นส่วนวิดีโอใน .m3u8');
 
-            const safeName = (rawTitle || 'KIRITO_HLS_' + Date.now()).replace(/[\\/:*?"<>|#\r\n\t]/g, '_').trim().slice(0, 70);
-            const outName = safeName.endsWith('.ts') ? safeName : (safeName + '.ts');
+            const isFmp4 = Boolean(initSegUrl) || segs.some(s => /\.(m4s|mp4|cmfv|cmfa)(\?|$)/i.test(s.url));
+            const outExt = isFmp4 ? '.mp4' : '.ts';
+            const outMime = isFmp4 ? 'video/mp4' : 'video/mp2t';
+            const safeName = (rawTitle || 'KIRITO_HLS_' + Date.now()).replace(/[\\/:*?"<>|#\r\n\t]/g, '_').replace(/\.(m3u8|ts|mp4)$/i, '').trim().slice(0, 70) || 'KIRITO_HLS';
+            const outName = safeName + outExt;
 
             let writable = null;
             if (typeof window.showSaveFilePicker === 'function') {
                 try {
                     const fh = await window.showSaveFilePicker({
                         suggestedName: outName,
-                        types: [{ description: 'MPEG-TS Video Stream', accept: { 'video/mp2t': ['.ts'] } }]
+                        types: [isFmp4
+                            ? { description: 'MP4 Video Stream (fMP4)', accept: { 'video/mp4': ['.mp4'] } }
+                            : { description: 'MPEG-TS Video Stream', accept: { 'video/mp2t': ['.ts'] } }]
                     });
                     writable = await fh.createWritable();
                 } catch(e) {
@@ -1028,13 +1075,14 @@
                 }
             }
 
-            const fetchSeg = async (u) => {
-                const target = useProxy ? CLOUD_PROXY_BASE + encodeURIComponent(u) : u;
+            const fetchSeg = async (u, rangeHeader) => {
+                const target = useProxy ? CLOUD_PROXY_BASE + encodeURIComponent(u) + pageRefParam : u;
+                const headers = rangeHeader ? { Range: rangeHeader } : undefined;
                 for (let attempt = 0; attempt < 3; attempt++) {
                     if (abortCtrl.signal.aborted) throw new Error('CANCELLED_BY_USER');
                     try {
-                        const r = await fetch(target, { signal: abortCtrl.signal });
-                        if (r.ok) {
+                        const r = await fetch(target, { signal: abortCtrl.signal, headers });
+                        if (r.ok || r.status === 206) {
                             const buf = await r.arrayBuffer();
                             if (buf.byteLength > 0) return new Uint8Array(buf);
                         }
@@ -1058,9 +1106,13 @@
                 syncDownloadStatusUI(`⚡ โหลด HLS (8 เธรด) ${pct}% — ${done}/${total} ส่วน • ${mb} MB (${spd} MB/s)`, '#22d3ee', false);
             };
 
+            const initChunk = initSegUrl ? await fetchSeg(initSegUrl, initSegRange) : null;
+            if (initChunk) totalBytes += initChunk.byteLength;
+
             if (writable) {
                 const batchSize = concurrency * 2;
                 try {
+                    if (initChunk) await writable.write(initChunk);
                     for (let start = 0; start < total; start += batchSize) {
                         const slice = segs.slice(start, start + batchSize);
                         const batch = new Array(slice.length);
@@ -1068,7 +1120,7 @@
                         await Promise.all(Array.from({ length: Math.min(concurrency, slice.length) }, async () => {
                             while (cursor < slice.length) {
                                 const idx = cursor++;
-                                const chunk = await fetchSeg(slice[idx]);
+                                const chunk = await fetchSeg(slice[idx].url, slice[idx].range);
                                 batch[idx] = chunk;
                                 done++; totalBytes += chunk.byteLength;
                                 updateUi();
@@ -1087,13 +1139,14 @@
                 await Promise.all(Array.from({ length: concurrency }, async () => {
                     while (cursor < total) {
                         const idx = cursor++;
-                        const chunk = await fetchSeg(segs[idx]);
+                        const chunk = await fetchSeg(segs[idx].url, segs[idx].range);
                         chunks[idx] = chunk;
                         done++; totalBytes += chunk.byteLength;
                         updateUi();
                     }
                 }));
-                const blob = new Blob(chunks, { type: 'video/mp2t' });
+                const blobParts = initChunk ? [initChunk, ...chunks] : chunks;
+                const blob = new Blob(blobParts, { type: outMime });
                 const u2 = URL.createObjectURL(blob);
                 const a2 = document.createElement('a'); a2.href = u2; a2.download = outName; a2.click();
                 setTimeout(() => URL.revokeObjectURL(u2), 4000);
@@ -1561,8 +1614,11 @@
 
             } else if (mediaType === 'video') {
                 const isM3U8 = s.includes('.m3u8') || s.includes('/hls/');
-                typeBadge.innerText = item.isMain ? ('⭐ MAIN • ' + (isM3U8 ? 'M3U8' : extLabel)) : (isM3U8 ? 'M3U8' : extLabel);
+                const isAv1 = /[._-]av1[._-]/i.test(s);
+                const tagBase = (isAv1 ? 'AV1 • ' : '') + (isM3U8 ? 'M3U8' : extLabel);
+                typeBadge.innerText = item.isMain ? ('⭐ MAIN • ' + tagBase) : tagBase;
                 if (item.isMain) typeBadge.style.background = '#e11d48';
+                else if (isAv1) typeBadge.style.background = '#d97706';
                 else if (isM3U8) typeBadge.style.background = '#8b5cf6';
                 
                 let playIcon = document.createElement('div');
