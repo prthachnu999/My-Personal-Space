@@ -330,12 +330,42 @@
         if (parts.length) addMedia(parts[parts.length - 1], 'image');
     });
     
+    const decodeJsonStr = (raw) => {
+        if (!raw) return '';
+        try { return JSON.parse('"' + raw.replace(/\r?\n/g, ' ') + '"').trim(); } catch(_) {
+            return raw.replace(/\\u([0-9a-fA-F]{4})/g, (_, h) => String.fromCharCode(parseInt(h, 16))).replace(/\\"/g, '"').replace(/\\\//g, '/').trim();
+        }
+    };
+    const isGoodTitle = (t) => {
+        if (!t) return false;
+        const s = t.replace(/\s+/g, ' ').trim();
+        return s.length >= 3 && s.length <= 180 && !/^https?:\/\//i.test(s) && !/^\d+x\d+$/i.test(s) && !/^[\d\s:.-]+$/.test(s);
+    };
+    const getCardTitle = (el) => {
+        if (!el) return null;
+        const direct = el.getAttribute?.('title') || el.getAttribute?.('alt') || el.getAttribute?.('aria-label');
+        if (isGoodTitle(direct)) return direct.trim();
+        const card = el.closest?.('article, li, [class*="thumb"], [class*="video-item"], [class*="video_item"], [class*="card"], [class*="item"], a');
+        if (!card) return null;
+        const cands = [
+            card.getAttribute?.('title'),
+            card.querySelector?.('a[title]')?.getAttribute('title'),
+            card.querySelector?.('img[alt]')?.getAttribute('alt'),
+            card.querySelector?.('[class*="title"], [class*="name"], h2, h3, h4')?.textContent
+        ];
+        for (const c of cands) {
+            if (isGoodTitle(c)) return c.replace(/\s+/g, ' ').trim();
+        }
+        return null;
+    };
+
     Array.from(document.querySelectorAll('video')).forEach((e, idx) => {
         const isMainPlayer = (idx === 0) || !!e.closest('#video, .video-player, [id*="player"], [class*="player"]');
         const poster = e.poster || e.getAttribute('data-poster') || (isMainPlayer ? pageOgImage : null);
-        if(e.src) addMedia(e.src, 'video', poster, isMainPlayer ? document.title : e.title, isMainPlayer); 
+        const vTitle = isMainPlayer ? document.title : (getCardTitle(e) || e.title || null);
+        if(e.src) addMedia(e.src, 'video', poster, vTitle, isMainPlayer); 
         if(e.poster) addMedia(e.poster, 'image'); 
-        Array.from(e.querySelectorAll('source')).forEach(src => addMedia(src.src, 'video', poster, isMainPlayer ? document.title : e.title, isMainPlayer));
+        Array.from(e.querySelectorAll('source')).forEach(src => addMedia(src.src, 'video', poster, vTitle, isMainPlayer));
     });
     
     Array.from(document.querySelectorAll('audio')).forEach(e => {
@@ -346,13 +376,18 @@
     Array.from(document.querySelectorAll('img, a, link, source, div, span, bg')).forEach(e => {
         var tag = e.tagName.toLowerCase();
         var ds = e.getAttribute('data-src') || e.getAttribute('data-original') || e.getAttribute('data-lazy-src') || e.getAttribute('data-srcset') || e.getAttribute('srcset') || e.getAttribute('content');
+        var pv = e.getAttribute('data-previewvideo') || e.getAttribute('data-preview') || e.getAttribute('data-trailer') || e.getAttribute('data-mp4') || e.getAttribute('data-webm');
         
         if(ds) {
+            const cTitle = getCardTitle(e);
             if(ds.includes(',') && !ds.startsWith('data:')) {
-                ds.split(',').forEach(p => addMedia(p.trim().split(' ')[0]));
+                ds.split(',').forEach(p => addMedia(p.trim().split(' ')[0], null, null, cTitle));
             } else {
-                addMedia(ds);
+                addMedia(ds, null, null, cTitle);
             }
+        }
+        if(pv) {
+            addMedia(pv, 'video', null, getCardTitle(e));
         }
         
         if(tag === 'a' || tag === 'link') {
@@ -372,7 +407,7 @@
                     let title = e.innerText.trim().split('\n')[0] || null;
                     addMedia(h, type, thumb, title);
                 } else {
-                    addMedia(h);
+                    addMedia(h, null, null, getCardTitle(e));
                 }
             }
         }
@@ -384,8 +419,38 @@
     
     const htmlCode = rawDocHtml;
     const urlRegex = /(?:https?:|\\\/\\\/|\/\/)[^\s"'<>;&\\]+\.(?:jpg|jpeg|png|gif|webp|svg|ico|mp4|webm|ogg|mov|m4v|mp3|wav|m4a|m3u8)(?:\?[^\s"'<>\\]*)?/gi;
+    const vidUrlCheck = /\.(?:mp4|webm|ogg|mov|m4v|m3u8)(?:\?|$)/i;
+    const pickJsonTitle = (str, preferLast) => {
+        const rx = /"(?:title|videoTitle)"\s*:\s*"((?:[^"\\]|\\.){3,180})"/gi;
+        let hit = null, m;
+        while ((m = rx.exec(str)) !== null) {
+            const dec = decodeJsonStr(m[1]);
+            if (isGoodTitle(dec)) {
+                hit = dec;
+                if (!preferLast) return hit;
+            }
+        }
+        return hit;
+    };
     let match;
-    while ((match = urlRegex.exec(htmlCode)) !== null) { addMedia(match[0]); }
+    while ((match = urlRegex.exec(htmlCode)) !== null) {
+        let nearTitle = null;
+        if (vidUrlCheck.test(match[0])) {
+            const idx = match.index;
+            const before = htmlCode.slice(Math.max(0, idx - 1800), idx);
+            const after = htmlCode.slice(idx + match[0].length, Math.min(htmlCode.length, idx + 800));
+            nearTitle = pickJsonTitle(before, true) || pickJsonTitle(after, false);
+            if (!nearTitle) {
+                const nearHtml = htmlCode.slice(Math.max(0, idx - 500), Math.min(htmlCode.length, idx + 500));
+                const hm = nearHtml.match(/(?:title|alt)="([^"<>]{3,180})"/i);
+                if (hm) {
+                    const dec = decodeJsonStr(hm[1]);
+                    if (isGoodTitle(dec)) nearTitle = dec;
+                }
+            }
+        }
+        addMedia(match[0], null, null, nearTitle);
+    }
     
     // Auto-detect HLS & Video Streams from Browser Network Log
     try {

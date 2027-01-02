@@ -142,7 +142,7 @@ ap(bx,im,dm);
 }else if(it.k=='v'){
 const m=!it.m,el=ce(m?'video':'div',m?MM:C7,m?null:'HLS');
 if(m){el.src=it.u+'#t=.1';el.preload='metadata';}
-ap(bx,el,m?dv(BD+'font-size:20px',IC[4]):'',dv(BD+'inset:auto 4px 4px;max-height:17px;'+OH+C6,fn(it.u)));
+ap(bx,el,m?dv(BD+'font-size:20px',IC[4]):'',dv(BD+'inset:auto 4px 4px;white-space:nowrap;text-overflow:ellipsis;'+OH+C6,fn(it.u)));
 }else ap(bx,dv(C7,'AUD '+eu));
 bx.onclick=()=>lb(vis,ix);
 const cb=mkCb(it.s,v=>it.s=v,PA+'top:6px;left:6px;scale:1.3');
