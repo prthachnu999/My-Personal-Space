@@ -412,6 +412,8 @@ export const DownloaderModule: React.FC = () => {
   const [isMiniPopup] = useState<boolean>(() =>
     typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mini') === '1'
   );
+  const isMobileDevice =
+    typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const [compOnline, setCompOnline] = useState(false);
   const [compStatus, setCompStatus] = useState<{
     running: boolean;
@@ -665,13 +667,15 @@ export const DownloaderModule: React.FC = () => {
 
   useEffect(() => {
     void checkRailwayHealth();
-    pollCompanion(true);
+    if (!isMobileDevice && !isMiniPopup) {
+      pollCompanion(true);
+    }
     const iv = window.setInterval(() => {
-      if (compStatus?.running) pollCompanion(true);
+      if (!isMobileDevice && !isMiniPopup && compStatus?.running) pollCompanion(true);
     }, 1200);
     return () => window.clearInterval(iv);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [companionUrl, compStatus?.running]);
+  }, [companionUrl, compStatus?.running, isMiniPopup]);
 
   // Auto-load URL handed off via ?autodl=..., ?lite=..., or Android PWA Share Sheet (?share_url=...&share_text=...)
   useEffect(() => {
@@ -1282,7 +1286,7 @@ export const DownloaderModule: React.FC = () => {
       notify(`ส่ง ${urls.length} รายการให้ Local Engine (DoH + yt-dlp) แล้ว!`, 'success');
       pollCompanion(true);
     } catch {
-      if (urls.length === 1) {
+      if (urls.length === 1 && !isMobileDevice) {
         window.location.href = `kirito://download?url=${encodeURIComponent(urls[0])}`;
       }
       notify('เปิดไฟล์ เปิด_Local_Downloader.bat เพื่อใช้งาน Local Engine (DoH + yt-dlp)', 'info');

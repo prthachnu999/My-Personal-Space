@@ -89,7 +89,7 @@
         
         // Filter out video ad networks, popups, and tracker domains
         const lowerS = s.toLowerCase();
-        const adDomains = ['darkadv', 'tsyndicate', 'trafficjunky', 'exoclick', 'juicyads', 'adsterra', 'popads', 'propeller', 'betup', 'bet168', 'adtrue', 'adnxs', 'doubleclick', 'googleads', 'adservice', 'creativecdn', 'adform'];
+        const adDomains = ['darkadv', 'tsyndicate', 'trafficjunky', 'exoclick', 'juicyads', 'adsterra', 'popads', 'propeller', 'betup', 'bet168', 'adtrue', 'adnxs', 'doubleclick', 'googleads', 'adservice', 'creativecdn', 'adform', 'xvacdn', 'preroll', 'outstream', 'realsrv', 'magsrv', 'stripchat', 'bongacams', 'chaturbate', 'loma', 'funhub'];
         if (adDomains.some(ad => lowerS.includes(ad))) return;
 
         if(/(?:%20|\s)(?:https?:|data:|\\\/\\\/|\/\/)/i.test(s)) {
@@ -426,7 +426,7 @@
         if(m) addMedia(m[1], 'image'); 
     });
     
-    const htmlCode = rawDocHtml;
+    const htmlCode = rawDocHtml.replace(/\\\//g, '/');
     const urlRegex = /(?:https?:|\\\/\\\/|\/\/)[^\s"'<>;&\\]+\.(?:jpg|jpeg|png|gif|webp|svg|ico|mp4|webm|ogg|mov|m4v|mp3|wav|m4a|m3u8)(?:\?[^\s"'<>\\]*)?/gi;
     const vidUrlCheck = /\.(?:mp4|webm|ogg|mov|m4v|m3u8)(?:\?|$)/i;
     const pickJsonTitle = (str, preferLast) => {
