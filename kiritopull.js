@@ -1633,7 +1633,8 @@
                     thumbUrl = vPoster || og;
                 }
 
-                let displayTitle = item.title || fname;
+                const pageTitleClean = (document.title || '').trim();
+                let displayTitle = item.title || (item.isMain && pageTitleClean ? `${pageTitleClean} • ${fname}` : fname);
 
                 if (thumbUrl) {
                     let img = document.createElement('img');
@@ -1673,7 +1674,11 @@
                     vid.onloadedmetadata = function() {
                         card.setAttribute('data-width', this.videoWidth);
                         card.setAttribute('data-duration', this.duration);
-                        setHtml(infoContainer, `<span class="filename" title="${safeTitle}">${safeTitle}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`);
+                        const shownTitle = (!item.title && this.duration >= 30 && pageTitleClean)
+                            ? `${pageTitleClean} • ${fname}`
+                            : displayTitle;
+                        const safeShown = escHtml(shownTitle);
+                        setHtml(infoContainer, `<span class="filename" title="${safeShown}">${safeShown}</span><span class="dimensions">${this.videoWidth}x${this.videoHeight} | ${formatTime(this.duration)}</span>`);
                     };
                     vid.onerror = function() { setHtml(infoContainer, `<span class="filename" title="${safeTitle}">${safeTitle}</span><span class="dimensions" style="color:#ff3333">Protected</span>`); };
                     
@@ -1848,7 +1853,20 @@
                     } else {
                         e = liveUrl.substring(11, liveUrl.indexOf(';')).replace('jpeg', 'jpg');
                     }
-                    a2.download = `KIRITO_MEDIA_${Date.now()}.${e}`;
+                    const cleanPart = (str, maxLen) => String(str || '').replace(/[\\/:*?"<>|#\r\n\t]+/g, '_').replace(/\s+/g, ' ').trim().slice(0, maxLen);
+                    const durSec = parseFloat(card.getAttribute('data-duration') || '0');
+                    const clipPart = cleanPart(item.title || ((liveType === 'video' && (item.isMain || durSec >= 30)) ? document.title : ''), 60);
+                    let urlStem = '';
+                    if (!isDataUrl) {
+                        try { urlStem = decodeURIComponent(liveUrl.split(/[?#]/)[0].split('/').pop() || ''); } catch(_) {}
+                        urlStem = cleanPart(urlStem.replace(/\.[^.]+$/, ''), 35);
+                    }
+                    let dlBase = '';
+                    if (clipPart && urlStem && !clipPart.toLowerCase().includes(urlStem.toLowerCase())) dlBase = `${clipPart}_${urlStem}`;
+                    else if (clipPart) dlBase = clipPart;
+                    else if (urlStem && urlStem.length >= 3) dlBase = `${urlStem}_${String(Date.now()).slice(-4)}`;
+                    else dlBase = `KIRITO_MEDIA_${Date.now()}`;
+                    a2.download = `${dlBase}.${e}`;
                     a2.click(); 
                     setTimeout(()=>URL.revokeObjectURL(u2), 1000);
                     showTempIcon(btnDl, SVGs.check, SVGs.dl);
